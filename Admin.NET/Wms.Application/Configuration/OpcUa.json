@@ -1,0 +1,49 @@
+{
+  // ============================================================================
+  // OPC UA 通用客户端配置（Furion ConfigurationScanDirectories 机制：
+  //   Wms.Application.csproj 已把 Configuration\**\* 随程序输出，启动时自动扫描合并）
+  // 读取方式：App.GetConfig<OpcUaOptions>("OpcUa")；也可在 OpcUaService.GetConfig/SaveConfig 在线查看与修改
+  // 结构：全局参数（应用证书/超时/回收策略，所有连接共享）+ Connections 连接列表（每台设备一条）
+  // ============================================================================
+  "OpcUa": {
+    // 是否启用 OPC UA 通用服务（false 时所有连接类接口直接返回未启用）
+    "Enabled": true,
+
+    // 应用名称（生成本客户端应用证书的 Subject：CN={ApplicationName}，全部连接共用同一张应用证书）
+    "ApplicationName": "DEFAULT-WMS-OPCUA-Client",
+
+    // 自动信任服务器证书（内网调试 true；生产建议 false 并把服务器证书导入 pki/trusted 信任库）
+    "AutoAcceptServerCertificate": true,
+
+    // 会话超时（毫秒）：空闲多久后服务器主动断开，客户端掉线自动重连
+    "SessionTimeoutMs": 60000,
+
+    // 连接/发现超时（毫秒）：端点发现与建连的最长等待
+    "ConnectTimeoutMs": 10000,
+
+    // 空闲会话回收阈值（毫秒）：超过该时长无调用的缓存会话主动关闭，下次使用时重建。0=不回收
+    "IdleTimeoutMs": 300000,
+
+    // 会话保活探测（库自带 KeepAlive 心跳；心跳非 Good 时标记会话失活，下次调用自动重建）
+    "EnableKeepAlive": true,
+
+    // 连接列表：每台设备一条（堆垛机/AGV/PLC…）。接口通过 ConnectionId（Id 字段）引用，留空=默认
+    "Connections": [
+      {
+        // 连接 Id（配置内唯一，接口参数 connectionId）
+        "Id": "default",
+        // 连接名称（给人看的，如「一号堆垛机」）
+        "Name": "默认连接",
+        // OPC UA 端点地址，形如 opc.tcp://127.0.0.1:4840
+        //"EndpointUrl": "opc.tcp://127.0.0.1:4840",  
+        "EndpointUrl": "opc.tcp://localhost:53530/OPCUA/SimulationServer",
+        // 是否要求安全策略（Sign/Encrypt）。内网调试通常 false（None）
+        "UseSecurity": false,
+        // 访问账号（匿名留空）
+        "UserName": "",
+        // 访问密码（匿名留空）
+        "Password": ""
+      }
+    ]
+  }
+}

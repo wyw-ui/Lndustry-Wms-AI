@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    WMS 应用层工程
+    1. 只承载「仓储管理系统」业务代码（Entity / Enum / Service / SeedData），不掺杂框架代码
+    2. 仅引用 Admin.NET.Core，便于跟随主仓库升级而升级
+    3. 采用 net8.0;net10.0 双目标，与 Admin.NET.Web.Core 保持一致（否则引用方会报 NU1201 版本不兼容）
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <NoWarn>1701;1702;1591;8632</NoWarn>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
+    <Copyright>WMS</Copyright>
+    <Description>WMS 仓储管理系统应用层</Description>
+  </PropertyGroup>
+
+  <!-- Configuration 文件夹随程序一起输出，Furion 启动时会按 ConfigurationScanDirectories 自动扫描合并 -->
+  <ItemGroup>
+    <Content Include="Configuration\**\*">
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Admin.NET.Core\Admin.NET.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="Service\App\" />
+    <Folder Include="Service\Common\WmsStrategyExec\QueryLocation\" />
+    <Folder Include="Service\Dashboard\" />
+    <Folder Include="Service\Hardware\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Client" Version="2.0.1" />
+  </ItemGroup>
+
+</Project>

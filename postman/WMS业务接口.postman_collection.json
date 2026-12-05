@@ -1,0 +1,2853 @@
+{
+  "info": {
+    "name": "WMS 业务接口（与前端页面一一对应）",
+    "description": "由 scripts/genWmsPostman.mjs 自动生成。目录结构对应 Web/src/views/wms；每个接口备注含编号、后端路由、对应页面与按钮。baseUrl 变量请改为实际后端地址。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "common",
+      "item": [
+        {
+          "name": "common/wmsManualSourceDialog.vue",
+          "description": "前端页面：common/wmsManualSourceDialog.vue",
+          "item": [
+            {
+              "name": "#1 manualSources · wmsWave/manualSources",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/manualSources",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "manualSources"
+                  ]
+                },
+                "description": "[接口编号 #1]\n来源代码：wmsWaveApi.manualSources\n后端路由：GET /api/wmsWave/manualSources\n对应页面：common/wmsManualSourceDialog.vue\n调用函数：load\n对应按钮/功能：「查询」\n\n接口说明：手动选库位：订单/波次二选一，按单据仓库 + 明细规格列出可拣库位及明细配置/剩余需求数量（只读）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "common/wmsStockSelectDialog.vue",
+          "description": "前端页面：common/wmsStockSelectDialog.vue",
+          "item": [
+            {
+              "name": "#2 getSkuGroupPage · wmsInventory/skuGroupPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInventory/skuGroupPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInventory",
+                    "skuGroupPage"
+                  ]
+                },
+                "description": "[接口编号 #2]\n来源代码：wmsInventoryApi.getSkuGroupPage\n后端路由：GET /api/wmsInventory/skuGroupPage\n对应页面：common/wmsStockSelectDialog.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：出库选料分组：数据源为托盘/库位装载明细（非库存台账），按仓库 + 物料规格聚合，不返回批次字段"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inbound",
+      "item": [
+        {
+          "name": "inbound/order",
+          "description": "前端页面：inbound/order/index.vue",
+          "item": [
+            {
+              "name": "#3 assign · wmsInboundOrder/assign",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/assign",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "assign"
+                  ]
+                },
+                "description": "[接口编号 #3]\n来源代码：wmsInboundOrderApi.assign\n后端路由：POST /api/wmsInboundOrder/assign\n对应页面：inbound/order/index.vue\n调用函数：submitAssign\n对应按钮/功能：「确 定」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#4 cancel · wmsInboundOrder/cancel",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/cancel",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "cancel"
+                  ]
+                },
+                "description": "[接口编号 #4]\n来源代码：wmsInboundOrderApi.cancel\n后端路由：POST /api/wmsInboundOrder/cancel\n对应页面：inbound/order/index.vue\n调用函数：cancelOrder\n对应按钮/功能：「取消」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#5 getPage · wmsInboundOrder/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #5]\n来源代码：wmsInboundOrderApi.getPage\n后端路由：GET /api/wmsInboundOrder/getPage\n对应页面：inbound/order/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#6 remove · wmsInboundOrder/delete",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/delete",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "delete"
+                  ]
+                },
+                "description": "[接口编号 #6]\n来源代码：wmsInboundOrderApi.remove\n后端路由：POST /api/wmsInboundOrder/delete\n对应页面：inbound/order/index.vue\n调用函数：del\n对应按钮/功能：「删除」\n\n接口说明：删除"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/order/component/detailDialog.vue",
+          "description": "前端页面：inbound/order/component/detailDialog.vue",
+          "item": [
+            {
+              "name": "#7 getDetail · wmsInboundOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #7]\n来源代码：wmsInboundOrderApi.getDetail\n后端路由：GET /api/wmsInboundOrder/detail\n对应页面：inbound/order/component/detailDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/order/component/editOrder.vue",
+          "description": "前端页面：inbound/order/component/editOrder.vue",
+          "item": [
+            {
+              "name": "#8 add · wmsInboundOrder/add",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/add",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "add"
+                  ]
+                },
+                "description": "[接口编号 #8]\n来源代码：wmsInboundOrderApi.add\n后端路由：POST /api/wmsInboundOrder/add\n对应页面：inbound/order/component/editOrder.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：新增"
+              }
+            },
+            {
+              "name": "#9 getDetail · wmsInboundOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #9]\n来源代码：wmsInboundOrderApi.getDetail\n后端路由：GET /api/wmsInboundOrder/detail\n对应页面：inbound/order/component/editOrder.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#10 update · wmsInboundOrder/update",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/update",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "update"
+                  ]
+                },
+                "description": "[接口编号 #10]\n来源代码：wmsInboundOrderApi.update\n后端路由：POST /api/wmsInboundOrder/update\n对应页面：inbound/order/component/editOrder.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：编辑"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/order/component/receiveDialog.vue",
+          "description": "前端页面：inbound/order/component/receiveDialog.vue",
+          "item": [
+            {
+              "name": "#11 getDetail · wmsInboundOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #11]\n来源代码：wmsInboundOrderApi.getDetail\n后端路由：GET /api/wmsInboundOrder/detail\n对应页面：inbound/order/component/receiveDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#12 receive · wmsInboundOrder/receive",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundOrder/receive",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundOrder",
+                    "receive"
+                  ]
+                },
+                "description": "[接口编号 #12]\n来源代码：wmsInboundOrderApi.receive\n后端路由：POST /api/wmsInboundOrder/receive\n对应页面：inbound/order/component/receiveDialog.vue\n调用函数：submit\n对应按钮/功能：「提交收货」\n\n接口说明：提交收货：录入实收数量并入库到暂存位"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/putaway",
+          "description": "前端页面：inbound/putaway/index.vue",
+          "item": [
+            {
+              "name": "#13 cancel · wmsPutawayTask/cancel",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsPutawayTask/cancel",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsPutawayTask",
+                    "cancel"
+                  ]
+                },
+                "description": "[接口编号 #13]\n来源代码：wmsPutawayTaskApi.cancel\n后端路由：POST /api/wmsPutawayTask/cancel\n对应页面：inbound/putaway/index.vue\n调用函数：cancelTask\n对应按钮/功能：「撤销任务」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#14 getPage · wmsPutawayTask/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsPutawayTask/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsPutawayTask",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #14]\n来源代码：wmsPutawayTaskApi.getPage\n后端路由：GET /api/wmsPutawayTask/getPage\n对应页面：inbound/putaway/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/putaway/component/putawayDetailDialog.vue",
+          "description": "前端页面：inbound/putaway/component/putawayDetailDialog.vue",
+          "item": [
+            {
+              "name": "#15 getDetail · wmsPutawayTask/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsPutawayTask/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsPutawayTask",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #15]\n来源代码：wmsPutawayTaskApi.getDetail\n后端路由：GET /api/wmsPutawayTask/detail\n对应页面：inbound/putaway/component/putawayDetailDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/putaway/component/putawayIssueDialog.vue",
+          "description": "前端页面：inbound/putaway/component/putawayIssueDialog.vue",
+          "item": [
+            {
+              "name": "#16 issue · wmsPutawayTask/issue",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsPutawayTask/issue",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsPutawayTask",
+                    "issue"
+                  ]
+                },
+                "description": "[接口编号 #16]\n来源代码：wmsPutawayTaskApi.issue\n后端路由：POST /api/wmsPutawayTask/issue\n对应页面：inbound/putaway/component/putawayIssueDialog.vue\n调用函数：submit\n对应按钮/功能：「确认上架并下发设备任务」\n\n接口说明：上架：提交弹框最终确认的库位分布（可在策略推荐基础上手动改库位/数量）。 后端按「规格重量 × 件数」二次校验数量守恒、仓库归属、库位剩余承重与容器承载， 再拆成「一行一个库位」并立即创建按库位的待执行设备任务；设备任务完成后上架任务才完成。"
+              }
+            },
+            {
+              "name": "#17 previewIssue · wmsPutawayTask/previewIssue",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsPutawayTask/previewIssue",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsPutawayTask",
+                    "previewIssue"
+                  ]
+                },
+                "description": "[接口编号 #17]\n来源代码：wmsPutawayTaskApi.previewIssue\n后端路由：GET /api/wmsPutawayTask/previewIssue\n对应页面：inbound/putaway/component/putawayIssueDialog.vue\n调用函数：loadPreview\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：上架预览（只读，不落库）：任务明细 + 按所选策略排序的候选库位 + 命中策略信息 + 「库位分布」（数量分解到哪几个库位、各放多少、分配前剩余承载）；切换策略带新编码重新调用即可"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/qc",
+          "description": "前端页面：inbound/qc/index.vue",
+          "item": [
+            {
+              "name": "#18 assign · wmsQcOrder/assign",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsQcOrder/assign",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsQcOrder",
+                    "assign"
+                  ]
+                },
+                "description": "[接口编号 #18]\n来源代码：wmsQcOrderApi.assign\n后端路由：POST /api/wmsQcOrder/assign\n对应页面：inbound/qc/index.vue\n调用函数：submitAssign\n对应按钮/功能：「确 定」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#19 cancel · wmsQcOrder/cancel",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsQcOrder/cancel",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsQcOrder",
+                    "cancel"
+                  ]
+                },
+                "description": "[接口编号 #19]\n来源代码：wmsQcOrderApi.cancel\n后端路由：POST /api/wmsQcOrder/cancel\n对应页面：inbound/qc/index.vue\n调用函数：cancelQc\n对应按钮/功能：「取消」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#20 getDetail · wmsQcOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsQcOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsQcOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #20]\n来源代码：wmsQcOrderApi.getDetail\n后端路由：GET /api/wmsQcOrder/detail\n对应页面：inbound/qc/index.vue\n调用函数：onExpandChange\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#21 getPage · wmsQcOrder/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsQcOrder/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsQcOrder",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #21]\n来源代码：wmsQcOrderApi.getPage\n后端路由：GET /api/wmsQcOrder/getPage\n对应页面：inbound/qc/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#22 start · wmsQcOrder/start",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsQcOrder/start",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsQcOrder",
+                    "start"
+                  ]
+                },
+                "description": "[接口编号 #22]\n来源代码：wmsQcOrderApi.start\n后端路由：POST /api/wmsQcOrder/start\n对应页面：inbound/qc/index.vue\n调用函数：start\n对应按钮/功能：「开始质检」\n\n接口说明：（前端 api 层未标注）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/qc/component/qcDetailDialog.vue",
+          "description": "前端页面：inbound/qc/component/qcDetailDialog.vue",
+          "item": [
+            {
+              "name": "#23 getDetail · wmsQcOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsQcOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsQcOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #23]\n来源代码：wmsQcOrderApi.getDetail\n后端路由：GET /api/wmsQcOrder/detail\n对应页面：inbound/qc/component/qcDetailDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/qc/component/qcSubmitDialog.vue",
+          "description": "前端页面：inbound/qc/component/qcSubmitDialog.vue",
+          "item": [
+            {
+              "name": "#24 getDetail · wmsQcOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsQcOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsQcOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #24]\n来源代码：wmsQcOrderApi.getDetail\n后端路由：GET /api/wmsQcOrder/detail\n对应页面：inbound/qc/component/qcSubmitDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#25 submit · wmsQcOrder/submit",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsQcOrder/submit",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsQcOrder",
+                    "submit"
+                  ]
+                },
+                "description": "[接口编号 #25]\n来源代码：wmsQcOrderApi.submit\n后端路由：POST /api/wmsQcOrder/submit\n对应页面：inbound/qc/component/qcSubmitDialog.vue\n调用函数：submit\n对应按钮/功能：「提 交」\n\n接口说明：提交质检结果：合格数量生成上架任务，不合格数量冻结"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/reserve",
+          "description": "前端页面：inbound/reserve/index.vue",
+          "item": [
+            {
+              "name": "#26 approve · wmsInboundReserve/approve",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundReserve/approve",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundReserve",
+                    "approve"
+                  ]
+                },
+                "description": "[接口编号 #26]\n来源代码：wmsInboundReserveApi.approve\n后端路由：POST /api/wmsInboundReserve/approve\n对应页面：inbound/reserve/index.vue\n调用函数：approve\n对应按钮/功能：「审核」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#27 getPage · wmsInboundReserve/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundReserve/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundReserve",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #27]\n来源代码：wmsInboundReserveApi.getPage\n后端路由：GET /api/wmsInboundReserve/getPage\n对应页面：inbound/reserve/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#28 reject · wmsInboundReserve/reject",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundReserve/reject",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundReserve",
+                    "reject"
+                  ]
+                },
+                "description": "[接口编号 #28]\n来源代码：wmsInboundReserveApi.reject\n后端路由：POST /api/wmsInboundReserve/reject\n对应页面：inbound/reserve/index.vue\n调用函数：reject\n对应按钮/功能：「驳回」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#29 remove · wmsInboundReserve/delete",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundReserve/delete",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundReserve",
+                    "delete"
+                  ]
+                },
+                "description": "[接口编号 #29]\n来源代码：wmsInboundReserveApi.remove\n后端路由：POST /api/wmsInboundReserve/delete\n对应页面：inbound/reserve/index.vue\n调用函数：del\n对应按钮/功能：「删除」\n\n接口说明：删除"
+              }
+            },
+            {
+              "name": "#30 startInbound · wmsInboundReserve/startInbound",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundReserve/startInbound",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundReserve",
+                    "startInbound"
+                  ]
+                },
+                "description": "[接口编号 #30]\n来源代码：wmsInboundReserveApi.startInbound\n后端路由：POST /api/wmsInboundReserve/startInbound\n对应页面：inbound/reserve/index.vue\n调用函数：startInbound\n对应按钮/功能：「开始入库」\n\n接口说明：开始入库：生成入库单，返回新入库单 Id"
+              }
+            }
+          ]
+        },
+        {
+          "name": "inbound/reserve/component/editReserve.vue",
+          "description": "前端页面：inbound/reserve/component/editReserve.vue",
+          "item": [
+            {
+              "name": "#31 add · wmsInboundReserve/add",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundReserve/add",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundReserve",
+                    "add"
+                  ]
+                },
+                "description": "[接口编号 #31]\n来源代码：wmsInboundReserveApi.add\n后端路由：POST /api/wmsInboundReserve/add\n对应页面：inbound/reserve/component/editReserve.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：新增"
+              }
+            },
+            {
+              "name": "#32 getDetail · wmsInboundReserve/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundReserve/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundReserve",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #32]\n来源代码：wmsInboundReserveApi.getDetail\n后端路由：GET /api/wmsInboundReserve/detail\n对应页面：inbound/reserve/component/editReserve.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#33 update · wmsInboundReserve/update",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInboundReserve/update",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInboundReserve",
+                    "update"
+                  ]
+                },
+                "description": "[接口编号 #33]\n来源代码：wmsInboundReserveApi.update\n后端路由：POST /api/wmsInboundReserve/update\n对应页面：inbound/reserve/component/editReserve.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：编辑"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "outbound",
+      "item": [
+        {
+          "name": "outbound/movement",
+          "description": "前端页面：outbound/movement/index.vue",
+          "item": [
+            {
+              "name": "#34 audit · wmsMovement/audit",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsMovement/audit",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsMovement",
+                    "audit"
+                  ]
+                },
+                "description": "[接口编号 #34]\n来源代码：wmsMovementApi.audit\n后端路由：POST /api/wmsMovement/audit\n对应页面：outbound/movement/index.vue\n调用函数：handleAudit\n对应按钮/功能：「审核」\n\n接口说明：审核移库单：待审核 → 生成移库设备任务（状态待执行），单据转「待执行」。 审核本身不改库存，设备任务完成后才搬货并回写单据为已完成。"
+              }
+            },
+            {
+              "name": "#35 getDetail · wmsMovement/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsMovement/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsMovement",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #35]\n来源代码：wmsMovementApi.getDetail\n后端路由：GET /api/wmsMovement/detail\n对应页面：outbound/movement/index.vue\n调用函数：openDetail\n对应按钮/功能：「详情」\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#36 getPage · wmsMovement/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsMovement/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsMovement",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #36]\n来源代码：wmsMovementApi.getPage\n后端路由：GET /api/wmsMovement/getPage\n对应页面：outbound/movement/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#37 remove · wmsMovement/delete",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsMovement/delete",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsMovement",
+                    "delete"
+                  ]
+                },
+                "description": "[接口编号 #37]\n来源代码：wmsMovementApi.remove\n后端路由：POST /api/wmsMovement/delete\n对应页面：outbound/movement/index.vue\n调用函数：handleDelete\n对应按钮/功能：「删除」\n\n接口说明：删除"
+              }
+            },
+            {
+              "name": "#38 update · wmsMovement/update",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsMovement/update",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsMovement",
+                    "update"
+                  ]
+                },
+                "description": "[接口编号 #38]\n来源代码：wmsMovementApi.update\n后端路由：POST /api/wmsMovement/update\n对应页面：outbound/movement/index.vue\n调用函数：submitEdit\n对应按钮/功能：「确 定」\n\n接口说明：编辑"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/movement/component/editMoveDialog.vue",
+          "description": "前端页面：outbound/movement/component/editMoveDialog.vue",
+          "item": [
+            {
+              "name": "#39 getMoveSources · wmsLocation/getMoveSources",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsLocation/getMoveSources",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsLocation",
+                    "getMoveSources"
+                  ]
+                },
+                "description": "[接口编号 #39]\n来源代码：wmsLocationApi.getMoveSources\n后端路由：GET /api/wmsLocation/getMoveSources\n对应页面：outbound/movement/component/editMoveDialog.vue\n调用函数：loadLocations\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：移库源库位下拉：按仓库返回「有托盘」的库位（整托移动起点，含仓库/巷道/类型/深度展示字段）"
+              }
+            },
+            {
+              "name": "#40 getMoveTargetsByWarehouse · wmsLocation/getMoveTargetsByWarehouse",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsLocation/getMoveTargetsByWarehouse",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsLocation",
+                    "getMoveTargetsByWarehouse"
+                  ]
+                },
+                "description": "[接口编号 #40]\n来源代码：wmsLocationApi.getMoveTargetsByWarehouse\n后端路由：GET /api/wmsLocation/getMoveTargetsByWarehouse\n对应页面：outbound/movement/component/editMoveDialog.vue\n调用函数：loadLocations\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：移库目标库位下拉：按仓库返回可整托移入的空库位（无托盘/无散货，深位要求前位无托盘阻挡）"
+              }
+            },
+            {
+              "name": "#41 add · wmsMovement/add",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsMovement/add",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsMovement",
+                    "add"
+                  ]
+                },
+                "description": "[接口编号 #41]\n来源代码：wmsMovementApi.add\n后端路由：POST /api/wmsMovement/add\n对应页面：outbound/movement/component/editMoveDialog.vue\n调用函数：submit\n对应按钮/功能：「创建移库单」\n\n接口说明：新增"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/order",
+          "description": "前端页面：outbound/order/index.vue",
+          "item": [
+            {
+              "name": "#42 approve · wmsOutboundOrder/approve",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundOrder/approve",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundOrder",
+                    "approve"
+                  ]
+                },
+                "description": "[接口编号 #42]\n来源代码：wmsOutboundOrderApi.approve\n后端路由：POST /api/wmsOutboundOrder/approve\n对应页面：outbound/order/index.vue\n调用函数：approve\n对应按钮/功能：「审核」\n\n接口说明：审核（会做可用库存预检）"
+              }
+            },
+            {
+              "name": "#43 getPage · wmsOutboundOrder/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundOrder/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundOrder",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #43]\n来源代码：wmsOutboundOrderApi.getPage\n后端路由：GET /api/wmsOutboundOrder/getPage\n对应页面：outbound/order/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#44 void · wmsOutboundOrder/void",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundOrder/void",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundOrder",
+                    "void"
+                  ]
+                },
+                "description": "[接口编号 #44]\n来源代码：wmsOutboundOrderApi.void\n后端路由：POST /api/wmsOutboundOrder/void\n对应页面：outbound/order/index.vue\n调用函数：voidOrder\n对应按钮/功能：「作废」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#45 issueByOrder · wmsWave/issueByOrder",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/issueByOrder",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "issueByOrder"
+                  ]
+                },
+                "description": "[接口编号 #45]\n来源代码：wmsWaveApi.issueByOrder\n后端路由：POST /api/wmsWave/issueByOrder\n对应页面：outbound/order/index.vue\n调用函数：confirmCreateTask\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：订单一键创建出库任务：manualSources 为空走策略推荐；非空按手动选定的装载行下发（订单直发，不建波次）"
+              }
+            },
+            {
+              "name": "#46 recommendSources · wmsWave/recommendOutboundSources",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/recommendOutboundSources",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "recommendOutboundSources"
+                  ]
+                },
+                "description": "[接口编号 #46]\n来源代码：wmsWaveApi.recommendSources\n后端路由：GET /api/wmsWave/recommendOutboundSources\n对应页面：outbound/order/index.vue\n调用函数：loadRecommend\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：推荐出库货源库位（WMS通用策略表 · 拣货策略，与创建任务同一分配算法的只读预览）： waveId / orderId 二选一；strategyCode 由弹框「切换策略」下拉传入（留空 = 优先级最高）。 返回行带 strategyCode/strategyName/allocationRule，前端取首行显示「当前策略」。"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/order/component/detailDialog.vue",
+          "description": "前端页面：outbound/order/component/detailDialog.vue",
+          "item": [
+            {
+              "name": "#47 getDetail · wmsOutboundOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #47]\n来源代码：wmsOutboundOrderApi.getDetail\n后端路由：GET /api/wmsOutboundOrder/detail\n对应页面：outbound/order/component/detailDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/order/component/editOrder.vue",
+          "description": "前端页面：outbound/order/component/editOrder.vue",
+          "item": [
+            {
+              "name": "#48 add · wmsOutboundOrder/add",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundOrder/add",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundOrder",
+                    "add"
+                  ]
+                },
+                "description": "[接口编号 #48]\n来源代码：wmsOutboundOrderApi.add\n后端路由：POST /api/wmsOutboundOrder/add\n对应页面：outbound/order/component/editOrder.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：新增"
+              }
+            },
+            {
+              "name": "#49 getDetail · wmsOutboundOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #49]\n来源代码：wmsOutboundOrderApi.getDetail\n后端路由：GET /api/wmsOutboundOrder/detail\n对应页面：outbound/order/component/editOrder.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#50 update · wmsOutboundOrder/update",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundOrder/update",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundOrder",
+                    "update"
+                  ]
+                },
+                "description": "[接口编号 #50]\n来源代码：wmsOutboundOrderApi.update\n后端路由：POST /api/wmsOutboundOrder/update\n对应页面：outbound/order/component/editOrder.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：编辑"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/pick",
+          "description": "前端页面：outbound/pick/index.vue",
+          "item": [
+            {
+              "name": "#51 confirm · wmsWave/confirmPick",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/confirmPick",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "confirmPick"
+                  ]
+                },
+                "description": "[接口编号 #51]\n来源代码：wmsPickTaskApi.confirm\n后端路由：POST /api/wmsWave/confirmPick\n对应页面：outbound/pick/index.vue\n调用函数：confirmPick\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：确认拣货完成 → 按「一拣货任务一单」生成复核包装单"
+              }
+            },
+            {
+              "name": "#52 getPage · wmsPickTask/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsPickTask/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsPickTask",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #52]\n来源代码：wmsPickTaskApi.getPage\n后端路由：GET /api/wmsPickTask/getPage\n对应页面：outbound/pick/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/pick/component/pickDetailDialog.vue",
+          "description": "前端页面：outbound/pick/component/pickDetailDialog.vue",
+          "item": [
+            {
+              "name": "#53 getDetail · wmsPickTask/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsPickTask/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsPickTask",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #53]\n来源代码：wmsPickTaskApi.getDetail\n后端路由：GET /api/wmsPickTask/detail\n对应页面：outbound/pick/component/pickDetailDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/pick/component/pickWorkDialog.vue",
+          "description": "前端页面：outbound/pick/component/pickWorkDialog.vue",
+          "item": [
+            {
+              "name": "#54 getDetail · wmsPickTask/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsPickTask/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsPickTask",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #54]\n来源代码：wmsPickTaskApi.getDetail\n后端路由：GET /api/wmsPickTask/detail\n对应页面：outbound/pick/component/pickWorkDialog.vue\n调用函数：reload\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#55 submitPick · wmsWave/submitPick",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/submitPick",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "submitPick"
+                  ]
+                },
+                "description": "[接口编号 #55]\n来源代码：wmsPickTaskApi.submitPick\n后端路由：POST /api/wmsWave/submitPick\n对应页面：outbound/pick/component/pickWorkDialog.vue\n调用函数：pickRow、submitAll\n对应按钮/功能：「拣货」、「提交拣货」\n\n接口说明：逐行/整单提交拣货：回写实拣数量并把拣满的明细置「已完成」"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/recheck",
+          "description": "前端页面：outbound/recheck/index.vue",
+          "item": [
+            {
+              "name": "#56 assign · wmsRecheckOrder/assign",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsRecheckOrder/assign",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsRecheckOrder",
+                    "assign"
+                  ]
+                },
+                "description": "[接口编号 #56]\n来源代码：wmsRecheckOrderApi.assign\n后端路由：POST /api/wmsRecheckOrder/assign\n对应页面：outbound/recheck/index.vue\n调用函数：submitAssign\n对应按钮/功能：「确 定」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#57 getPage · wmsRecheckOrder/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsRecheckOrder/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsRecheckOrder",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #57]\n来源代码：wmsRecheckOrderApi.getPage\n后端路由：GET /api/wmsRecheckOrder/getPage\n对应页面：outbound/recheck/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#58 start · wmsRecheckOrder/start",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsRecheckOrder/start",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsRecheckOrder",
+                    "start"
+                  ]
+                },
+                "description": "[接口编号 #58]\n来源代码：wmsRecheckOrderApi.start\n后端路由：POST /api/wmsRecheckOrder/start\n对应页面：outbound/recheck/index.vue\n调用函数：start\n对应按钮/功能：「开始复核」\n\n接口说明：（前端 api 层未标注）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/recheck/component/packageDialog.vue",
+          "description": "前端页面：outbound/recheck/component/packageDialog.vue",
+          "item": [
+            {
+              "name": "#59 savePackage · wmsRecheckOrder/savePackage",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsRecheckOrder/savePackage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsRecheckOrder",
+                    "savePackage"
+                  ]
+                },
+                "description": "[接口编号 #59]\n来源代码：wmsRecheckOrderApi.savePackage\n后端路由：POST /api/wmsRecheckOrder/savePackage\n对应页面：outbound/recheck/component/packageDialog.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：录入打包信息"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/recheck/component/recheckDetailDialog.vue",
+          "description": "前端页面：outbound/recheck/component/recheckDetailDialog.vue",
+          "item": [
+            {
+              "name": "#60 getDetail · wmsRecheckOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsRecheckOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsRecheckOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #60]\n来源代码：wmsRecheckOrderApi.getDetail\n后端路由：GET /api/wmsRecheckOrder/detail\n对应页面：outbound/recheck/component/recheckDetailDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/recheck/component/recheckDetailDrawer.vue",
+          "description": "前端页面：outbound/recheck/component/recheckDetailDrawer.vue",
+          "item": [
+            {
+              "name": "#61 getDetail · wmsRecheckOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsRecheckOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsRecheckOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #61]\n来源代码：wmsRecheckOrderApi.getDetail\n后端路由：GET /api/wmsRecheckOrder/detail\n对应页面：outbound/recheck/component/recheckDetailDrawer.vue\n调用函数：openDrawer\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#62 ship · wmsRecheckOrder/ship",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsRecheckOrder/ship",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsRecheckOrder",
+                    "ship"
+                  ]
+                },
+                "description": "[接口编号 #62]\n来源代码：wmsRecheckOrderApi.ship\n后端路由：POST /api/wmsRecheckOrder/ship\n对应页面：outbound/recheck/component/recheckDetailDrawer.vue\n调用函数：ship\n对应按钮/功能：「确认正式出库」\n\n接口说明：确认正式出库"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/reserve",
+          "description": "前端页面：outbound/reserve/index.vue",
+          "item": [
+            {
+              "name": "#63 approve · wmsOutboundReserve/approve",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundReserve/approve",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundReserve",
+                    "approve"
+                  ]
+                },
+                "description": "[接口编号 #63]\n来源代码：wmsOutboundReserveApi.approve\n后端路由：POST /api/wmsOutboundReserve/approve\n对应页面：outbound/reserve/index.vue\n调用函数：approve\n对应按钮/功能：「审核」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#64 getPage · wmsOutboundReserve/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundReserve/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundReserve",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #64]\n来源代码：wmsOutboundReserveApi.getPage\n后端路由：GET /api/wmsOutboundReserve/getPage\n对应页面：outbound/reserve/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#65 reject · wmsOutboundReserve/reject",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundReserve/reject",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundReserve",
+                    "reject"
+                  ]
+                },
+                "description": "[接口编号 #65]\n来源代码：wmsOutboundReserveApi.reject\n后端路由：POST /api/wmsOutboundReserve/reject\n对应页面：outbound/reserve/index.vue\n调用函数：reject\n对应按钮/功能：「驳回」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#66 remove · wmsOutboundReserve/delete",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundReserve/delete",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundReserve",
+                    "delete"
+                  ]
+                },
+                "description": "[接口编号 #66]\n来源代码：wmsOutboundReserveApi.remove\n后端路由：POST /api/wmsOutboundReserve/delete\n对应页面：outbound/reserve/index.vue\n调用函数：del\n对应按钮/功能：「删除」\n\n接口说明：删除"
+              }
+            },
+            {
+              "name": "#67 startOutbound · wmsOutboundReserve/startOutbound",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundReserve/startOutbound",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundReserve",
+                    "startOutbound"
+                  ]
+                },
+                "description": "[接口编号 #67]\n来源代码：wmsOutboundReserveApi.startOutbound\n后端路由：POST /api/wmsOutboundReserve/startOutbound\n对应页面：outbound/reserve/index.vue\n调用函数：startOutbound\n对应按钮/功能：「开始出库」\n\n接口说明：开始出库：生成出库订单"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/reserve/component/detailDialog.vue",
+          "description": "前端页面：outbound/reserve/component/detailDialog.vue",
+          "item": [
+            {
+              "name": "#68 getDetail · wmsOutboundReserve/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundReserve/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundReserve",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #68]\n来源代码：wmsOutboundReserveApi.getDetail\n后端路由：GET /api/wmsOutboundReserve/detail\n对应页面：outbound/reserve/component/detailDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/reserve/component/editReserve.vue",
+          "description": "前端页面：outbound/reserve/component/editReserve.vue",
+          "item": [
+            {
+              "name": "#69 add · wmsOutboundReserve/add",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundReserve/add",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundReserve",
+                    "add"
+                  ]
+                },
+                "description": "[接口编号 #69]\n来源代码：wmsOutboundReserveApi.add\n后端路由：POST /api/wmsOutboundReserve/add\n对应页面：outbound/reserve/component/editReserve.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：新增"
+              }
+            },
+            {
+              "name": "#70 getDetail · wmsOutboundReserve/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundReserve/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundReserve",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #70]\n来源代码：wmsOutboundReserveApi.getDetail\n后端路由：GET /api/wmsOutboundReserve/detail\n对应页面：outbound/reserve/component/editReserve.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#71 update · wmsOutboundReserve/update",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundReserve/update",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundReserve",
+                    "update"
+                  ]
+                },
+                "description": "[接口编号 #71]\n来源代码：wmsOutboundReserveApi.update\n后端路由：POST /api/wmsOutboundReserve/update\n对应页面：outbound/reserve/component/editReserve.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：编辑"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/wave",
+          "description": "前端页面：outbound/wave/index.vue",
+          "item": [
+            {
+              "name": "#72 getPage · wmsWave/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #72]\n来源代码：wmsWaveApi.getPage\n后端路由：GET /api/wmsWave/getPage\n对应页面：outbound/wave/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#73 issue · wmsWave/issue",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/issue",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "issue"
+                  ]
+                },
+                "description": "[接口编号 #73]\n来源代码：wmsWaveApi.issue\n后端路由：POST /api/wmsWave/issue\n对应页面：outbound/wave/index.vue\n调用函数：confirmIssue\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：创建出库任务（波次）：manualSources 为空按策略（allocation_rule）分配；非空按手动选定的装载行下发。 strategyCode 必须与推荐弹框所选一致，否则「预览的货源」与「实际下发的货源」会不一致。"
+              }
+            },
+            {
+              "name": "#74 recommendSources · wmsWave/recommendOutboundSources",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/recommendOutboundSources",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "recommendOutboundSources"
+                  ]
+                },
+                "description": "[接口编号 #74]\n来源代码：wmsWaveApi.recommendSources\n后端路由：GET /api/wmsWave/recommendOutboundSources\n对应页面：outbound/wave/index.vue\n调用函数：loadRecommend\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：推荐出库货源库位（WMS通用策略表 · 拣货策略，与创建任务同一分配算法的只读预览）： waveId / orderId 二选一；strategyCode 由弹框「切换策略」下拉传入（留空 = 优先级最高）。 返回行带 strategyCode/strategyName/allocationRule，前端取首行显示「当前策略」。"
+              }
+            },
+            {
+              "name": "#75 void · wmsWave/void",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/void",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "void"
+                  ]
+                },
+                "description": "[接口编号 #75]\n来源代码：wmsWaveApi.void\n后端路由：POST /api/wmsWave/void\n对应页面：outbound/wave/index.vue\n调用函数：voidWave\n对应按钮/功能：「作废」\n\n接口说明：（前端 api 层未标注）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/wave/component/addWaveDialog.vue",
+          "description": "前端页面：outbound/wave/component/addWaveDialog.vue",
+          "item": [
+            {
+              "name": "#76 getPage · wmsOutboundOrder/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsOutboundOrder/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsOutboundOrder",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #76]\n来源代码：wmsOutboundOrderApi.getPage\n后端路由：GET /api/wmsOutboundOrder/getPage\n对应页面：outbound/wave/component/addWaveDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#77 addWave · wmsWave/addWave",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/addWave",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "addWave"
+                  ]
+                },
+                "description": "[接口编号 #77]\n来源代码：wmsWaveApi.addWave\n后端路由：POST /api/wmsWave/addWave\n对应页面：outbound/wave/component/addWaveDialog.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：新建波次并合并若干出库订单"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/wave/component/assignDialog.vue",
+          "description": "前端页面：outbound/wave/component/assignDialog.vue",
+          "item": [
+            {
+              "name": "#78 assign · wmsWave/assign",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/assign",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "assign"
+                  ]
+                },
+                "description": "[接口编号 #78]\n来源代码：wmsWaveApi.assign\n后端路由：POST /api/wmsWave/assign\n对应页面：outbound/wave/component/assignDialog.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：（前端 api 层未标注）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/wave/component/pickDialog.vue",
+          "description": "前端页面：outbound/wave/component/pickDialog.vue",
+          "item": [
+            {
+              "name": "#79 getPickTask · wmsWave/pickTask",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/pickTask",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "pickTask"
+                  ]
+                },
+                "description": "[接口编号 #79]\n来源代码：wmsWaveApi.getPickTask\n后端路由：GET /api/wmsWave/pickTask\n对应页面：outbound/wave/component/pickDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：查看该波次的拣货任务（含明细）"
+              }
+            },
+            {
+              "name": "#80 reportAbnormal · wmsWave/reportAbnormal",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/reportAbnormal",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "reportAbnormal"
+                  ]
+                },
+                "description": "[接口编号 #80]\n来源代码：wmsWaveApi.reportAbnormal\n后端路由：POST /api/wmsWave/reportAbnormal\n对应页面：outbound/wave/component/pickDialog.vue\n调用函数：reportAbnormal\n对应按钮/功能：「异常上报」\n\n接口说明：拣货异常上报：任务挂起，处理完用 resume 恢复"
+              }
+            },
+            {
+              "name": "#81 resume · wmsWave/resume",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/resume",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "resume"
+                  ]
+                },
+                "description": "[接口编号 #81]\n来源代码：wmsWaveApi.resume\n后端路由：POST /api/wmsWave/resume\n对应页面：outbound/wave/component/pickDialog.vue\n调用函数：resumePick\n对应按钮/功能：「恢复拣货」\n\n接口说明：恢复拣货：异常处理完毕后继续拣货"
+              }
+            },
+            {
+              "name": "#82 submitPick · wmsWave/submitPick",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/submitPick",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "submitPick"
+                  ]
+                },
+                "description": "[接口编号 #82]\n来源代码：wmsWaveApi.submitPick\n后端路由：POST /api/wmsWave/submitPick\n对应页面：outbound/wave/component/pickDialog.vue\n调用函数：pickRow、details\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：提交拣货：按本次增量扣减库存并回写订单已拣数量"
+              }
+            }
+          ]
+        },
+        {
+          "name": "outbound/wave/component/waveOrdersDialog.vue",
+          "description": "前端页面：outbound/wave/component/waveOrdersDialog.vue",
+          "item": [
+            {
+              "name": "#83 getDetail · wmsWave/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWave/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWave",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #83]\n来源代码：wmsWaveApi.getDetail\n后端路由：GET /api/wmsWave/detail\n对应页面：outbound/wave/component/waveOrdersDialog.vue\n调用函数：openDialog\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "stock",
+      "item": [
+        {
+          "name": "stock/check",
+          "description": "前端页面：stock/check/index.vue",
+          "item": [
+            {
+              "name": "#84 cancel · wmsCheckOrder/cancel",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsCheckOrder/cancel",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsCheckOrder",
+                    "cancel"
+                  ]
+                },
+                "description": "[接口编号 #84]\n来源代码：wmsCheckOrderApi.cancel\n后端路由：POST /api/wmsCheckOrder/cancel\n对应页面：stock/check/index.vue\n调用函数：cancel\n对应按钮/功能：「取消」\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#85 finish · wmsCheckOrder/finish",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsCheckOrder/finish",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsCheckOrder",
+                    "finish"
+                  ]
+                },
+                "description": "[接口编号 #85]\n来源代码：wmsCheckOrderApi.finish\n后端路由：POST /api/wmsCheckOrder/finish\n对应页面：stock/check/index.vue\n调用函数：finish\n对应按钮/功能：「差异入账」\n\n接口说明：差异入账：盘盈/盘亏写回库存"
+              }
+            },
+            {
+              "name": "#86 getPage · wmsCheckOrder/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsCheckOrder/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsCheckOrder",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #86]\n来源代码：wmsCheckOrderApi.getPage\n后端路由：GET /api/wmsCheckOrder/getPage\n对应页面：stock/check/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#87 start · wmsCheckOrder/start",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsCheckOrder/start",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsCheckOrder",
+                    "start"
+                  ]
+                },
+                "description": "[接口编号 #87]\n来源代码：wmsCheckOrderApi.start\n后端路由：POST /api/wmsCheckOrder/start\n对应页面：stock/check/index.vue\n调用函数：start\n对应按钮/功能：「开始盘点」\n\n接口说明：（前端 api 层未标注）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "stock/check/component/checkDetailDialog.vue",
+          "description": "前端页面：stock/check/component/checkDetailDialog.vue",
+          "item": [
+            {
+              "name": "#88 getDetail · wmsCheckOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsCheckOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsCheckOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #88]\n来源代码：wmsCheckOrderApi.getDetail\n后端路由：GET /api/wmsCheckOrder/detail\n对应页面：stock/check/component/checkDetailDialog.vue\n调用函数：loadDetail\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        },
+        {
+          "name": "stock/check/component/checkLocationPreviewDialog.vue",
+          "description": "前端页面：stock/check/component/checkLocationPreviewDialog.vue",
+          "item": [
+            {
+              "name": "#89 getBoard · wmsLocation/board",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsLocation/board",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsLocation",
+                    "board"
+                  ]
+                },
+                "description": "[接口编号 #89]\n来源代码：wmsLocationApi.getBoard\n后端路由：GET /api/wmsLocation/board\n对应页面：stock/check/component/checkLocationPreviewDialog.vue\n调用函数：loadLocations\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：看板查询：库位+托盘+物料明细+进行中任务+OPC托盘状态（?warehouseId=&zoneId=&keyword=）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "stock/check/component/editCheck.vue",
+          "description": "前端页面：stock/check/component/editCheck.vue",
+          "item": [
+            {
+              "name": "#90 add · wmsCheckOrder/add",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsCheckOrder/add",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsCheckOrder",
+                    "add"
+                  ]
+                },
+                "description": "[接口编号 #90]\n来源代码：wmsCheckOrderApi.add\n后端路由：POST /api/wmsCheckOrder/add\n对应页面：stock/check/component/editCheck.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：新增"
+              }
+            }
+          ]
+        },
+        {
+          "name": "stock/check/component/inputQtyDialog.vue",
+          "description": "前端页面：stock/check/component/inputQtyDialog.vue",
+          "item": [
+            {
+              "name": "#91 getDetail · wmsCheckOrder/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsCheckOrder/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsCheckOrder",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #91]\n来源代码：wmsCheckOrderApi.getDetail\n后端路由：GET /api/wmsCheckOrder/detail\n对应页面：stock/check/component/inputQtyDialog.vue\n调用函数：loadDetail\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            },
+            {
+              "name": "#92 inputRealQty · wmsCheckOrder/inputRealQty",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsCheckOrder/inputRealQty",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsCheckOrder",
+                    "inputRealQty"
+                  ]
+                },
+                "description": "[接口编号 #92]\n来源代码：wmsCheckOrderApi.inputRealQty\n后端路由：POST /api/wmsCheckOrder/inputRealQty\n对应页面：stock/check/component/inputQtyDialog.vue\n调用函数：submit\n对应按钮/功能：「提 交」\n\n接口说明：录入实盘数（支持分批）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "stock/history",
+          "description": "前端页面：stock/history/index.vue",
+          "item": [
+            {
+              "name": "#93 getPage · wmsInventoryHistory/page",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInventoryHistory/page",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInventoryHistory",
+                    "page"
+                  ]
+                },
+                "description": "[接口编号 #93]\n来源代码：wmsInventoryHistoryApi.getPage\n后端路由：GET /api/wmsInventoryHistory/page\n对应页面：stock/history/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询（类型/方向/操作库位/物料/单号/关键字 + 操作时间范围筛选）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "stock/inventory",
+          "description": "前端页面：stock/inventory/index.vue",
+          "item": [
+            {
+              "name": "#94 getPage · wmsInventory/page",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInventory/page",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInventory",
+                    "page"
+                  ]
+                },
+                "description": "[接口编号 #94]\n来源代码：wmsInventoryApi.getPage\n后端路由：GET /api/wmsInventory/page\n对应页面：stock/inventory/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：（前端 api 层未标注）"
+              }
+            },
+            {
+              "name": "#95 getSummary · wmsInventory/summary",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInventory/summary",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInventory",
+                    "summary"
+                  ]
+                },
+                "description": "[接口编号 #95]\n来源代码：wmsInventoryApi.getSummary\n后端路由：GET /api/wmsInventory/summary\n对应页面：stock/inventory/index.vue\n调用函数：loadSummary\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：库存汇总"
+              }
+            },
+            {
+              "name": "#96 refreshTotal · wmsInventory/refreshTotal",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInventory/refreshTotal",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInventory",
+                    "refreshTotal"
+                  ]
+                },
+                "description": "[接口编号 #96]\n来源代码：wmsInventoryApi.refreshTotal\n后端路由：POST /api/wmsInventory/refreshTotal\n对应页面：stock/inventory/index.vue\n调用函数：handleRefreshTotal\n对应按钮/功能：「刷新统计总库存」\n\n接口说明：刷新统计当前总库存：按 SUM(Quantity - LockedQuantity) 覆盖重算 Qty（不动 FrozenQty），warehouseId 不传=全部仓库"
+              }
+            }
+          ]
+        },
+        {
+          "name": "stock/inventory/component/historyDialog.vue",
+          "description": "前端页面：stock/inventory/component/historyDialog.vue",
+          "item": [
+            {
+              "name": "#97 getHistoryByInventory · wmsInventory/historyByInventory",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInventory/historyByInventory",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInventory",
+                    "historyByInventory"
+                  ]
+                },
+                "description": "[接口编号 #97]\n来源代码：wmsInventoryApi.getHistoryByInventory\n后端路由：GET /api/wmsInventory/historyByInventory\n对应页面：stock/inventory/component/historyDialog.vue\n调用函数：loadInventoryHistory\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：某条库存的变动历史（台账行内「流水」按钮，不分页）"
+              }
+            },
+            {
+              "name": "#98 getPage · wmsInventoryHistory/page",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsInventoryHistory/page",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsInventoryHistory",
+                    "page"
+                  ]
+                },
+                "description": "[接口编号 #98]\n来源代码：wmsInventoryHistoryApi.getPage\n后端路由：GET /api/wmsInventoryHistory/page\n对应页面：stock/inventory/component/historyDialog.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询（类型/方向/操作库位/物料/单号/关键字 + 操作时间范围筛选）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "stock/inventory/component/quickActionDialog.vue",
+          "description": "前端页面：stock/inventory/component/quickActionDialog.vue",
+          "item": [
+            {
+              "name": "#99 quickAction · wmsMovement/quickAction",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsMovement/quickAction",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsMovement",
+                    "quickAction"
+                  ]
+                },
+                "description": "[接口编号 #99]\n来源代码：wmsMovementApi.quickAction\n后端路由：POST /api/wmsMovement/quickAction\n对应页面：stock/inventory/component/quickActionDialog.vue\n调用函数：submit\n对应按钮/功能：「确 定」\n\n接口说明：台账快捷操作：冻结/解冻（台账页已去掉「移库」入口，整托移库走移库订单页）"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workbench",
+      "item": [
+        {
+          "name": "workbench",
+          "description": "前端页面：workbench/index.vue",
+          "item": [
+            {
+              "name": "#100 getOverview · wmsWorkbench/overview",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWorkbench/overview",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWorkbench",
+                    "overview"
+                  ]
+                },
+                "description": "[接口编号 #100]\n来源代码：wmsWorkbenchApi.getOverview\n后端路由：GET /api/wmsWorkbench/overview\n对应页面：workbench/index.vue\n调用函数：loadOverview\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：概览：待办 + 今日出入库 + 库存概况"
+              }
+            },
+            {
+              "name": "#101 getRecent · wmsWorkbench/recent",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsWorkbench/recent",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsWorkbench",
+                    "recent"
+                  ]
+                },
+                "description": "[接口编号 #101]\n来源代码：wmsWorkbenchApi.getRecent\n后端路由：GET /api/wmsWorkbench/recent\n对应页面：workbench/index.vue\n调用函数：loadRecent\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：最近单据：type = inbound | outbound | history"
+              }
+            }
+          ]
+        },
+        {
+          "name": "workbench/locationBoard",
+          "description": "前端页面：workbench/locationBoard/index.vue",
+          "item": [
+            {
+              "name": "#102 boardCheck · wmsCheckOrder/boardCheck",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsCheckOrder/boardCheck",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsCheckOrder",
+                    "boardCheck"
+                  ]
+                },
+                "description": "[接口编号 #102]\n来源代码：wmsCheckOrderApi.boardCheck\n后端路由：POST /api/wmsCheckOrder/boardCheck\n对应页面：workbench/locationBoard/index.vue\n调用函数：doCheckAll\n对应按钮/功能：「批量盘点{{ checkPending.length ? `（${checkPending.length}）` : '' }}」\n\n接口说明：库位看板快捷盘点：一次调用完成建单→录实盘→差异入账，返回已完成的盘点单"
+              }
+            },
+            {
+              "name": "#103 deviceInOut · wmsLocation/deviceInOut",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsLocation/deviceInOut",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsLocation",
+                    "deviceInOut"
+                  ]
+                },
+                "description": "[接口编号 #103]\n来源代码：wmsLocationApi.deviceInOut\n后端路由：POST /api/wmsLocation/deviceInOut\n对应页面：workbench/locationBoard/index.vue\n调用函数：doDevice\n对应按钮/功能：「创建设备任务」\n\n接口说明：托盘设备出入库：只建设备任务（不建单不动账）"
+              }
+            },
+            {
+              "name": "#104 getBoard · wmsLocation/board",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsLocation/board",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsLocation",
+                    "board"
+                  ]
+                },
+                "description": "[接口编号 #104]\n来源代码：wmsLocationApi.getBoard\n后端路由：GET /api/wmsLocation/board\n对应页面：workbench/locationBoard/index.vue\n调用函数：loadBoard\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：看板查询：库位+托盘+物料明细+进行中任务+OPC托盘状态（?warehouseId=&zoneId=&keyword=）"
+              }
+            },
+            {
+              "name": "#105 getMoveTargets · wmsLocation/getMoveTargets",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsLocation/getMoveTargets",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsLocation",
+                    "getMoveTargets"
+                  ]
+                },
+                "description": "[接口编号 #105]\n来源代码：wmsLocationApi.getMoveTargets\n后端路由：GET /api/wmsLocation/getMoveTargets\n对应页面：workbench/locationBoard/index.vue\n调用函数：openMove\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：移库目标库位：当前仓库内可用且无托盘的库位（双深后位要求前位无托盘），与 move 执行同一套校验"
+              }
+            },
+            {
+              "name": "#106 move · wmsLocation/move",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsLocation/move",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsLocation",
+                    "move"
+                  ]
+                },
+                "description": "[接口编号 #106]\n来源代码：wmsLocationApi.move\n后端路由：POST /api/wmsLocation/move\n对应页面：workbench/locationBoard/index.vue\n调用函数：doMove\n对应按钮/功能：「创建移库任务」\n\n接口说明：移库：起始必须有托盘、目标必须空位，库存流水+设备任务一次完成"
+              }
+            },
+            {
+              "name": "#107 startInOut · wmsLocation/startInOut",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsLocation/startInOut",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsLocation",
+                    "startInOut"
+                  ]
+                },
+                "description": "[接口编号 #107]\n来源代码：wmsLocationApi.startInOut\n后端路由：POST /api/wmsLocation/startInOut\n对应页面：workbench/locationBoard/index.vue\n调用函数：doStart\n对应按钮/功能：「发起任务」\n\n接口说明：出入库一步发起：校验+建单+建待执行设备任务，返回数量上限/单号/任务号（执行在「设备任务」页）"
+              }
+            }
+          ]
+        },
+        {
+          "name": "workbench/rack3d",
+          "description": "前端页面：workbench/rack3d/index.vue",
+          "item": [
+            {
+              "name": "#108 deviceCallback · wmsTask/deviceCallback",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsTask/deviceCallback",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsTask",
+                    "deviceCallback"
+                  ]
+                },
+                "description": "[接口编号 #108]\n来源代码：wmsTaskApi.deviceCallback\n后端路由：POST /api/wmsTask/deviceCallback\n对应页面：workbench/rack3d/index.vue\n调用函数：executeRealTask\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：设备回报完成：执行中 → 设备操作已完成（不改库存账，3D 模拟硬件操作用）"
+              }
+            },
+            {
+              "name": "#109 start · wmsTask/start",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsTask/start",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsTask",
+                    "start"
+                  ]
+                },
+                "description": "[接口编号 #109]\n来源代码：wmsTaskApi.start\n后端路由：POST /api/wmsTask/start\n对应页面：workbench/rack3d/index.vue\n调用函数：executeRealTask\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：下发任务：待定/待处理/重新执行 → 执行中"
+              }
+            }
+          ]
+        },
+        {
+          "name": "workbench/task",
+          "description": "前端页面：workbench/task/index.vue",
+          "item": [
+            {
+              "name": "#110 fail · wmsTask/fail",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsTask/fail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsTask",
+                    "fail"
+                  ]
+                },
+                "description": "[接口编号 #110]\n来源代码：wmsTaskApi.fail\n后端路由：POST /api/wmsTask/fail\n对应页面：workbench/task/index.vue\n调用函数：handleFail\n对应按钮/功能：「失败」\n\n接口说明：任务失败：执行中/设备已完成 → 操作失败待处理（reason 必填）"
+              }
+            },
+            {
+              "name": "#111 finish · wmsTask/finish",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsTask/finish",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsTask",
+                    "finish"
+                  ]
+                },
+                "description": "[接口编号 #111]\n来源代码：wmsTaskApi.finish\n后端路由：POST /api/wmsTask/finish\n对应页面：workbench/task/index.vue\n调用函数：handleFinish\n对应按钮/功能：「完成」\n\n接口说明：完成任务：执行中/设备已完成 → 回调执行完（统一结算入账）"
+              }
+            },
+            {
+              "name": "#112 getPage · wmsTask/getPage",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsTask/getPage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsTask",
+                    "getPage"
+                  ]
+                },
+                "description": "[接口编号 #112]\n来源代码：wmsTaskApi.getPage\n后端路由：GET /api/wmsTask/getPage\n对应页面：workbench/task/index.vue\n调用函数：（未匹配到函数，可能由子组件/工具调用）\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：分页查询"
+              }
+            },
+            {
+              "name": "#113 remove · wmsTask/delete",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsTask/delete",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsTask",
+                    "delete"
+                  ]
+                },
+                "description": "[接口编号 #113]\n来源代码：wmsTaskApi.remove\n后端路由：POST /api/wmsTask/delete\n对应页面：workbench/task/index.vue\n调用函数：handleDelete\n对应按钮/功能：「删除」\n\n接口说明：删除"
+              }
+            },
+            {
+              "name": "#114 retry · wmsTask/retry",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsTask/retry",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsTask",
+                    "retry"
+                  ]
+                },
+                "description": "[接口编号 #114]\n来源代码：wmsTaskApi.retry\n后端路由：POST /api/wmsTask/retry\n对应页面：workbench/task/index.vue\n调用函数：handleRetry\n对应按钮/功能：「重新执行」\n\n接口说明：重新执行：失败 → 重新执行（再 start 进入执行中）"
+              }
+            },
+            {
+              "name": "#115 start · wmsTask/start",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsTask/start",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsTask",
+                    "start"
+                  ]
+                },
+                "description": "[接口编号 #115]\n来源代码：wmsTaskApi.start\n后端路由：POST /api/wmsTask/start\n对应页面：workbench/task/index.vue\n调用函数：handleStart\n对应按钮/功能：「下发」\n\n接口说明：下发任务：待定/待处理/重新执行 → 执行中"
+              }
+            }
+          ]
+        },
+        {
+          "name": "workbench/task/component/taskDetailDialog.vue",
+          "description": "前端页面：workbench/task/component/taskDetailDialog.vue",
+          "item": [
+            {
+              "name": "#116 getDetail · wmsTask/detail",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/wmsTask/detail",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "wmsTask",
+                    "detail"
+                  ]
+                },
+                "description": "[接口编号 #116]\n来源代码：wmsTaskApi.getDetail\n后端路由：GET /api/wmsTask/detail\n对应页面：workbench/task/component/taskDetailDialog.vue\n调用函数：loadDetail\n对应按钮/功能：（无独立按钮，由以上函数触发）\n\n接口说明：详情"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

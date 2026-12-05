@@ -1,0 +1,10 @@
+{
+  "$schema": "https://gitee.com/dotnetchina/Furion/raw/v4/schemas/v4/furion-schema.json",
+
+  // 枚举配置（将所有枚举转成字典）
+  // 前后端对应关系：后端枚举是唯一事实源，枚举类名 = 前端字典 code（如 <g-sys-dict code="WmsInboundTypeEnum" />）
+  // 注意：必须把新建程序集名称加进来，否则 Wms.Application 里的枚举不会被转成字典
+  "Enum": {
+    "EntityAssemblyNames": [ "Admin.", "Wms." ] // 枚举所在程序集（自行添加新建程序集名称）
+  }
+}
