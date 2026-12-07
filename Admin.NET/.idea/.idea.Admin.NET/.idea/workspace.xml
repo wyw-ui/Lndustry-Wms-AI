@@ -16,8 +16,9 @@
     <configurations />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="d28a62f7-db6d-47fd-bf24-36a93e924953" name="Changes" comment="Merge branch 'master' of http://192.168.2.220:3000/admin/Lndustry-Wms&#10;# Please enter a commit message to explain why this merge is necessary,&#10;# especially if it merges an updated upstream into a topic branch.&#10;#&#10;# Lines starting with '#' will be ignored, and an empty message aborts&#10;# the commit.">
-      <change beforePath="$PROJECT_DIR$/../README.md" beforeDir="false" afterPath="$PROJECT_DIR$/../README.md" afterDir="false" />
+    <list default="true" id="d28a62f7-db6d-47fd-bf24-36a93e924953" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.idea/.idea.Admin.NET/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/.idea.Admin.NET/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../Web/public/config.js" beforeDir="false" afterPath="$PROJECT_DIR$/../Web/public/config.js" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -55,23 +56,23 @@
   <component name="MetaFilesCheckinStateConfiguration" checkMetaFiles="true" />
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="1.0000246024629742" />
-      <entry key="MS500" value="1.2450344139248717" />
-      <entry key="S2" value="2.7822947872051937" />
-      <entry key="S5" value="4.639003589282503" />
-      <entry key="S10" value="6.201100556399498" />
-      <entry key="S30" value="8.241250497506366" />
-      <entry key="S60" value="9.27146355970283" />
-      <entry key="M2" value="10.011964144682835" />
-      <entry key="M5" value="10.624569534555707" />
-      <entry key="M10" value="11.358429135286475" />
-      <entry key="M15" value="12.135495446045235" />
-      <entry key="M30" value="14.364241464224214" />
-      <entry key="H1" value="19.24043032677528" />
-      <entry key="H2" value="29.251543068999666" />
-      <entry key="H4" value="48.704545740383566" />
-      <entry key="D1" value="239.3894349633935" />
-      <entry key="W1" value="754.8402114765559" />
+      <entry key="MS100" value="1.0044561082673897" />
+      <entry key="MS500" value="1.3467730292413913" />
+      <entry key="S2" value="2.267034333694964" />
+      <entry key="S5" value="3.049861686264628" />
+      <entry key="S10" value="3.465501602078596" />
+      <entry key="S30" value="3.8065535081473554" />
+      <entry key="S60" value="3.9012201766334997" />
+      <entry key="M2" value="3.9500842507567664" />
+      <entry key="M5" value="3.9799059715083147" />
+      <entry key="M10" value="3.9899315975953358" />
+      <entry key="M15" value="3.9933039496539076" />
+      <entry key="M30" value="4.015781061408553" />
+      <entry key="H1" value="4.724592890139926" />
+      <entry key="H2" value="9.801987910627854" />
+      <entry key="H4" value="25.91299896613869" />
+      <entry key="D1" value="214.06848808377833" />
+      <entry key="W1" value="747.0280415775758" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
@@ -80,36 +81,36 @@
       <entry key="S5" value="0.0" />
       <entry key="S10" value="0.0" />
       <entry key="S30" value="0.0" />
-      <entry key="S60" value="5.4610892834444325E-177" />
-      <entry key="M2" value="1.0449581113940769E-88" />
-      <entry key="M5" value="9.732946941417475E-36" />
-      <entry key="M10" value="4.414057516941687E-18" />
-      <entry key="M15" value="3.4054385461579598E-12" />
-      <entry key="M30" value="2.7399702974496476E-6" />
-      <entry key="H1" value="0.0029352920330878857" />
-      <entry key="H2" value="0.1419267411217308" />
-      <entry key="H4" value="1.2964440175313885" />
-      <entry key="D1" value="14.50517507512671" />
-      <entry key="W1" value="49.249340584788605" />
+      <entry key="S60" value="3.1896691922807895E-269" />
+      <entry key="M2" value="7.986050735102748E-135" />
+      <entry key="M5" value="3.4796665573587114E-54" />
+      <entry key="M10" value="2.639274881900933E-27" />
+      <entry key="M15" value="2.416967470111324E-18" />
+      <entry key="M30" value="2.308313193159252E-9" />
+      <entry key="H1" value="8.519728500725111E-5" />
+      <entry key="H2" value="0.02417973019009839" />
+      <entry key="H4" value="0.5351153115514536" />
+      <entry key="D1" value="12.516183162563262" />
+      <entry key="W1" value="48.22256063214113" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="0.0044486511671879714" />
-      <entry key="MS500" value="0.5806434935801865" />
-      <entry key="S2" value="2.5100690018298284" />
-      <entry key="S5" value="4.480069356099395" />
-      <entry key="S10" value="6.102851300241889" />
-      <entry key="S30" value="8.202133508605293" />
-      <entry key="S60" value="9.250806865957964" />
-      <entry key="M2" value="10.0013117004605" />
-      <entry key="M5" value="10.620215287945243" />
-      <entry key="M10" value="11.356207331353527" />
-      <entry key="M15" value="12.133984970279467" />
-      <entry key="M30" value="14.36345270297665" />
-      <entry key="H1" value="19.242937276967638" />
-      <entry key="H2" value="29.393184902774216" />
-      <entry key="H4" value="50.000648624988756" />
-      <entry key="D1" value="253.89408003262963" />
-      <entry key="W1" value="804.0892311683027" />
+      <entry key="MS100" value="0.9659363296427153" />
+      <entry key="MS500" value="1.0159523804024708" />
+      <entry key="S2" value="1.8504957287301027" />
+      <entry key="S5" value="2.8072732970674874" />
+      <entry key="S10" value="3.3274407573738376" />
+      <entry key="S30" value="3.7563245433859764" />
+      <entry key="S60" value="3.8755463628660802" />
+      <entry key="M2" value="3.9371048926152596" />
+      <entry key="M5" value="3.9746796993385423" />
+      <entry key="M10" value="3.9873126780753654" />
+      <entry key="M15" value="3.9915567148126776" />
+      <entry key="M30" value="4.0149061107939055" />
+      <entry key="H1" value="4.724228064211708" />
+      <entry key="H2" value="9.825899686112075" />
+      <entry key="H4" value="26.447863313787295" />
+      <entry key="D1" value="226.5841954293885" />
+      <entry key="W1" value="795.2502853613544" />
     </decayedShown>
   </component>
   <component name="ProblemsViewState">
@@ -126,7 +127,7 @@
   </component>
   <component name="PropertiesComponent">{
   &quot;keyToString&quot;: {
-    &quot;.NET Launch Settings Profile.Admin.NET.Web.Entry.executor&quot;: &quot;Run&quot;,
+    &quot;.NET Launch Settings Profile.Admin.NET.Web.Entry.executor&quot;: &quot;Debug&quot;,
     &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
     &quot;Publish to folder.Publish Admin.NET.Web.Entry to folder.executor&quot;: &quot;Run&quot;,
     &quot;RunOnceActivity.MCP Project settings loaded&quot;: &quot;true&quot;,
@@ -313,15 +314,8 @@
       <workItem from="1796257471899" duration="6091000" />
       <workItem from="1796375655821" duration="401000" />
       <workItem from="1796376529686" duration="142000" />
-      <workItem from="1796430547659" duration="5994000" />
-    </task>
-    <task id="LOCAL-00180" summary="1统一区分来源&#10;库位操作台创建的单据加来源标识：source=库位操作台。&#10;单号可加前缀区分，但设备任务逻辑复用现有流程。&#10;2入库&#10;创建入库单：状态=待上架。&#10;创建上架任务：状态建议=待执行，设备接单后=上架中。&#10;设备任务完成：上架任务=已完成，入库单=已上架。&#10;3出库&#10;创建出库单：状态=出库任务已创建。&#10;创建拣货任务：状态=待出库。&#10;设备任务完成：拣货任务=已完成，出库单=已出库。&#10;4盘点&#10;创建盘点单：盘点范围=指定库位。&#10;创建盘点明细：初始状态=待盘点，不是完成。&#10;盘点完成后：盘点单汇总=已完成。&#10;5移库&#10;创建移库单和明细：状态=待执行。&#10;设备任务完成：明细=已完成，移库单=已完成。&#10;关键修复">
-      <option name="closed" value="true" />
-      <created>1795155938740</created>
-      <option name="number" value="00180" />
-      <option name="presentableId" value="LOCAL-00180" />
-      <option name="project" value="LOCAL" />
-      <updated>1795155938740</updated>
+      <workItem from="1796430547659" duration="12798000" />
+      <workItem from="1796603648680" duration="987000" />
     </task>
     <task id="LOCAL-00181" summary="WmsBoard3DService优化下这个服务中的方法&#10;taskPalletInfo拆分出去成独立的类">
       <option name="closed" value="true" />
@@ -707,7 +701,15 @@
       <option name="project" value="LOCAL" />
       <updated>1796434808486</updated>
     </task>
-    <option name="localTasksCounter" value="229" />
+    <task id="LOCAL-00229" summary="readme">
+      <option name="closed" value="true" />
+      <created>1796438711949</created>
+      <option name="number" value="00229" />
+      <option name="presentableId" value="LOCAL-00229" />
+      <option name="project" value="LOCAL" />
+      <updated>1796438711950</updated>
+    </task>
+    <option name="localTasksCounter" value="230" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -728,7 +730,6 @@
   </component>
   <component name="VcsManagerConfiguration">
     <option name="CLEAR_INITIAL_COMMIT_MESSAGE" value="true" />
-    <MESSAGE value="设备任务 下发 如果任务详细有容器编码。本次入库托盘 默认填写容器编码，任务详细没有容器编码，默认空" />
     <MESSAGE value="移库优化" />
     <MESSAGE value="设备任务 1出库时候下发弹框没有显示目标库位  优化显示" />
     <MESSAGE value="任务类型" />
@@ -753,7 +754,8 @@
     <MESSAGE value="去掉波次拣货人员" />
     <MESSAGE value="CreateBoardInboundAsync 改为返回 (Order, PutawayTaskId, PutawayDetailIds)。&#10;新增按 TaskId 回查上架明细 ID 的兜底，避免依赖 SqlSugar 批量插入回填。&#10;Admin.NET/Wms.Application/Service/Basic/WmsLocation/WmsLocationService.cs:737&#10;&#10;StartInOut 接收并透传 putawayDetailIds 到设备任务创建流程。&#10;Admin.NET/Wms.Application/Service/Common/WmsTask/WmsTaskService.cs&#10;&#10;CreateInOutTaskAsync / InsertInOutTaskDetailsAsync 支持按明细行写入真实 wms_task_detail.OrderDetailId，其他调用方仍保持 0（:930、:996）。&#10;GetPutawayDeviceTaskStatusesAsync 改为按 OrderDetailId 分组；真实设备任务优先于历史镜像行；历史看板入库仍保留 SKU/批次/库位业务键兜底（:586）。&#10;新增状态优先级聚合：失败/设备失败 &gt; 重试 &gt; 执行中 &gt; 待执行 &gt; 设备完成 &gt; 未定义 &gt; 已完成，避免单条完成态掩盖异常或在途任务（:628）。&#10;抽取 IsPutawayRelatedInboundTask，统一普通上架、看板入库、历史镜像行的任务判别（:47、:2796）。" />
     <MESSAGE value="fitst" />
-    <option name="LAST_COMMIT_MESSAGE" value="fitst" />
+    <MESSAGE value="readme" />
+    <option name="LAST_COMMIT_MESSAGE" value="readme" />
   </component>
   <component name="XDebuggerManager">
     <breakpoint-manager>
