@@ -14,8 +14,22 @@ bash bootstrap.sh
 bootstrap.bat
 ```
 
-脚本依次检查 Python、MySQL 3306、`.env`；按需拉起 Ollama CPU 实例 11435 与 uvicorn 8100；最后跑 `/health` + 一条 `/chat` 库存查询 smoke test。
+脚本依次检查 Python、MySQL 3306、`.env`；**按 `.env` 的 LLM 配置决定是否拉起本地 Ollama**（远程 14B 模式会跳过），然后按需启动 uvicorn 8100；最后跑 `/health` + 一条 `/chat` 库存查询 smoke test。
 **不会自动建库、不会自动跑 seed**，避免误改数据；建库/导入/造数仍需人工按本文档执行。
+
+## LLM 后端（生产 14B）
+
+生产部署使用 `qwen2.5:14b`，可跑在客户机本地或局域网服务器。只需改 `.env` 三项，代码/脚本不用动：
+
+```env
+LLM_BACKEND=ollama
+LLM_BASE_URL=http://127.0.0.1:11434   # 客户机本地；远程改服务器 IP
+LLM_MODEL=qwen2.5:14b
+```
+
+也支持 `LLM_BACKEND=vllm`（OpenAI 兼容 `/v1`，Qwen2.5 需 `--enable-auto-tool-choice --tool-call-parser hermes`）。三项留空则回退到本地 3B。切换后重启服务，`/health` 的 `llm` 段显示实际后端。
+
+**注意**：开发期测试地址（如 `192.168.3.23`）不得写入交付配置。启动脚本会读 `LLM_BASE_URL` 判断：远程时不启动也不检查本地 Ollama。
 
 ## 一键启动全部服务（推荐，脱离会话）
 
@@ -34,7 +48,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\status-all.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\stop-all.ps1
 ```
 
-- `start-all.ps1`：前置检查（MySQL 3306、python/node/dotnet/npm/ollama/curl、后端 DLL、`.env`），按端口幂等启动 MySQL 之外的四个服务，健康轮询后打印汇总表。
+- `start-all.ps1`：前置检查（MySQL 3306、python/node/dotnet/npm/curl、后端 DLL、`.env`；仅本地 LLM 模式才要求 ollama），按端口幂等启动服务，远程 LLM 模式下跳过本地 Ollama，健康轮询后打印汇总表。
 - `status-all.ps1`：查看四端口、健康检查与记录的 PID。
 - `stop-all.ps1`：仅停止 `.start-all.pids` 中记录且命令行匹配的进程（含 `taskkill /T /F` 子进程树），停完清空 PID 文件；不会误杀其它进程。
 - 日志：`ollama-11435.log` / `backend-5005.log` / `uvicorn-8100.log` / `frontend-8888.log`（同目录另有 `.err.log`）。

@@ -103,6 +103,41 @@ function Test-Http200([string]$Url) {
     return ([string]$code -eq '200')
 }
 
+# ---- LLM 后端位置判定：决定是否需要本地 Ollama ----
+# 生产部署时 14B 可跑在客户机本地（如 127.0.0.1:11434）或独立服务器。
+# 这里只依据 .env 的 LLM_* 配置判断，不写死任何 IP / 端口 / 模型名。
+function Get-EnvValue([string]$Key) {
+    if (-not (Test-Path -LiteralPath $EnvFile)) { return '' }
+    foreach ($line in (Get-Content -LiteralPath $EnvFile)) {
+        $trimmed = ([string]$line).Trim()
+        if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
+        $parts = $trimmed -split '=', 2
+        if ($parts.Count -eq 2 -and $parts[0].Trim() -eq $Key) { return $parts[1].Trim() }
+    }
+    return ''
+}
+
+function Test-LlmNeedsLocalOllama {
+    $backend = (Get-EnvValue 'LLM_BACKEND').ToLowerInvariant()
+    # vLLM / OpenAI 兼容后端一律不需要本地 Ollama。
+    if ($backend -in @('vllm', 'openai', 'openai-compatible')) { return $false }
+    $llmUrl = Get-EnvValue 'LLM_BASE_URL'
+    if ([string]::IsNullOrWhiteSpace($llmUrl)) {
+        # 未配置 LLM_* 时走旧版 OLLAMA_BASE_URL，默认本地。
+        return $true
+    }
+    # 远程地址（非 localhost / 127.0.0.1）不需要本地 Ollama。
+    if ($llmUrl -match '://(127\.0\.0\.1|localhost|\[::1\])[:/]') { return $true }
+    return $false
+}
+
+$needsLocalOllama = Test-LlmNeedsLocalOllama
+if ($needsLocalOllama) {
+    Write-Host 'LLM 后端模式：本地 Ollama（由本脚本管理 11435）' -ForegroundColor Cyan
+} else {
+    Write-Host 'LLM 后端模式：远程/Other（本脚本不启动本地 Ollama）' -ForegroundColor Cyan
+}
+
 function Wait-Health([string]$Name) {
     for ($i = 0; $i -lt 60; $i++) {
         if (Test-Http200 $HealthUrls[$Name]) { return $true }
@@ -146,7 +181,7 @@ if (-not $pythonPath) { $problems += '未找到 python' }
 if (-not $nodePath) { $problems += '未找到 node' }
 if (-not $dotnetPath) { $problems += '未找到 dotnet' }
 if (-not $npmPath) { $problems += '未找到 npm' }
-if (-not $ollamaPath) { $problems += '未找到 ollama' }
+if ($needsLocalOllama -and -not $ollamaPath) { $problems += '未找到 ollama（本地 LLM 模式必需；远程模式可忽略）' }
 if (-not $curlPath) { $problems += '未找到 curl.exe' }
 if ($problems.Count -gt 0) {
     foreach ($problem in $problems) { Write-Host "  [缺少] $problem" -ForegroundColor Red }
@@ -158,6 +193,12 @@ $pidMap = Load-PidMap
 $results = [ordered]@{}
 
 foreach ($name in $Services.Keys) {
+    # 远程 LLM 模式下跳过本地 Ollama：既不启动，也不因端口空闲而报警。
+    if ($name -eq 'ollama' -and -not $needsLocalOllama) {
+        $results[$name] = 'SKIP-REMOTE-LLM'
+        Write-Host '[ollama] 远程 LLM 模式，跳过本地 Ollama' -ForegroundColor DarkGray
+        continue
+    }
     $port = $Services[$name]
     $listeners = @(Get-ListenerPids $port)
     if ($listeners.Count -gt 0) {
@@ -186,6 +227,10 @@ Write-Host ''
 Write-Host '=== 健康检查 ===' -ForegroundColor Cyan
 $summary = @()
 foreach ($name in $Services.Keys) {
+    if ($name -eq 'ollama' -and -not $needsLocalOllama) {
+        $summary += [pscustomobject]@{ 服务 = $name; 端口 = $Services[$name]; 状态 = 'SKIP'; PID = '-'; 日志 = '-' }
+        continue
+    }
     $ok = Wait-Health $name
     # 子进程（尤其是 npm -> node/vite）在启动后补充进 PID 记录。
     $roots = @()
@@ -208,5 +253,5 @@ Save-PidMap $pidMap
 Write-Host ''
 $summary | Format-Table -AutoSize
 Write-Host ("PID 记录文件：{0}" -f $PidFile)
-if (@($summary | Where-Object { $_.状态 -ne 'OK' }).Count -gt 0) { exit 2 }
+if (@($summary | Where-Object { $_.状态 -notin @('OK', 'SKIP') }).Count -gt 0) { exit 2 }
 Write-Host '全部服务就绪。' -ForegroundColor Green

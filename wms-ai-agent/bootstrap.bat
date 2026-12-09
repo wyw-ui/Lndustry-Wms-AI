@@ -20,30 +20,55 @@ if not exist .env (
   exit /b 1
 )
 
-echo == 2/4 按需启动 Ollama CPU 实例 11435 ==
-curl -fsS http://127.0.0.1:11435/api/version >nul 2>&1
+echo == 2/4 LLM 后端检查 ==
+set LLM_BACKEND_VAL=
+set LLM_BASE_URL_VAL=
+for /F "usebackq tokens=1,* delims==" %%A in (".env") do (
+  if "%%A"=="LLM_BACKEND" set LLM_BACKEND_VAL=%%B
+  if "%%A"=="LLM_BASE_URL" set LLM_BASE_URL_VAL=%%B
+)
+set NEED_LOCAL=1
+if /I "%LLM_BACKEND_VAL%"=="vllm" set NEED_LOCAL=0
+if /I "%LLM_BACKEND_VAL%"=="openai" set NEED_LOCAL=0
+if /I "%LLM_BACKEND_VAL%"=="openai-compatible" set NEED_LOCAL=0
+if defined LLM_BASE_URL_VAL (
+  echo %LLM_BASE_URL_VAL% | findstr /C:"127.0.0.1" >nul || echo %LLM_BASE_URL_VAL% | findstr /C:"localhost" >nul || set NEED_LOCAL=0
+)
+if "%NEED_LOCAL%"=="0" (
+  echo 远程 LLM 模式：%LLM_BASE_URL_VAL% ，跳过本地 Ollama
+  goto llm_done
+)
+set OLLAMA_PORT=11435
+if defined LLM_BASE_URL_VAL (
+  for /F "tokens=1,2 delims=:" %%A in ("%LLM_BASE_URL_VAL%") do (
+    if not "%%B"=="" set OLLAMA_PORT=%%B
+  )
+  set OLLAMA_PORT=!OLLAMA_PORT:/=!
+)
+curl -fsS http://127.0.0.1:!OLLAMA_PORT!/api/version >nul 2>&1
 if not errorlevel 1 (
-  echo Ollama 11435: 已运行
+  echo Ollama !OLLAMA_PORT!: 已运行
 ) else (
   where ollama >nul 2>&1
   if errorlevel 1 (
-    echo 未找到 ollama 命令，请先安装并确认 qwen2.5:3b 模型已拉取
+    echo 本地 LLM 模式但未找到 ollama 命令，请先安装并按 .env 拉取模型
     exit /b 1
   )
-  echo Ollama 11435: 未运行，启动 CPU 实例
+  echo Ollama !OLLAMA_PORT!: 未运行，按需启动
   set CUDA_VISIBLE_DEVICES=-1
-  set OLLAMA_HOST=127.0.0.1:11435
-  start "ollama-11435" /B ollama serve > ollama-11435.log 2>&1
+  set OLLAMA_HOST=127.0.0.1:!OLLAMA_PORT!
+  start "ollama-!OLLAMA_PORT!" /B ollama serve > ollama-!OLLAMA_PORT!.log 2>&1
   for /L %%i in (1,1,60) do (
-    curl -fsS http://127.0.0.1:11435/api/version >nul 2>&1
+    curl -fsS http://127.0.0.1:!OLLAMA_PORT!/api/version >nul 2>&1
     if not errorlevel 1 goto ollama_ok
     timeout /t 1 /nobreak >nul
   )
-  echo Ollama 11435 启动失败，查看 ollama-11435.log
+  echo Ollama !OLLAMA_PORT! 启动失败，查看 ollama-!OLLAMA_PORT!.log
   exit /b 1
 )
 :ollama_ok
-echo Ollama 11435: OK
+echo Ollama !OLLAMA_PORT!: OK
+:llm_done
 
 echo == 3/4 按需启动 uvicorn 8100 ==
 curl -fsS http://127.0.0.1:8100/health >nul 2>&1
