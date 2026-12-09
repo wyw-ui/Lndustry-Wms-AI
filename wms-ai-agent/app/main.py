@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -27,6 +27,7 @@ from .tools.entity_tools import register_entity_tools
 from .tools.intelligence_tools import register_intelligence_tools
 from .tools.inventory_tools import build_inventory_tools
 from .tools.registry import WRITE_TOOL_STUBS
+from .tools import wms_backend_tools
 
 # 只有建议类工具会落痕；库存查询类不落痕。写能力绝不注册进 ToolRegistry。
 SUGGESTION_TOOLS = {
@@ -57,6 +58,8 @@ async def lifespan(app: FastAPI):
     )
     # 全菜单只读查询（28 类主数据/单据），由 config/entity_catalog.yaml 驱动
     registry = register_entity_tools(registry, adapter.connection_kwargs)
+    # 融合：WMS 后台权威推荐（只读预览，token 由前端透传，AI 服务不存凭据）
+    registry = wms_backend_tools.register_wms_backend_tools(registry)
     # LLM 后端由 LLM_BACKEND 决定：默认 ollama，真实部署可切 vLLM + 14B。
     # 工厂返回的客户端响应结构统一，orchestrator 与意图识别无需改动。
     client = create_llm_client(settings)
@@ -320,8 +323,13 @@ async def health() -> dict[str, Any]:
 
 
 @app.post("/chat")
-async def chat(request: ChatRequest) -> dict[str, Any]:
+async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     orchestrator: Orchestrator = app.state.orchestrator
+    # 融合模式：把前端已登录 token 透传给后台只读推荐工具；AI 服务不保存 WMS 凭据。
+    token = http_request.headers.get("X-WMS-Token", "")
+    wms_backend_tools.wms_token_var.set(token)
+    settings: Any = app.state.settings
+    wms_backend_tools.wms_base_var.set(settings.wms_backend_base_url)
     try:
         result = await orchestrator.answer(request.message)
     except Exception as exc:

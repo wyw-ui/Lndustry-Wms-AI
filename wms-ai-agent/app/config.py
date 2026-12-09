@@ -54,6 +54,8 @@ class Settings:
     llm_api_key: str = ""
     agent_mode: str = "auto"
     log_level: str = "INFO"
+    # 融合模式：AI 服务调 WMS 后台只读推荐接口的地址（token 由前端请求头透传，不在此存密码）
+    wms_backend_base_url: str = "http://127.0.0.1:5005"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -77,6 +79,7 @@ class Settings:
             llm_api_key=get("LLM_API_KEY", ""),
             agent_mode=get("AGENT_MODE", "native"),
             log_level=get("LOG_LEVEL", "INFO"),
+            wms_backend_base_url=get("WMS_BACKEND_BASE_URL", "http://127.0.0.1:5005"),
         )
 
     @property

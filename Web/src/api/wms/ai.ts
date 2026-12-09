@@ -24,6 +24,19 @@ const aiHttp: AxiosInstance = axios.create({
 	headers: { 'Content-Type': 'application/json' },
 });
 
+// 【融合模式】把已登录的 WMS token 透给 AI 服务，用于调用后台只读推荐接口。
+// AI 服务不保存任何后台账号密码；权限完全跟随当前登录用户。
+// 读取 localStorage 而不是引 request.ts，避免两套 axios 实例循环依赖。
+aiHttp.interceptors.request.use((config) => {
+	try {
+		const token = localStorage.getItem('access-token');
+		if (token) config.headers['X-WMS-Token'] = token;
+	} catch {
+		// 非浏览器环境忽略
+	}
+	return config;
+});
+
 /** 工具/编排层返回的单个调用结果（与后端 /chat 实际结构一致） */
 export interface AiToolCall {
 	id?: string;
