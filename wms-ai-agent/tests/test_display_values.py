@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.agent.render import humanize_datetime, humanize_technical_values, _render_stock_movements  # noqa: E402
+from app.agent.render import humanize_datetime, humanize_technical_values, _render_stock_movements, _format_value  # noqa: E402
 
 
 def test_warehouse_code_to_name():
@@ -83,6 +83,25 @@ def test_direction_code_mapped_to_chinese():
 def test_datetime_business_codes_untouched():
     text = "单号 INV-REFRESH-20261207193221，物料 AI-BATTERY-01"
     assert humanize_datetime(text) == text
+
+
+def test_maintenance_type_code_mapped_to_chinese():
+    text = "维护类型 1；维护类型：3；维护类型4"
+    out = humanize_technical_values(text, [])
+    assert "维护类型 保养" in out
+    assert "维护类型：点检" in out
+    assert "维护类型校准" in out
+    assert "维护类型 1" not in out
+
+
+def test_decimal_zero_is_not_scientific_notation():
+    from decimal import Decimal
+
+    assert _format_value(Decimal("0E-8")) == "0"
+    out = humanize_technical_values("总体积 0E-8 cm³，总重量 0.000E-8 kg", [])
+    assert "0E-8" not in out
+    assert "0.000E-8" not in out
+    assert "总体积 0 cm³" in out
 
 
 if __name__ == "__main__":

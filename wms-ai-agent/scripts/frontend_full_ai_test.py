@@ -50,7 +50,7 @@ def load_examples() -> dict[str, list[str]]:
     for name, examples in tools.items():
         if not isinstance(examples, list):
             continue
-        # 每个工具取最多 3 条代表问法，覆盖口语/完整/带参数
+        # Pick up to 3 representative phrasings per tool.
         picked = [str(x).strip() for x in examples if str(x).strip()][:3]
         result[name] = picked
     return result
@@ -119,7 +119,7 @@ def main() -> int:
     examples = load_examples()
     print(f"[INFO] tools={len(examples)}")
 
-    # 1) 每个工具的典型问法
+    # 1) Representative questions for every tool.
     for tool, questions in examples.items():
         for q in questions:
             res = post_chat(client, token, q)
@@ -128,7 +128,7 @@ def main() -> int:
             print(f"[{flag}] {tool:22s} | {q[:24]:24s} | tools={res.get('tools')} leaks={res.get('leaks')}")
             time.sleep(0.2)
 
-    # 2) 表单新增/修改首轮意图识别
+    # 2) First-turn intent detection for form creation and update.
     with open(CONFIG_DIR / "form_definitions.yaml", "r", encoding="utf-8") as fh:
         form_cfg = yaml.safe_load(fh)
     forms = form_cfg.get("forms") or {}

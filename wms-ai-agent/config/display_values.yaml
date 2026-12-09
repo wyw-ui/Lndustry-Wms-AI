@@ -37,6 +37,11 @@ field_value_maps:
   direction:
     "1": 入库
     "2": 出库
+  maintenance_type:
+    "1": 保养
+    "2": 维修
+    "3": 点检
+    "4": 校准
 
 # warning 里"技术值: 中文解释"的前缀，去掉技术值只留中文解释
 # 例：location_unavailable: 拣货库位缺失或坐标不可用 → 拣货库位缺失或坐标不可用

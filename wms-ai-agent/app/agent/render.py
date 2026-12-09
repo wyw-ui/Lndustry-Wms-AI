@@ -260,6 +260,8 @@ def _label(key: Any, adapter: str | None = None) -> str:
 
 def _format_value(value: Any, adapter: str | None = None) -> str:
     ""
+    if isinstance(value, Decimal) and value == 0:
+        return "0"
     if isinstance(value, dict):
         return "，".join(
             f"{_label(key, adapter)}：{_format_value(item, adapter)}"
@@ -622,12 +624,28 @@ def humanize_technical_values(
             continue
         out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(en)}(?![A-Za-z0-9_])", str(zh), out, flags=re.IGNORECASE)
 
-    # 客户只看业务文字：去掉 Markdown 反引号与粗体/斜体标记
+    # Customer-facing text must not contain Markdown markers.
     out = out.replace("`", "")
     out = re.sub(r"\*\*(.+?)\*\*", r"\1", out)
     out = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"\1", out)
 
-    # 英文独立词若仍未映射，按字段标签表再兜底翻译一次（YAML 配置优先）
+    # Map business codes that appear next to their Chinese field label.
+    field_values = cfg.get("field_value_maps") or {}
+    for field, mapping in field_values.items():
+        if not isinstance(mapping, dict):
+            continue
+        label = _label(field) or str(field)
+        for code, mapped_text in mapping.items():
+            code_text = str(code)
+            if not code_text:
+                continue
+            pattern = rf"({re.escape(label)}\s*[:：]?\s*)({re.escape(code_text)})(?![0-9])"
+            out = re.sub(pattern, rf"\g<1>{mapped_text}", out)
+
+    # Decimal zeros serialize as 0E-8; render them as plain 0.
+    out = re.sub(r"(?<![A-Za-z0-9])0(?:\.0+)?[Ee]-[0-9]+(?![A-Za-z0-9])", "0", out)
+
+    # English standalone keys still unmapped fall back to the field-label table.
     sections = _load_label_sections() or {}
     label_map: dict[str, str] = dict(_FIELD_LABELS)
     default_section = sections.get("default")
@@ -708,10 +726,9 @@ def render_query_answer(
     return "\n".join(lines)
 
 
-# 交给 LLM 归纳前，从工具结果里剥离"算法内部解释"字段。
-# 这些字段是给算法评审/审计用的技术口径（含模型参数、阈值、希腊字母），
-# 客户看不懂，LLM 转述后会产生 α=0.2 / p<0.05 这类乱码式回答。
-# 只影响发给 LLM 的 customer view；审计留痕仍保存原始 executed。
+# Internal algorithm explanation fields are hidden from the LLM customer view.
+# They exist for algorithm review and audit only (parameters, thresholds, Greek letters).
+# This affects the LLM view only; the audit trail keeps the original executed payload.
 _CUSTOMER_HIDDEN_KEYS = {
     "method", "method_note", "basis", "clustering_basis", "anchor_assumption",
     "assumption", "model_note", "algorithm_note", "computation", "formula",
@@ -721,7 +738,7 @@ _CUSTOMER_HIDDEN_KEYS = {
 
 
 def customer_view_value(value: Any) -> Any:
-    """递归清洗工具结果：隐藏技术解释字段，保留全部业务数字与编码。"""
+    """Recursively clean tool results: hide technical fields, keep all business numbers and codes."""
     if isinstance(value, dict):
         cleaned: dict[str, Any] = {}
         for key, item in value.items():
@@ -740,12 +757,12 @@ def customer_view_value(value: Any) -> Any:
 
 
 def customer_view_executed(executed: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """生成交给 LLM 归纳的客户视图（技术解释字段、工具身份已剥离）。"""
+    """Build the LLM customer view; technical fields and tool identity are removed."""
     views: list[dict[str, Any]] = []
     for call in executed:
         view = customer_view_value(call)
         if isinstance(view, dict):
-            # 工具英文身份不应进入客户视图，否则 LLM 会原样复述工具名
+            # Tool identity must not leak, otherwise the LLM repeats the tool name.
             view.pop("id", None)
             view.pop("name", None)
             view.pop("tool", None)
