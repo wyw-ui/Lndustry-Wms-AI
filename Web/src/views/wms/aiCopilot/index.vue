@@ -285,6 +285,101 @@
 					<div class="copilot__trace-line"><span>时间</span><em>{{ t.time }}</em></div>
 					<div v-if="t.extra" class="copilot__trace-line"><span>说明</span><em>{{ t.extra }}</em></div>
 				</div>
+
+				<!-- 业务链进度：把 WMS 后续单据/任务按钮集中到这里，用户无需跳转各页面 -->
+				<div v-if="chainView" class="copilot__chain">
+					<div class="copilot__chain-title">业务链进度（可在本弹窗继续操作）</div>
+					<div class="copilot__chain-steps">
+						<span
+							v-for="(s, idx) in chainView.defs" :key="s.key"
+							class="copilot__chain-step"
+							:class="{ 'is-done': chainView.done.includes(s.key), 'is-current': chainView.next && chainView.next.key === s.key }"
+						>{{ idx + 1 }}. {{ s.label }}</span>
+					</div>
+					<div class="copilot__chain-next">
+						<template v-if="chainView.next">
+							<div class="copilot__chain-hint">{{ chainView.next.hint }}</div>
+							<el-button type="primary" size="small" :loading="nextStepLoading" @click="openNextStep">
+								下一步：{{ chainView.next.label }}
+							</el-button>
+						</template>
+						<div v-else class="copilot__chain-done">业务链已走完，相关单据已闭环</div>
+					</div>
+				</div>
+			</template>
+		</el-dialog>
+
+		<!-- 业务链下一步：需要人工录入的真实数据在此填写，AI 不代填 -->
+		<el-dialog
+			v-model="nextStepVisible"
+			:title="nextStep ? `下一步 · ${nextStep.label}` : '下一步'"
+			width="620px"
+			append-to-body
+			class="copilot__next-step-dialog"
+			destroy-on-close
+		>
+			<div v-if="nextStepLoading" class="copilot__empty">正在加载单据明细…</div>
+			<template v-else>
+				<div class="copilot__next-tip">{{ nextStepHint }}</div>
+
+				<template v-if="nextStep && nextStep.input === 'pick'">
+					<div class="copilot__next-line">
+						<span>拣货员</span>
+						<el-input v-model="nextForm.pickerUserName" size="small" style="width: 180px" placeholder="拣货员姓名" />
+					</div>
+					<div v-for="row in nextRows" :key="row.id" class="copilot__next-line">
+						<span>{{ row.skuName || row.skuCode || ('明细 ' + row.id) }}</span>
+						<span class="copilot__next-qty">应拣 {{ row.expectQty }}</span>
+						<el-input-number v-model="row.actualQty" size="small" :min="0" :max="Number(row.expectQty) || undefined" :precision="0" />
+					</div>
+					<div class="copilot__next-line">
+						<el-checkbox v-model="nextForm.finish">缺货短拣，剩余不再拣</el-checkbox>
+					</div>
+				</template>
+
+				<template v-else-if="nextStep && nextStep.input === 'recheckStart'">
+					<div class="copilot__next-line">
+						<span>复核员</span>
+						<el-input v-model="nextForm.checkerUserName" size="small" style="width: 180px" placeholder="复核员姓名" />
+					</div>
+				</template>
+
+				<template v-else-if="nextStep && nextStep.input === 'recheckQty'">
+					<div v-for="row in nextRows" :key="row.id" class="copilot__next-line">
+						<span>{{ row.skuName || row.skuCode || ('明细 ' + row.id) }}</span>
+						<span class="copilot__next-qty">已拣 {{ row.pickedQty }}</span>
+						<el-input-number v-model="row.recheckQty" size="small" :min="0" :max="Number(row.pickedQty) || undefined" :precision="0" />
+					</div>
+				</template>
+
+				<template v-else-if="nextStep && nextStep.input === 'package'">
+					<div class="copilot__next-line">
+						<span>包裹数量</span>
+						<el-input-number v-model="nextForm.packageCount" size="small" :min="1" :precision="0" />
+					</div>
+				</template>
+
+				<template v-else-if="nextStep && nextStep.input === 'ship'">
+					<div class="copilot__next-line"><span>复核单</span><em>{{ nextForm.orderNo }}</em></div>
+					<div v-if="nextForm.hasDiff" class="copilot__next-warn">存在短拣缺口或复核差异，必须填写原因才能正式出库</div>
+					<div class="copilot__next-line">
+						<span>差异原因</span>
+						<el-input v-model="nextForm.reason" size="small" style="width: 320px" placeholder="如无差异可留空" />
+					</div>
+				</template>
+
+				<template v-else-if="nextStep && nextStep.input === 'taskStart'">
+					<div class="copilot__next-line"><span>任务编号</span><em>{{ nextForm.taskNo }}</em></div>
+					<div class="copilot__next-line">
+						<span>托盘编码</span>
+						<el-input v-model="nextForm.containerCode" size="small" style="width: 220px" placeholder="请输入本次入库托盘编码" />
+					</div>
+					<div v-if="nextForm.needMovePallet" class="copilot__next-warn">该库位有占用托盘，系统将先自动创建移库前置任务</div>
+				</template>
+			</template>
+			<template #footer>
+				<el-button size="small" @click="nextStepVisible = false">取消</el-button>
+				<el-button size="small" type="primary" :loading="nextStepBusy" @click="submitNextStep">确认并继续</el-button>
 			</template>
 		</el-dialog>
 
@@ -452,10 +547,12 @@ import mittBus from '/@/utils/mitt';
 import request from '/@/utils/request';
 import { WMS_ENDPOINTS } from '/@/api/wms/contract.generated';
 import {
-	wmsWaveApi, wmsOutboundOrderApi, wmsRack3DApi, wmsLocationApi, wmsAiExecutionApi,
+	wmsWaveApi, wmsPickTaskApi, wmsRecheckOrderApi, wmsTaskApi,
+	wmsOutboundOrderApi, wmsRack3DApi, wmsLocationApi, wmsAiExecutionApi,
 	wmsWarehouseApi, wmsZoneApi, wmsItemSkuApi, wmsItemCategoryApi,
 	wmsAisleApi, wmsContainerApi, wmsBrandApi, wmsMerchantApi, wmsBatchApi, wmsDeviceApi,
 } from '/@/api/wms';
+import { useWmsCurrentUser } from '../common/wmsCurrentUser';
 import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText, humanizeDateTime } from './fieldLabels';
 
 /** 从工具结果收集仓库编码→名称映射，用于回答文本中文化 */
@@ -613,6 +710,39 @@ const traceLoading = ref(false);
 const traceData = ref<any>(null);
 const traceError = ref('');
 const traceSuggestionId = ref<number | null>(null);
+
+/** 业务链向导：把 WMS 后续单据/任务按钮集中到留痕弹窗，用户不用跳到各页面 */
+type ChainInput = 'none' | 'pick' | 'confirmPick' | 'recheckStart' | 'recheckQty' | 'package' | 'ship' | 'taskStart' | 'taskFinish';
+type ChainStepDef = { key: string; label: string; hint: string; input: ChainInput };
+const CHAIN_DEFS: Record<string, ChainStepDef[]> = {
+	wave_created: [
+		{ key: 'wave', label: '建波并下发', hint: '已生成出库任务', input: 'none' },
+		{ key: 'pick', label: '提交拣货', hint: '录入每行实拣数量', input: 'pick' },
+		{ key: 'confirmPick', label: '确认复核包装', hint: '按一任务一单生成复核包装单', input: 'confirmPick' },
+		{ key: 'recheckStart', label: '开始复核', hint: '指定复核员并进入复核中', input: 'recheckStart' },
+		{ key: 'recheckQty', label: '录入复核数量', hint: '逐行核对实拣数量', input: 'recheckQty' },
+		{ key: 'package', label: '录入打包', hint: '填写包裹数量', input: 'package' },
+		{ key: 'ship', label: '正式出库', hint: '短拣/复核差异必须填写原因', input: 'ship' },
+	],
+	location_task_created: [
+		{ key: 'create', label: '创建设备任务', hint: '已创建', input: 'none' },
+		{ key: 'taskStart', label: '下发任务', hint: '确认托盘编码，必要时自动建前置移库任务', input: 'taskStart' },
+		{ key: 'taskFinish', label: '完成任务', hint: '设备执行完成后结算入账', input: 'taskFinish' },
+	],
+};
+const CHAIN_PREFIX = 'ai-copilot-chain-';
+const chainDone = reactive<Record<number, string[]>>({});
+const chainCtx = reactive<Record<number, Record<string, any>>>({});
+const nextStepVisible = ref(false);
+const nextStep = ref<ChainStepDef | null>(null);
+const nextStepLoading = ref(false);
+const nextStepBusy = ref(false);
+const nextRows = ref<any[]>([]);
+const nextForm = reactive<Record<string, any>>({});
+const currentUser = useWmsCurrentUser();
+
+const chainView = computed(() => chainFor(traceSuggestionId.value));
+const nextStepHint = computed(() => nextStep.value?.hint || '');
 
 /** 执行前审核弹窗：把待审核项列出表单，可查看详情、直接审批后继续流程 */
 const approvalVisible = ref(false);
@@ -1973,7 +2103,7 @@ async function executeWave(row: AiSuggestion): Promise<ExecResult> {
 		externalNo: waveNo,
 		executionType: 'wave_created',
 		detail: { suggestionId: row.id, name, orderNumbers, orderIds, waveId, waveNo, issued },
-		message: `已创建波次 ${waveNo}${issued ? '并下发拣货任务' : ''}`,
+		message: `已创建波次 ${waveNo}${issued ? '并下发拣货任务' : ''}；后续拣货、复核包装、正式出库需在 WMS 对应页面按实物完成`,
 		warning,
 	};
 }
@@ -2010,7 +2140,7 @@ async function executeReslot(row: AiSuggestion): Promise<ExecResult> {
 		externalNo: first.taskNo || (first.taskId ? `TASK-${first.taskId}` : `LOCAL-${row.id}`),
 		executionType: 'location_task_created',
 		detail: { suggestionId: row.id, tasks, reason: pickField(nodes[0], 'reason', 'expected_gain') },
-		message: `已生成 ${tasks.length} 个移库设备任务`,
+		message: `已生成 ${tasks.length} 个移库设备任务（待下发执行）；设备执行完成后库位才会实际变化`,
 		warning: failed.length ? `部分库位任务未创建：${failed.join('；')}` : undefined,
 	};
 }
@@ -2046,7 +2176,7 @@ async function executeLocation(row: AiSuggestion): Promise<ExecResult> {
 		externalNo: first.taskNo || (first.taskId ? `TASK-${first.taskId}` : `LOCAL-${row.id}`),
 		executionType: 'location_task_created',
 		detail: { suggestionId: row.id, tasks, skuCode: pickField(nodes[0], 'sku_code', 'skuCode') },
-		message: `已生成 ${tasks.length} 个入库设备任务`,
+		message: `已生成 ${tasks.length} 个入库设备任务（待下发执行）；设备执行并完成确认后库存才会实际变化`,
 		warning: failed.length ? `部分上架任务未创建：${failed.join('；')}` : undefined,
 	};
 }
@@ -2175,7 +2305,252 @@ function hydrateTraces() {
 			const trace = JSON.parse(localStorage.getItem(key) || 'null');
 			if (Number.isFinite(id) && trace) executionTraces[id] = trace;
 		}
+		for (let i = 0; i < localStorage.length; i++) {
+			const key = localStorage.key(i);
+			if (!key || !key.startsWith(CHAIN_PREFIX)) continue;
+			const id = Number(key.slice(CHAIN_PREFIX.length));
+			const saved = JSON.parse(localStorage.getItem(key) || 'null');
+			if (Number.isFinite(id) && saved) {
+				chainDone[id] = Array.isArray(saved.done) ? saved.done : [];
+				chainCtx[id] = saved.ctx || {};
+			}
+		}
 	} catch { /* 本地缓存不可用不影响主流程 */ }
+}
+
+/** 恢复链路进度：本地缓存优先，兼容旧 trace 里保存的 chain_done/chain_ctx */
+function ensureChain(id: number | null) {
+	if (!id) return null;
+	const trace = executionTraces[id];
+	if (!trace) return null;
+	if (!chainDone[id]) {
+		let saved: any = null;
+		try { saved = JSON.parse(localStorage.getItem(`${CHAIN_PREFIX}${id}`) || 'null'); } catch { /* 忽略 */ }
+		chainDone[id] = Array.isArray(saved?.done)
+			? saved.done
+			: (Array.isArray(trace.detail?.chain_done) ? trace.detail.chain_done : []);
+		chainCtx[id] = { ...(saved?.ctx || trace.detail?.chain_ctx || {}) };
+	}
+	const ctx = chainCtx[id];
+	const d = trace.detail || {};
+	if (!ctx.waveId && d.waveId) ctx.waveId = d.waveId;
+	if (!ctx.tasks && Array.isArray(d.tasks)) ctx.tasks = d.tasks;
+	if (!ctx.orderNumbers && Array.isArray(d.orderNumbers)) ctx.orderNumbers = d.orderNumbers;
+	if (!ctx.recheckId && d.recheckId) ctx.recheckId = d.recheckId;
+	return ctx;
+}
+
+function chainFor(id: number | null) {
+	if (!id) return null;
+	const trace = executionTraces[id];
+	if (!trace) return null;
+	const defs = CHAIN_DEFS[trace.execution_type];
+	if (!defs) return null;
+	const ctx = ensureChain(id);
+	const done = chainDone[id] || [];
+	const next = defs.find((s) => !done.includes(s.key)) || null;
+	return { defs, done, ctx, next };
+}
+
+function persistChain(id: number) {
+	try {
+		localStorage.setItem(`${CHAIN_PREFIX}${id}`, JSON.stringify({ done: chainDone[id] || [], ctx: chainCtx[id] || {} }));
+	} catch { /* 隐私模式忽略 */ }
+	const trace = executionTraces[id];
+	if (trace) {
+		trace.detail = { ...(trace.detail || {}), chain_done: chainDone[id] || [], chain_ctx: chainCtx[id] || {} };
+		try { localStorage.setItem(`${TRACE_KEY_PREFIX}${id}`, JSON.stringify(trace)); } catch { /* 忽略 */ }
+	}
+}
+
+/** 按出库订单号找复核包装单：ConfirmPick 按一任务一单生成，按单号前缀取最新有效单 */
+async function findRecheckId(ctx: Record<string, any>): Promise<number> {
+	if (ctx.recheckId) return Number(ctx.recheckId);
+	const keyword = String(ctx.orderNumbers?.[0] || ctx.outboundOrderNo || '').trim();
+	if (!keyword) return 0;
+	const page: any = wmsPayload(await wmsRecheckOrderApi.getPage({ keyword, page: 1, pageSize: 10 }));
+	const items: any[] = Array.isArray(page?.items) ? page.items : [];
+	const hit = items.find((r: any) => Number(r.status) !== 4) || items[0];
+	const id = Number(hit?.id || 0);
+	if (id) ctx.recheckId = id;
+	return id;
+}
+
+async function openNextStep() {
+	const id = traceSuggestionId.value;
+	const chain = chainFor(id);
+	if (!id || !chain?.next) return;
+	nextStep.value = chain.next;
+	nextStepVisible.value = true;
+	nextStepLoading.value = true;
+	nextRows.value = [];
+	for (const k of Object.keys(nextForm)) delete nextForm[k];
+	Object.assign(nextForm, {
+		pickerUserName: currentUser.name || '',
+		checkerUserName: currentUser.name || '',
+		finish: false,
+		packageCount: 1,
+		reason: '',
+		containerCode: '',
+		orderNo: '',
+		hasDiff: false,
+	});
+	try {
+		const ctx = chain.ctx || {};
+		switch (chain.next.input) {
+			case 'pick': {
+				if (!ctx.waveId) throw new Error('缺少波次ID，无法定位拣货任务');
+				const task: any = wmsPayload(await wmsWaveApi.getPickTask(Number(ctx.waveId)));
+				if (!task?.id) throw new Error('波次尚未生成拣货任务，请先在 WMS 完成下发');
+				ctx.pickTaskId = task.id;
+				nextRows.value = (task.details || []).map((d: any) => ({
+					id: d.id,
+					skuName: d.skuName,
+					skuCode: d.skuCode,
+					expectQty: d.expectQty ?? d.planQty ?? d.qty ?? 0,
+					actualQty: 0,
+				}));
+				if (!nextRows.value.length) throw new Error('拣货任务没有明细，请先在 WMS 下发拣货任务');
+				break;
+			}
+			case 'confirmPick': {
+				if (!ctx.pickTaskId) throw new Error('缺少拣货任务ID');
+				break;
+			}
+			case 'recheckStart':
+			case 'recheckQty':
+			case 'package':
+			case 'ship': {
+				const recheckId = await findRecheckId(ctx);
+				if (!recheckId) throw new Error('未找到复核包装单，请先确认拣货完成');
+				if (chain.next.input !== 'recheckStart') {
+					const detail: any = wmsPayload(await wmsRecheckOrderApi.getDetail(recheckId));
+					const order = detail?.outboundOrder || detail || {};
+					nextForm.orderNo = order.orderNo || detail.orderNo || '';
+					const details: any[] = order.details || [];
+					if (chain.next.input === 'recheckQty') {
+						nextRows.value = details.map((d: any) => ({
+							id: d.id,
+							skuName: d.skuName,
+							skuCode: d.skuCode,
+							pickedQty: d.pickedQty ?? 0,
+							recheckQty: d.recheckQty ?? d.pickedQty ?? 0,
+						}));
+					} else {
+						nextForm.hasDiff = details.some((d: any) =>
+							(Number(d.expectQty ?? 0) - Number(d.pickedQty ?? 0) > 0) ||
+							(Number(d.recheckQty ?? 0) > 0 && Number(d.pickedQty ?? 0) - Number(d.recheckQty ?? 0) > 0));
+					}
+				}
+				break;
+			}
+			case 'taskStart':
+			case 'taskFinish': {
+				const task = (ctx.tasks || [])[0];
+				const taskId = Number(task?.taskId || 0);
+				if (!taskId) throw new Error('缺少设备任务ID');
+				ctx.taskId = taskId;
+				nextForm.taskNo = task.taskNo || `TASK-${taskId}`;
+				if (chain.next.input === 'taskStart') {
+					try {
+						const pre: any = wmsPayload(await wmsTaskApi.preflightStart(taskId));
+						nextForm.needMovePallet = !!pre?.needMovePallet;
+						nextForm.moveTargetLocationId = pre?.moveTargets?.[0]?.locationId;
+						if (pre?.defaultContainerCode) nextForm.containerCode = pre.defaultContainerCode;
+					} catch { /* 预检失败不阻断，用户仍可填写托盘编码 */ }
+				}
+				break;
+			}
+		}
+	} catch (e: any) {
+		nextStepVisible.value = false;
+		ElMessage.error(`加载下一步失败：${wmsErrorText(e)}`);
+	} finally {
+		nextStepLoading.value = false;
+	}
+}
+
+/** 下一步执行：所有实物数量/原因均由用户录入，AI 不代填 */
+async function submitNextStep() {
+	const id = traceSuggestionId.value;
+	const chain = chainFor(id);
+	const step = nextStep.value;
+	if (!id || !chain || !step) return;
+	nextStepBusy.value = true;
+	try {
+		const ctx = chain.ctx || {};
+		switch (step.input) {
+			case 'pick': {
+				const details = nextRows.value
+					.filter((r) => Number(r.actualQty) > 0)
+					.map((r) => ({ detailId: r.id, actualQty: Number(r.actualQty) }));
+				if (!details.length && !nextForm.finish) throw new Error('请至少录入一行实拣数量');
+				wmsPayload(await wmsPickTaskApi.submitPick({
+					id: Number(ctx.pickTaskId),
+					pickerUserId: currentUser.id,
+					pickerUserName: String(nextForm.pickerUserName || currentUser.name || '').trim(),
+					details,
+					finish: !!nextForm.finish,
+				}));
+				break;
+			}
+			case 'confirmPick':
+				wmsPayload(await wmsPickTaskApi.confirm(Number(ctx.pickTaskId)));
+				break;
+			case 'recheckStart':
+				wmsPayload(await wmsRecheckOrderApi.start(Number(ctx.recheckId)));
+				break;
+			case 'recheckQty': {
+				let saved = 0;
+				for (const r of nextRows.value) {
+					if (Number(r.recheckQty) > 0) {
+						wmsPayload(await wmsRecheckOrderApi.saveRecheckQty({
+							recheckOrderId: Number(ctx.recheckId), detailId: r.id, recheckQty: Number(r.recheckQty),
+						}));
+						saved++;
+					}
+				}
+				if (!saved) throw new Error('请至少录入一行复核数量');
+				break;
+			}
+			case 'package':
+				wmsPayload(await wmsRecheckOrderApi.savePackage({
+					id: Number(ctx.recheckId), packageCount: Number(nextForm.packageCount) || 1,
+				}));
+				break;
+			case 'ship': {
+				const reason = String(nextForm.reason || '').trim();
+				if (nextForm.hasDiff && !reason) throw new Error('存在短拣缺口或复核差异，必须填写原因');
+				wmsPayload(await wmsRecheckOrderApi.ship(Number(ctx.recheckId), reason || undefined));
+				break;
+			}
+			case 'taskStart': {
+				const taskId = Number(ctx.taskId);
+				if (nextForm.needMovePallet) {
+					wmsPayload(await wmsTaskApi.clearPalletForInbound({
+						id: taskId, moveTargetLocationId: Number(nextForm.moveTargetLocationId) || 0,
+					}));
+				} else {
+					const containerCode = String(nextForm.containerCode || '').trim();
+					if (!containerCode) throw new Error('请输入托盘编码');
+					wmsPayload(await wmsTaskApi.startDispatch({ id: taskId, containerCode }));
+				}
+				break;
+			}
+			case 'taskFinish':
+				wmsPayload(await wmsRack3DApi.completeTask(Number(ctx.taskId)));
+				break;
+		}
+		chainDone[id] = [...(chainDone[id] || []), step.key];
+		persistChain(id);
+		nextStepVisible.value = false;
+		ElMessage.success(`${step.label}已完成，可在下方继续下一步`);
+		await loadSuggestions(true);
+	} catch (e: any) {
+		ElMessage.error(`${step.label}失败：${wmsErrorText(e)}`);
+	} finally {
+		nextStepBusy.value = false;
+	}
 }
 
 async function confirmExecute(row: AiSuggestion) {
@@ -2208,6 +2583,8 @@ async function confirmExecute(row: AiSuggestion) {
 		else ElMessage.success(result.message);
 		await loadSuggestions(true);
 		if (expandedId.value === row.id) await reloadDetail(row.id);
+		// 执行成功后直接打开留痕弹窗，把后续单据/任务按钮呈现给用户，无需去各页面找
+		await viewTrace(row);
 	} catch (e: any) {
 		if (e?.blocked && Array.isArray(e.reasons)) {
 			// 有待审核对象：打开表单弹窗，在当前流程内查看详情 + 审批 + 重新执行
@@ -3373,6 +3750,105 @@ onBeforeUnmount(() => {
 }
 :global(.copilot__trace-dialog .copilot__trace-line span) {
 	color: rgba(255, 255, 255, 0.72);
+}
+
+/* 业务链向导：执行留痕弹窗内直接显示下一步按钮 */
+:global(.copilot__chain) {
+	max-width: 460px;
+	margin: 12px auto 0;
+	padding: 12px;
+	border-radius: 8px;
+	background: rgba(53, 224, 176, 0.05);
+	border: 1px solid rgba(53, 224, 176, 0.22);
+}
+:global(.copilot__chain-title) {
+	font-size: 12px;
+	font-weight: 600;
+	color: #6ce0a0;
+	margin-bottom: 9px;
+}
+:global(.copilot__chain-steps) {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+	margin-bottom: 11px;
+}
+:global(.copilot__chain-step) {
+	font-size: 10px;
+	padding: 3px 7px;
+	border-radius: 999px;
+	color: rgba(255, 255, 255, 0.55);
+	background: rgba(255, 255, 255, 0.05);
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	white-space: nowrap;
+}
+:global(.copilot__chain-step.is-done) {
+	color: #6ce0a0;
+	background: rgba(61, 220, 132, 0.1);
+	border-color: rgba(61, 220, 132, 0.3);
+}
+:global(.copilot__chain-step.is-current) {
+	color: #ffd166;
+	background: rgba(242, 178, 28, 0.12);
+	border-color: rgba(242, 178, 28, 0.45);
+}
+:global(.copilot__chain-next) {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+:global(.copilot__chain-hint) {
+	flex: 1;
+	font-size: 10px;
+	line-height: 1.5;
+	color: rgba(255, 255, 255, 0.72);
+}
+:global(.copilot__chain-done) {
+	font-size: 11px;
+	color: #6ce0a0;
+}
+:global(.copilot__next-step-dialog) {
+	background: linear-gradient(180deg, rgba(12, 21, 36, 0.97), rgba(7, 13, 24, 0.97));
+	border: 1px solid rgba(97, 215, 255, 0.28);
+}
+:global(.copilot__next-step-dialog .el-dialog__title) { color: #eaf4ff; }
+:global(.copilot__next-step-dialog .el-dialog__body) { color: #ffffff; }
+:global(.copilot__next-tip) {
+	font-size: 11px;
+	line-height: 1.6;
+	color: rgba(255, 255, 255, 0.72);
+	margin-bottom: 10px;
+}
+:global(.copilot__next-line) {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 0;
+	font-size: 11px;
+	border-bottom: 1px dashed rgba(122, 182, 232, 0.12);
+}
+:global(.copilot__next-line > span:first-child) {
+	flex: 1;
+	color: rgba(255, 255, 255, 0.86);
+}
+:global(.copilot__next-line em) {
+	font-style: normal;
+	color: #ffffff;
+}
+:global(.copilot__next-qty) {
+	font-size: 10px;
+	color: rgba(255, 255, 255, 0.6);
+}
+:global(.copilot__next-warn) {
+	margin: 8px 0;
+	padding: 7px 9px;
+	border-radius: 6px;
+	font-size: 10px;
+	line-height: 1.5;
+	color: #f7cf80;
+	background: rgba(242, 178, 28, 0.08);
+	border: 1px solid rgba(242, 178, 28, 0.24);
 }
 :global(.copilot__confirm) {
 	background: linear-gradient(180deg, rgba(12, 21, 36, 0.97), rgba(7, 13, 24, 0.97));
