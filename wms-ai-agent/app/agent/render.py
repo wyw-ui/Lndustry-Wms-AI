@@ -322,6 +322,45 @@ def render_executed_fallback(
     return "\n".join(lines)
 
 
+def render_customer_fallback(
+    executed: list[dict[str, Any]], adapter: str | None = None
+) -> str:
+    """Customer-facing deterministic answer: Chinese labels, verbatim numbers, no tool names."""
+    adapter = _resolve_adapter(adapter, executed)
+    lines: list[str] = ["以下为查询结果（数字与系统记录一致）："]
+    for call in executed:
+        if not isinstance(call, dict):
+            continue
+        result = call.get("result")
+        if not isinstance(result, dict):
+            continue
+        if result.get("error"):
+            lines.append(f"说明：{result['error']}")
+            continue
+        data = result.get("data")
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict):
+                    segments = [
+                        f"{_label(key, adapter)}：{_format_value(value, adapter)}"
+                        for key, value in item.items()
+                        if value is not None and key not in _CUSTOMER_HIDDEN_KEYS
+                    ]
+                    lines.append("• " + ("；".join(segments) if segments else "无明细"))
+                elif item is not None:
+                    lines.append(f"• {_format_value(item, adapter)}")
+        elif isinstance(data, dict):
+            for key, value in data.items():
+                if value is not None and key not in _CUSTOMER_HIDDEN_KEYS:
+                    lines.append(f"{_label(key, adapter)}：{_format_value(value, adapter)}")
+        elif data is not None:
+            lines.append(f"结果：{_format_value(data, adapter)}")
+        count = result.get("count")
+        if isinstance(count, int):
+            lines.append(f"共 {count} 条")
+    return "\n".join(lines)
+
+
 def _first_present(item: dict[str, Any], keys: tuple[str, ...]) -> str | None:
     for key in keys:
         value = item.get(key)
@@ -583,6 +622,23 @@ def humanize_technical_values(
             continue
         out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(en)}(?![A-Za-z0-9_])", str(zh), out, flags=re.IGNORECASE)
 
+    # 客户只看业务文字：去掉 Markdown 反引号与粗体/斜体标记
+    out = out.replace("`", "")
+    out = re.sub(r"\*\*(.+?)\*\*", r"\1", out)
+    out = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"\1", out)
+
+    # 英文独立词若仍未映射，按字段标签表再兜底翻译一次（YAML 配置优先）
+    sections = _load_label_sections() or {}
+    label_map: dict[str, str] = dict(_FIELD_LABELS)
+    default_section = sections.get("default")
+    if isinstance(default_section, dict):
+        label_map.update(default_section)
+    for en in sorted(label_map, key=len, reverse=True):
+        if not en or en in value_labels:
+            continue
+        zh = label_map[en]
+        out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(en)}\s*[:：]", f"{zh}：", out)
+
     return out
 
 
@@ -650,3 +706,49 @@ def render_query_answer(
             final_answer = meta.get("final_answer")
             lines.append(str(final_answer) if final_answer else render_tool_readable(call, adapter))
     return "\n".join(lines)
+
+
+# 交给 LLM 归纳前，从工具结果里剥离"算法内部解释"字段。
+# 这些字段是给算法评审/审计用的技术口径（含模型参数、阈值、希腊字母），
+# 客户看不懂，LLM 转述后会产生 α=0.2 / p<0.05 这类乱码式回答。
+# 只影响发给 LLM 的 customer view；审计留痕仍保存原始 executed。
+_CUSTOMER_HIDDEN_KEYS = {
+    "method", "method_note", "basis", "clustering_basis", "anchor_assumption",
+    "assumption", "model_note", "algorithm_note", "computation", "formula",
+    "confidence_low_pct", "confidence_high_pct", "trend_smoothing",
+    "trend_min", "trend_max", "density_basis", "distance_basis",
+}
+
+
+def customer_view_value(value: Any) -> Any:
+    """递归清洗工具结果：隐藏技术解释字段，保留全部业务数字与编码。"""
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            if key in _CUSTOMER_HIDDEN_KEYS:
+                display_key = f"{key}_display"
+                if display_key in value:
+                    cleaned[key] = value[display_key]
+                continue
+            if key.endswith("_display"):
+                continue
+            cleaned[key] = customer_view_value(item)
+        return cleaned
+    if isinstance(value, list):
+        return [customer_view_value(item) for item in value]
+    return value
+
+
+def customer_view_executed(executed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """生成交给 LLM 归纳的客户视图（技术解释字段、工具身份已剥离）。"""
+    views: list[dict[str, Any]] = []
+    for call in executed:
+        view = customer_view_value(call)
+        if isinstance(view, dict):
+            # 工具英文身份不应进入客户视图，否则 LLM 会原样复述工具名
+            view.pop("id", None)
+            view.pop("name", None)
+            view.pop("tool", None)
+            view.pop("arguments", None)
+        views.append(view)
+    return views

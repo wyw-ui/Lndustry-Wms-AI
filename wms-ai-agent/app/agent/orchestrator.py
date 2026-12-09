@@ -8,10 +8,11 @@ from ..tools.registry import ToolRegistry
 from .intent_router import resolve_intent
 from .ollama_client import OllamaClient, message_content
 from .render import (
+    customer_view_executed,
+    render_customer_fallback,
     has_hallucinated_number,
     humanize_datetime,
     humanize_technical_values,
-    render_executed_fallback,
     render_query_answer,
 )
 
@@ -191,7 +192,7 @@ class Orchestrator:
                 system_message,
                 user_message,
                 assistant_message,
-                {"role": "tool", "content": json.dumps(executed, ensure_ascii=False)},
+                {"role": "tool", "content": json.dumps(customer_view_executed(executed), ensure_ascii=False)},
             ],
             options={"temperature": 0},
         )
@@ -199,7 +200,7 @@ class Orchestrator:
 
 
         if has_hallucinated_number(answer, executed):
-            answer = render_executed_fallback(executed)
+            answer = render_customer_fallback(executed)
 
 
         answer = humanize_technical_values(answer, executed)

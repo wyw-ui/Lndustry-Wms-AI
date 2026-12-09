@@ -370,15 +370,18 @@ def _extract_warehouse_fields(
         result[key] = f"仓库{token}" if token.isdigit() else token
 
 
+_EXPLICIT_CONNECTOR = r"(?:是|叫|为|改成|改为|更改为|修改为|调整为|更新为|[:：])"
 _EXPLICIT_CODE_RE = re.compile(
-    r"(?:物料编码|料号|编码|编号|代码|code)\s*(?:是|叫|为|[:：])?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
+    r"(?:物料编码|料号|编码|编号|代码|code)\s*" + _EXPLICIT_CONNECTOR + r"?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
     re.IGNORECASE,
 )
 _EXPLICIT_NAME_RE = re.compile(
-    r"(?:物料名称|品名|名称)\s*(?:是|叫|为|[:：])?\s*([\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9]{1,30})"
+    r"(?:物料名称|品名|名称)\s*"
+    + _EXPLICIT_CONNECTOR
+    + r"?\s*([A-Za-z0-9\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9._-]{1,40})"
 )
 _EXPLICIT_SPEC_RE = re.compile(
-    r"(?:规格型号|规格|型号|spec)\s*(?:是|叫|为|[:：])?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
+    r"(?:规格型号|规格|型号|spec)\s*" + _EXPLICIT_CONNECTOR + r"?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
     re.IGNORECASE,
 )
 _CN_TOKEN_RE = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9]{1,30}")

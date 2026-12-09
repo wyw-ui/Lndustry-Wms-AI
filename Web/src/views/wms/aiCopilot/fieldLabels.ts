@@ -89,9 +89,13 @@ const VALUE_LABELS: Record<string, string> = {
 };
 
 
+const METHOD_TECH_RE = /(移动平均|平滑趋势|分母|钳制|early\+|TSP|greedy|启发式最近邻|欧氏距离|行列坐标|col_no|row_no|置信区间|加权平均系数)/i;
+
 export function valueText(v: any): string {
 	const s = String(v ?? '').trim();
-	return VALUE_LABELS[s] || s;
+	if (VALUE_LABELS[s]) return VALUE_LABELS[s];
+	if (METHOD_TECH_RE.test(s)) return '依据历史趋势估算，仅供参考';
+	return s;
 }
 
 
@@ -116,6 +120,7 @@ export function humanizeFreeText(text: string, warehouseNames: Record<string, st
 		out = out.replace(new RegExp(`(?<![A-Za-z0-9_])${code}(?![A-Za-z0-9_])`, 'g'), name);
 	}
 	out = out.replace(/(?<![A-Za-z0-9_])(location_unavailable|location_available|no_location)\s*[:：]\s*/gi, '');
+	out = out.replace(/[^，。；\n]*?(?:移动平均|平滑趋势|分母\s*early|钳制\s*\[|TSP\s*greedy|欧氏距离|行列坐标)[^，。；\n]*/gi, '依据历史趋势估算');
 	const keys = Object.keys(VALUE_LABELS).sort((a, b) => b.length - a.length);
 	for (const k of keys) {
 		out = out.replace(

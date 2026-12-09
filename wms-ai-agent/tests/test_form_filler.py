@@ -190,6 +190,18 @@ def test_item_sku_code_is_optional():
     assert "CategoryId" in keys
 
 
+def test_item_sku_update_name_with_change_connector():
+    got = asyncio.run(
+        extract_fields(
+            "item_sku",
+            "名称改成AI-FE-TEST修改手机",
+            _ItemSkuFakeClient(),
+        )
+    )
+    assert got.get("Name") == "AI-FE-TEST修改手机"
+    assert "改成" not in str(got.get("Name"))
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):

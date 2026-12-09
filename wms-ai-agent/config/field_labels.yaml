@@ -89,6 +89,45 @@ default:
   next_maintenance_window: 下次维护窗口
   avg_interval_days: 平均间隔天数
 
+  # 履约风险 / 设备维护明细字段（客户可读，避免英文 key 直接进入回答）
+  order_no: 订单号
+  plan_time: 计划时间
+  actual_time: 实际时间
+  historical_on_time_rate: 历史准时率
+  escalation: 处理建议
+  device_code: 设备编码
+  device_name: 设备名称
+  maintenance_type: 维护类型
+  sample_records: 样本记录数
+  last_report_time: 最近上报时间
+  elapsed_days: 已过天数
+  avg_labor_hours: 平均工时
+  avg_cost: 平均费用
+  id: 编号
+  forecast_window_qty: 预测窗口需求量
+  lead_time_days: 采购提前期天数
+  trigger: 触发原因
+  trigger_reason: 触发原因
+  threshold_min_stock: 最低库存阈值
+  trigger_type: 触发类型
+  current_available_qty: 当前可用量
+  shortfall_qty: 缺口数量
+  sku: 物料
+  putaway: 上架
+  pick: 拣货
+  cluster: 分组
+  wave_index: 波次序号
+  total_volume: 总体积
+  sku_total_qty: SKU总数量
+  sku_types: SKU种类数
+  plan_start_time: 计划开始时间
+  plan_end_time: 计划结束时间
+  actual_start_time: 实际开始时间
+  actual_end_time: 实际结束时间
+  in_transit_qty: 在途数量
+  safety_stock: 安全库存
+  coverage_days: 可覆盖天数
+
   # 便于新增 WMS 时直接追加，不影响 Python
   truncated: 是否已截断
   batch_no: 批次号

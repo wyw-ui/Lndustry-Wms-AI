@@ -7,8 +7,11 @@ import json
 from app.agent.ollama_client import message_content
 from app.agent.orchestrator import Orchestrator
 from app.agent.render import (
+    customer_view_executed,
     extract_numbers,
     has_hallucinated_number,
+    humanize_technical_values,
+    render_customer_fallback,
     render_query_answer,
 )
 from app.tools.registry import ToolDefinition, ToolRegistry
@@ -169,3 +172,86 @@ def test_suggestion_tool_still_uses_llm_summarization():
     assert message_content({"message": {"content": result["answer"]}}) == summary
     assert result["tool_calls"][0]["name"] == "suggest_waves"
     assert result["mode"] == "native"
+
+
+def test_customer_view_strips_algorithm_method_but_keeps_numbers():
+    executed = [{
+        "name": "forecast_demand",
+        "arguments": {"days": 7},
+        "result": {
+            "ok": True,
+            "tool": "forecast_demand",
+            "data": [{
+                "sku_code": "AI-MOTOR-01",
+                "forecast_qty": "1011.82",
+                "confidence_low": "809.46",
+                "confidence_high": "1214.18",
+                "method": "按日聚合出库量 + 前后半段移动平均 + 平滑趋势（分母 early+1.0，钳制 [-0.9,2.0]，区间 [0.8,1.2]）",
+            }],
+        },
+    }]
+    view = customer_view_executed(executed)
+    item = view[0]["result"]["data"][0]
+    assert "method" not in item
+    assert item["sku_code"] == "AI-MOTOR-01"
+    assert item["forecast_qty"] == "1011.82"
+    assert item["confidence_low"] == "809.46"
+    # original must stay intact for audit
+    assert "method" in executed[0]["result"]["data"][0]
+
+
+def test_customer_view_uses_display_field_when_present():
+    executed = [{
+        "result": {
+            "data": [{
+                "method": "分母 early+1.0，钳制 [-0.9,2.0]",
+                "method_display": "依据近期出库需求趋势估算，仅供参考。",
+                "forecast_qty": "100",
+            }]
+        }
+    }]
+    item = customer_view_executed(executed)[0]["result"]["data"][0]
+    assert item["method"] == "依据近期出库需求趋势估算，仅供参考。"
+    assert "method_display" not in item
+    assert item["forecast_qty"] == "100"
+
+
+def test_customer_view_strips_tool_identity():
+    executed = [{
+        "id": "semantic-suggest_reslot",
+        "name": "suggest_reslot",
+        "arguments": {"top_n": 3},
+        "result": {"ok": True, "data": [{"sku_code": "A"}]},
+    }]
+    view = customer_view_executed(executed)[0]
+    assert "name" not in view
+    assert "tool" not in view
+    assert "arguments" not in view
+    assert "id" not in view
+    assert view["result"]["data"][0]["sku_code"] == "A"
+
+
+def test_customer_fallback_is_chinese_without_tool_name():
+    executed = [{
+        "name": "predict_fulfillment_risk",
+        "result": {
+            "ok": True,
+            "count": 1,
+            "data": [{"order_no": "AI-DLY-001", "plan_time": "2026-01-01", "delay_hours": 48.0}],
+        },
+    }]
+    text = render_customer_fallback(executed)
+    assert "predict_fulfillment_risk" not in text
+    assert "工具：" not in text
+    assert "执行结果：" not in text
+    assert "订单号" in text and "计划时间" in text and "延迟小时数" in text
+    assert "48.0" in text
+
+
+def test_markdown_and_english_meta_are_humanized():
+    text = "根据 `AI-MOTOR-01`：**建议补货量** 0.00，forecast_window_qty：819.06，lead_time_days：3。"
+    out = humanize_technical_values(text)
+    assert "`" not in out
+    assert "**" not in out
+    assert "预测窗口需求量" in out
+    assert "采购提前期天数" in out

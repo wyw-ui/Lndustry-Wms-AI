@@ -478,6 +478,7 @@
 		</el-dialog>
 
 		<el-dialog
+			v-if="formState"
 			v-model="formPreviewVisible"
 			:title="`${formState?.mode === 'update' ? '确认修改' : '确认填写'} · ${formState?.title ?? ''}`"
 			width="min(640px, 94vw)"
@@ -1146,7 +1147,11 @@ async function sendFormMessage(text: string) {
 }
 
 function cancelFormFromDialog() {
-	resetFormSession();
+	formPreviewVisible.value = false;
+	formSubmitting.value = false;
+	formState.value = null;
+	formSessionId.value = '';
+	Object.keys(formValues).forEach((k) => delete formValues[k]);
 	messages.value.push({
 		id: seq++, role: 'assistant',
 		text: '已取消本次填表，之前填写的内容不会提交。需要重新开始的话，直接告诉我「新建入库单」即可。',

@@ -91,6 +91,7 @@ def forecast_demand(
                 "confidence_low": str(low.quantize(Decimal("0.01"))),
                 "confidence_high": str(high.quantize(Decimal("0.01"))),
                 "method": f"按日聚合出库量 + 前后半段移动平均 + 平滑趋势（分母 early+{smoothing}，钳制 [{trend_min},{trend_max}]，区间 [{low_pct},{high_pct}]）",
+                "method_display": "依据历史出库量与近期需求变化估算，并给出可能的用量范围；仅供备货参考。",
             }
         )
     results.sort(key=lambda item: Decimal(item["forecast_qty"]), reverse=True)
