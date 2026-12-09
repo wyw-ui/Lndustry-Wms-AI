@@ -354,7 +354,27 @@ curl -X POST http://127.0.0.1:8100/suggestions/sweep
 
 ### 8.6 已知边界
 
-- 当前只巡检 `suggest_waves`；其它建议类型的 `content` 没有 `order_numbers` 语义，不误判。
 - 每轮最多看最近 `SUGGESTION_SWEEP_LOOKBACK`（默认 200）条 pending；更早的建议需调大该值或由人工审批清理。
 - 巡检周期 60 秒，后台自动波次周期 60 秒，最坏情况用户会看到约 1 分钟的窗口期；前端建议列表刷新后即为最终状态。
 - 巡检不生成新建议、不执行任何业务写入；它只把"已经做不了"的 AI 建议清理掉。
+
+### 8.7 六类业务全覆盖（本轮扩展）
+
+用户反馈"刚才只是波次做了这些"，要求出库、入库、上架任务、拣货任务、盘点、移库都纳入同一机制。现已完成：
+
+| 业务域 | 建议类型 | 巡检业务表 | 仍可执行的业务状态 | AI 内下一步向导 |
+|---|---|---|---|---|
+| 出库 | `suggest_waves` | `wms_outbound_order` | 2（已审核未入波，且无波次） | 建波下发 → 提交拣货 → 复核包装 → 正式出库 |
+| 拣货任务 | `wms_recommend_pick` / `suggest_pick_path` | `wms_outbound_order` / `wms_pick_task` | 2 / 1、2 | 提交拣货 → 确认复核包装 → 复核 → 打包 → 出库 |
+| 入库 | `wms_recommend_putaway` | `wms_inbound_order` | 1 待收货、2 收货中 | 提交收货 → 开始质检 → 提交质检 |
+| 上架任务 | `suggest_locations` | `wms_inbound_order` | 1、2、4 待上架 | 创建设备任务 → 下发 → 完成 |
+| 盘点 | `suggest_stocktake` | `wms_check_order` | 1 待盘点、2 盘点中 | 开始盘点 → 录入实盘 → 差异入账完成 |
+| 移库 | `suggest_movement` / `suggest_reslot` | `wms_movement_order` / `wms_task` | 1、2 / 1 | 审核移库单 → 下发设备任务 → 完成 |
+
+实现要点：
+
+- 规则集中在 `config/staleness_rules.yaml`；状态中文名、可操作状态、取值路径全部可改，Python 不含业务状态硬编码。
+- 业务表名/列名仍只来自 `config/adapters/admin_net_wms.yaml`（本轮补了 `putaway_task` / `pick_task` / `movement_order` 三个实体）。
+- `sweep_once()` 返回新增 `by_type` 统计，运维可一眼看到每类巡检/拒绝数量。
+- 前端 `CHAIN_DEFS` 新增 `inbound_order_created` / `putaway_task_created` / `pick_task_created` / `check_order_created` / `movement_created` 五条链；所有步骤都调用真实 WMS 接口，实收/实拣/实盘/差异原因仍必须由用户录入。
+- 截图里暴露的 `wms_recommend_putaway` / `wms_recommend_pick` 等内部标识已统一走 `TYPE_LABELS` 中文映射；执行类型统一走 `EXECUTION_LABELS`，界面不再回退显示英文标识。

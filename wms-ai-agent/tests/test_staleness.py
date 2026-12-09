@@ -11,7 +11,10 @@ from app.audit.staleness import (
     StalenessSweeper,
     SweepConfig,
     decide_stale,
+    decide_stale_by_rule,
+    extract_keys,
     extract_order_numbers,
+    load_rules,
 )
 
 
@@ -240,3 +243,102 @@ def test_sweeper_survives_store_failure(monkeypatch):
 
 def test_actionable_status_constant_matches_config_default():
     assert ACTIONABLE_STATUS == 2 == SweepConfig().actionable_status
+
+
+def test_rules_cover_all_six_business_domains():
+    rules = load_rules()
+    expected = {
+        "suggest_waves": "outbound_order",
+        "wms_recommend_pick": "outbound_order",
+        "wms_recommend_putaway": "inbound_order",
+        "suggest_locations": "inbound_order",
+        "suggest_pick_path": "pick_task",
+        "suggest_reslot": "task",
+        "suggest_stocktake": "check_order",
+        "suggest_movement": "movement_order",
+    }
+    for name, entity in expected.items():
+        assert name in rules and rules[name].entity == entity
+    assert rules["suggest_stocktake"].allowed_status == (1, 2)
+    assert rules["suggest_movement"].allowed_status == (1, 2)
+    assert rules["wms_recommend_putaway"].allowed_status == (1, 2)
+
+
+def test_extract_keys_reads_input_params_and_content():
+    rules = load_rules()
+    putaway = {
+        "input_params": {"inbound_order_id": 990000000000601},
+        "content": {"data": [{"order_numbers": ["X"]}]},
+    }
+    assert extract_keys(putaway, rules["wms_recommend_putaway"]) == ["990000000000601"]
+    waves = {
+        "input_params": {},
+        "content": {"data": [{"order_numbers": ["AI-ORD-001", "AI-ORD-002"]}]},
+    }
+    assert extract_keys(waves, rules["suggest_waves"]) == ["AI-ORD-001", "AI-ORD-002"]
+
+
+def test_decide_stale_by_rule_for_check_and_movement():
+    rules = load_rules()
+    stale, reason = decide_stale_by_rule(
+        [{"business_key": "PD-001", "status": 9}], rules["suggest_stocktake"]
+    )
+    assert stale is True and "已完成" in reason
+    fresh, reason = decide_stale_by_rule(
+        [{"business_key": "PD-002", "status": 2}], rules["suggest_stocktake"]
+    )
+    assert fresh is False and reason == ""
+    stale, reason = decide_stale_by_rule(
+        [{"business_key": "MV-001", "status": 2}], rules["suggest_movement"]
+    )
+    assert stale is False, reason
+
+
+def test_sweeper_rejects_stocktake_and_movement_suggestions(monkeypatch):
+    class MultiAdapter(FakeAdapter):
+        tables = {
+            "outbound_order": "wms_outbound_order",
+            "check_order": "wms_check_order",
+            "movement_order": "wms_movement_order",
+        }
+        columns = {
+            "outbound_order": {"order_no": "order_no", "status": "status", "wave_id": "wave_id"},
+            "check_order": {"id": "id", "status": "status"},
+            "movement_order": {"id": "id", "status": "status"},
+        }
+
+    calls: list[tuple] = []
+
+    class MultiConnection(FakeConnection):
+        def cursor(self):
+            return MultiCursor(self.recorder, self.rows)
+
+    class MultiCursor(FakeCursor):
+        def fetchall(self):
+            calls.append(tuple(self.params))
+            if "wms_check_order" in self.recorder[-1]["sql"]:
+                return [{"business_key": "100", "status": 9}]
+            return [{"business_key": "200", "status": 2}]
+
+    monkeypatch.setattr(
+        staleness.pymysql, "connect", lambda **kwargs: MultiConnection([], [])
+    )
+    pending = [
+        {
+            "id": 61,
+            "suggestion_type": "suggest_stocktake",
+            "content": {"data": [{"check_order_id": 100}]},
+        },
+        {
+            "id": 62,
+            "suggestion_type": "suggest_movement",
+            "content": {"data": [{"movement_order_id": 200}]},
+        },
+    ]
+    store = FakeStore(pending)
+    result = StalenessSweeper(store, MultiAdapter(), SweepConfig()).sweep_once()
+    assert result["checked"] == 2
+    assert result["stale"] == 1 and result["rejected"] == 1
+    assert [sid for sid, _, _ in store.rejected] == [61]
+    assert "已完成" in store.rejected[0][2]
+    assert set(calls) == {("100",), ("200",)}

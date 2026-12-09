@@ -1,19 +1,19 @@
-"""建议时效性巡检：主动发现"待确认建议对应业务对象已被后台改动"的情况。
+"""Proactive staleness sweep for pending AI suggestions.
 
-背景（2026-12-09 真实发现的竞态）：
-    后台 WmsWaveAutoJob 每分钟扫描"已审核未入波"订单自动成波。
-    AI 的 suggest_waves 建议点"确认执行"时也要求订单 status=2（已审核未入波）。
-    若后台先一步入波，订单变 status=3，前端"确认执行"会被后端拒绝——
-    用户会看到"可确认却点不动"，且必须手动刷新才知道为什么。
+Background (real race found on 2026-12-09):
+    WmsWaveAutoJob scans approved-but-unwaved outbound orders every minute.
+    The AI wave suggestion also requires status=2 when its confirm button is
+    pressed. When the background job wins, the user sees a confirmable card
+    that cannot actually execute.
 
-本模块主动巡检 pending 建议的 content.data[].order_numbers，查业务订单当前状态：
-    - 只要有一条订单不再是 status=2（已审核未入波），建议即判定为"已过期"；
-    - 过期建议通过 store.reject 自动置为 rejected，并写审计日志（action=reject, actor=sweeper）；
-    - 全程只读业务库，不改后台任何数据；只写 AI 审计库。
+The sweeper checks the business object behind every pending suggestion:
+    - a suggestion is stale as soon as its object left the actionable status;
+    - stale suggestions are rejected through AuditStore.reject (state machine
+      plus row lock), and a reject audit row is written;
+    - the business database is read-only here; only the AI audit DB is written.
 
-换 WMS 时只需改 config/adapters/*.yaml：业务表名、order_no/status/wave_id 列名
-全部从适配器读取，Python 代码不出现物理表名；status 的"可成波"值可用
-SUGGESTION_SWEEP_ACTIONABLE_STATUS 覆盖。
+Rules (statuses and key paths) live in config/staleness_rules.yaml; physical
+table and column names come from the active adapter YAML.
 """
 from __future__ import annotations
 
@@ -21,17 +21,23 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import Any, Mapping
 
 import pymysql
+import yaml
 from pymysql.cursors import DictCursor
+
+from ..config import BASE_DIR
 
 logger = logging.getLogger(__name__)
 
 ACTOR = "ai-staleness-sweeper"
-ACTIONABLE_STATUS = 2  # WmsOutboundOrderStatusEnum.Approved（已审核未入波）
+ACTIONABLE_STATUS = 2
+RULES_PATH = BASE_DIR / "config" / "staleness_rules.yaml"
+_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 STATUS_LABELS = {
     0: "已作废",
     1: "待审核",
@@ -42,11 +48,9 @@ STATUS_LABELS = {
     6: "出库任务已创建",
     9: "已出库",
 }
-_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _ident(name: str) -> str:
-    """标识符白名单校验；防止配置错误/注入把 SQL 拼坏。"""
     value = str(name or "")
     if not _IDENT_RE.fullmatch(value):
         raise ValueError(f"非法 SQL 标识符: {value!r}")
@@ -85,8 +89,46 @@ class SweepConfig:
         )
 
 
+@dataclass(frozen=True)
+class StaleRule:
+    label: str
+    entity: str
+    key_column: str
+    key_paths: tuple[str, ...] = ()
+    input_key_paths: tuple[str, ...] = ()
+    allowed_status: tuple[int, ...] = ()
+    require_empty: tuple[str, ...] = ()
+    status_labels: Mapping[int, str] = field(default_factory=dict)
+
+    @classmethod
+    def from_mapping(cls, name: str, raw: Mapping[str, Any], labels: Mapping[str, Any]) -> "StaleRule":
+        return cls(
+            label=str(raw.get("label") or name),
+            entity=str(raw.get("entity") or ""),
+            key_column=str(raw.get("key_column") or "id"),
+            key_paths=tuple(str(x) for x in (raw.get("key_paths") or [])),
+            input_key_paths=tuple(str(x) for x in (raw.get("input_key_paths") or [])),
+            allowed_status=tuple(int(x) for x in (raw.get("allowed_status") or [])),
+            require_empty=tuple(str(x) for x in (raw.get("require_empty") or [])),
+            status_labels={
+                int(k): str(v)
+                for k, v in (labels.get(str(raw.get("entity") or "")) or {}).items()
+            },
+        )
+
+
+@lru_cache(maxsize=1)
+def load_rules() -> dict[str, StaleRule]:
+    data = yaml.safe_load(RULES_PATH.read_text(encoding="utf-8")) or {}
+    labels = data.get("status_labels") or {}
+    return {
+        str(name): StaleRule.from_mapping(str(name), raw or {}, labels)
+        for name, raw in (data.get("rules") or {}).items()
+    }
+
+
 def extract_order_numbers(content: Any) -> list[str]:
-    """从建议 content 中提取所有 order_numbers（兼容 data 列表 / 顶层列表 / JSON 字符串）。"""
+    """Extract order_numbers from a suggestion payload (data list / top-level / JSON text)."""
     numbers: list[str] = []
     if isinstance(content, str):
         try:
@@ -114,50 +156,118 @@ def extract_order_numbers(content: Any) -> list[str]:
     return list(dict.fromkeys(numbers))
 
 
-def decide_stale(
-    order_rows: list[Mapping[str, Any]], actionable_status: int = ACTIONABLE_STATUS
-) -> tuple[bool, str]:
-    """根据订单当前状态判断建议是否过期。
+def _content_nodes(content: Any) -> list[Mapping[str, Any]]:
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except (TypeError, ValueError):
+            return []
+    if isinstance(content, list):
+        return [node for node in content if isinstance(node, Mapping)]
+    if not isinstance(content, Mapping):
+        return []
+    data = content.get("data")
+    if isinstance(data, list):
+        return [node for node in data if isinstance(node, Mapping)]
+    return [content]
 
-    order_rows 为按 order_no 查到的业务订单行（不存在的行由调用方补 status=None）。
-    返回 (是否过期, 原因)。
-    """
+
+def extract_keys(suggestion: Mapping[str, Any], rule: StaleRule) -> list[str]:
+    """Collect business keys from input_params first, then from the content payload."""
+    values: list[str] = []
+
+    def add(value: Any) -> None:
+        if value is None or isinstance(value, (dict, bool)):
+            return
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                add(item)
+            return
+        text = str(value).strip()
+        if text:
+            values.append(text)
+
+    params = suggestion.get("input_params")
+    sources: list[Mapping[str, Any]] = []
+    if isinstance(params, Mapping):
+        sources.append(params)
+    sources.extend(_content_nodes(suggestion.get("content")))
+    paths = (*rule.input_key_paths, *rule.key_paths)
+    for source in sources:
+        for path in paths:
+            add(source.get(path))
+    return list(dict.fromkeys(values))
+
+
+def _status_text(rule: StaleRule, status: Any) -> str:
+    if status is None or str(status).strip() == "":
+        return "业务库查无此单"
+    try:
+        code = int(status)
+    except (TypeError, ValueError):
+        return f"状态{status}"
+    return str(rule.status_labels.get(code) or STATUS_LABELS.get(code) or f"状态{code}")
+
+
+def decide_stale_by_rule(
+    rows: list[Mapping[str, Any]], rule: StaleRule
+) -> tuple[bool, str]:
+    """Decide whether any referenced object has already been processed."""
     actionable: list[str] = []
     blockers: list[str] = []
-    for row in order_rows:
-        no = str(row.get("order_no") or row.get("orderNo") or "")
+    for row in rows:
+        key = str(row.get("business_key") or row.get("order_no") or row.get("id") or "")
         status = row.get("status")
-        wave_id = row.get("wave_id") or row.get("waveId")
         if status is None or str(status).strip() == "":
-            blockers.append(f"{no}：业务库查无此单")
+            blockers.append(f"{key}：{_status_text(rule, status)}")
             continue
         try:
-            status_int = int(status)
+            code = int(status)
         except (TypeError, ValueError):
-            status_int = -1
-        if status_int == actionable_status and not wave_id:
-            actionable.append(no)
+            code = -1
+        blocking = [column for column in rule.require_empty if row.get(column)]
+        if code in rule.allowed_status and not blocking:
+            actionable.append(key)
         else:
-            state = STATUS_LABELS.get(status_int, f"状态{status_int}")
-            blockers.append(f"{no}：{state}" + (f"（波次{wave_id}）" if wave_id else ""))
+            reason = _status_text(rule, code)
+            if blocking:
+                reason += "（" + "、".join(f"{column}已生成" for column in blocking) + "）"
+            blockers.append(f"{key}：{reason}")
     if blockers:
-        return True, "订单已被后台处理或不存在，建议失效：" + "；".join(blockers)
+        return True, f"{rule.label}已失效：" + "；".join(blockers)
     if not actionable:
-        return True, "建议中的订单号在业务库不存在，建议失效"
+        return True, f"{rule.label}中的业务对象不存在，建议失效"
     return False, ""
 
 
+def decide_stale(
+    order_rows: list[Mapping[str, Any]], actionable_status: int = ACTIONABLE_STATUS
+) -> tuple[bool, str]:
+    """Backward-compatible helper for outbound wave orders."""
+    rule = StaleRule(
+        label="订单",
+        entity="outbound_order",
+        key_column="order_no",
+        allowed_status=(actionable_status,),
+        require_empty=("wave_id",),
+        status_labels=dict(STATUS_LABELS),
+    )
+    return decide_stale_by_rule(order_rows, rule)
+
+
 class StalenessSweeper:
-    """巡检器：查待确认建议 → 判定过期 → store.reject 写审计。
+    """Sweep pending suggestions and reject those whose business object moved on."""
 
-    adapter 只需提供 tables/columns/database/connection_kwargs()，
-    与 app.config.AdapterConfig 的接口一致，便于纯单测用假对象注入。
-    """
-
-    def __init__(self, store: Any, adapter: Any, config: SweepConfig | None = None) -> None:
+    def __init__(
+        self,
+        store: Any,
+        adapter: Any,
+        config: SweepConfig | None = None,
+        rules: Mapping[str, StaleRule] | None = None,
+    ) -> None:
         self.store = store
         self.config = config or SweepConfig.from_env()
-        # 兼容 AdapterConfig（connection_kwargs 是方法）与 SqlAdapter（是已解析的 dict）
+        self.rules = dict(rules if rules is not None else load_rules())
         cfg = getattr(adapter, "config", adapter)
         kwargs = getattr(adapter, "connection_kwargs", None)
         if callable(kwargs):
@@ -168,89 +278,100 @@ class StalenessSweeper:
         self.database = str(
             getattr(cfg, "database", "") or self.connection_kwargs.get("database") or ""
         )
-        tables = getattr(cfg, "tables", {}) or {}
-        columns = (getattr(cfg, "columns", {}) or {}).get("outbound_order", {}) or {}
-        self.table = str(tables.get("outbound_order") or "")
-        self.col_order_no = str(columns.get("order_no") or "order_no")
-        self.col_status = str(columns.get("status") or "status")
-        self.col_wave_id = str(columns.get("wave_id") or "wave_id")
-        # 启动即校验，配置错了宁可巡检不可用，也不要拼出错误 SQL。
-        for name in (self.table, self.col_order_no, self.col_status, self.col_wave_id):
-            _ident(name)
+        self.tables = dict(getattr(cfg, "tables", {}) or {})
+        self.columns = dict(getattr(cfg, "columns", {}) or {})
+        for rule in self.rules.values():
+            table = self.tables.get(rule.entity)
+            if table:
+                _ident(str(table))
         if self.database:
             _ident(self.database)
+        outbound_columns = self.columns.get("outbound_order", {}) or {}
+        self.table = str(self.tables.get("outbound_order") or "")
+        self.col_order_no = str(outbound_columns.get("order_no") or "order_no")
+        self.col_status = str(outbound_columns.get("status") or "status")
+        self.col_wave_id = str(outbound_columns.get("wave_id") or "wave_id")
         self.last_result: dict[str, Any] = {}
         self.last_swept_at: str | None = None
 
-    def _query_orders(self, order_numbers: list[str]) -> list[dict[str, Any]]:
-        if not order_numbers:
+    def _query(self, keys: list[str], rule: StaleRule) -> list[dict[str, Any]]:
+        if not keys:
             return []
-        placeholders = ",".join(["%s"] * len(order_numbers))
-        target = _ident(self.table)
+        table = self.tables.get(rule.entity)
+        entity_columns = self.columns.get(rule.entity, {}) or {}
+        if not table:
+            raise ValueError(f"适配器未映射实体 {rule.entity}")
+        key_column = str(entity_columns.get(rule.key_column) or rule.key_column)
+        status_column = str(entity_columns.get("status") or "status")
+        select = [
+            f"{_ident(key_column)} AS business_key",
+            f"{_ident(status_column)} AS status",
+        ]
+        for column in rule.require_empty:
+            physical = entity_columns.get(column, column)
+            select.append(_ident(str(physical)))
+        target = _ident(table)
         if self.database:
             target = f"{_ident(self.database)}.{target}"
         sql = (
-            f"SELECT {_ident(self.col_order_no)} AS order_no, "
-            f"{_ident(self.col_status)} AS status, "
-            f"{_ident(self.col_wave_id)} AS wave_id "
-            f"FROM {target} "
-            f"WHERE {_ident(self.col_order_no)} IN ({placeholders})"
+            f"SELECT {', '.join(select)} FROM {target} "
+            f"WHERE {_ident(key_column)} IN ({','.join(['%s'] * len(keys))})"
         )
         kwargs = {**self.connection_kwargs, "cursorclass": DictCursor, "autocommit": True}
         connection = pymysql.connect(**kwargs)
         try:
             with connection.cursor() as cursor:
-                cursor.execute(sql, tuple(order_numbers))
+                cursor.execute(sql, tuple(keys))
                 return [dict(row) for row in (cursor.fetchall() or [])]
         finally:
             connection.close()
 
     def sweep_once(self) -> dict[str, Any]:
-        """执行一次巡检，返回统计结果。异常被吞掉，保证不拖垮主服务。"""
         result: dict[str, Any] = {
             "checked": 0,
             "stale": 0,
             "rejected": 0,
             "errors": [],
             "details": [],
+            "by_type": {},
         }
         try:
             pending = self.store.list("pending", self.config.lookback_limit)
-            # 只巡检波次建议：其它建议的 content 没有 order_numbers 语义
-            candidates = [
-                s for s in pending
-                if s.get("suggestion_type") in ("suggest_waves",)
-            ]
+            candidates = [s for s in pending if s.get("suggestion_type") in self.rules]
             result["checked"] = len(candidates)
             for suggestion in candidates:
                 sid = int(suggestion.get("id") or 0)
+                suggestion_type = str(suggestion.get("suggestion_type") or "")
+                rule = self.rules[suggestion_type]
+                by_type = result["by_type"].setdefault(
+                    suggestion_type, {"label": rule.label, "checked": 0, "rejected": 0}
+                )
+                by_type["checked"] += 1
                 if not sid:
                     continue
                 try:
-                    numbers = extract_order_numbers(suggestion.get("content"))
-                    if not numbers:
-                        continue  # 没有订单号的建议不判定，避免误伤
-                    rows = self._query_orders(numbers)
+                    keys = extract_keys(suggestion, rule)
+                    if not keys:
+                        continue
+                    rows = self._query(keys, rule)
                     found = {
-                        str(r.get("order_no") or r.get("orderNo") or "") for r in rows
+                        str(row.get("business_key") or row.get("order_no") or row.get("id") or "")
+                        for row in rows
                     }
                     missing = [
-                        {"order_no": no, "status": None, "wave_id": None}
-                        for no in numbers if no not in found
+                        {"business_key": key, "status": None} for key in keys if key not in found
                     ]
-                    stale, reason = decide_stale(
-                        [*rows, *missing], self.config.actionable_status
-                    )
+                    stale, reason = decide_stale_by_rule([*rows, *missing], rule)
                     if not stale:
                         continue
                     result["stale"] += 1
-                    # 状态可能已被人工处理；reject 内部有 FOR UPDATE + 状态机校验，冲突会抛异常
                     self.store.reject(sid, ACTOR, reason)
                     result["rejected"] += 1
+                    by_type["rejected"] += 1
                     result["details"].append(
-                        {"id": sid, "reason": reason, "order_numbers": numbers}
+                        {"id": sid, "type": rule.label, "reason": reason, "keys": keys}
                     )
-                except Exception as exc:  # 单条失败不影响其它
+                except Exception as exc:
                     result["errors"].append({"id": sid, "error": str(exc)})
                     logger.warning("巡检建议 #%s 失败：%s", sid, exc)
         except Exception as exc:

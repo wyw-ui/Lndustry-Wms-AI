@@ -376,6 +376,39 @@
 					</div>
 					<div v-if="nextForm.needMovePallet" class="copilot__next-warn">该库位有占用托盘，系统将先自动创建移库前置任务</div>
 				</template>
+
+				<template v-else-if="nextStep && nextStep.input === 'inboundReceive'">
+					<div class="copilot__next-line">
+						<span>收货人</span>
+						<el-input v-model="nextForm.receiverUserName" size="small" style="width: 180px" placeholder="收货人姓名" />
+					</div>
+					<div v-for="row in nextRows" :key="row.id" class="copilot__next-line">
+						<span>{{ row.skuName || row.skuCode || ('明细 ' + row.id) }}</span>
+						<span class="copilot__next-qty">应收 {{ row.expectQty }}</span>
+						<el-input-number v-model="row.actualQty" size="small" :min="0" :precision="0" />
+					</div>
+				</template>
+
+				<template v-else-if="nextStep && nextStep.input === 'qcSubmit'">
+					<div v-for="row in nextRows" :key="row.id" class="copilot__next-line">
+						<span>{{ row.skuName || row.skuCode || ('明细 ' + row.id) }}</span>
+						<span class="copilot__next-qty">送检 {{ row.expectQty }}</span>
+						<el-input-number v-model="row.qualifiedQty" size="small" :min="0" :max="Number(row.expectQty) || undefined" :precision="0" />
+					</div>
+				</template>
+
+				<template v-else-if="nextStep && nextStep.input === 'checkInput'">
+					<div v-for="row in nextRows" :key="row.id" class="copilot__next-line">
+						<span>{{ row.skuName || row.skuCode || ('明细 ' + row.id) }}</span>
+						<span class="copilot__next-qty">账面 {{ row.bookQty }}</span>
+						<el-input-number v-model="row.realQty" size="small" :min="0" :precision="0" />
+					</div>
+				</template>
+
+				<template v-else-if="nextStep && ['checkStart', 'checkFinish', 'movementAudit', 'putawayIssue', 'qcStart'].includes(nextStep.input)">
+					<div class="copilot__next-line"><span>业务单据</span><em>{{ nextForm.docNo || '以当前建议关联的真实单据为准' }}</em></div>
+					<div v-if="nextStep.input === 'checkFinish'" class="copilot__next-warn">差异将按实盘数量写回库存，请确认实物已复核</div>
+				</template>
 			</template>
 			<template #footer>
 				<el-button size="small" @click="nextStepVisible = false">取消</el-button>
@@ -551,6 +584,7 @@ import {
 	wmsOutboundOrderApi, wmsRack3DApi, wmsLocationApi, wmsAiExecutionApi,
 	wmsWarehouseApi, wmsZoneApi, wmsItemSkuApi, wmsItemCategoryApi,
 	wmsAisleApi, wmsContainerApi, wmsBrandApi, wmsMerchantApi, wmsBatchApi, wmsDeviceApi,
+	wmsInboundOrderApi, wmsQcOrderApi, wmsPutawayTaskApi, wmsCheckOrderApi, wmsMovementApi,
 } from '/@/api/wms';
 import { useWmsCurrentUser } from '../common/wmsCurrentUser';
 import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText, humanizeDateTime } from './fieldLabels';
@@ -602,6 +636,7 @@ const SUGGESTION_TYPES = new Set([
 	'suggest_waves', 'suggest_locations', 'suggest_reslot', 'forecast_demand', 'predict_stockout',
 	'suggest_replenishment', 'suggest_transfer', 'forecast_labor', 'detect_anomalies',
 	'predict_fulfillment_risk', 'predict_maintenance', 'suggest_pick_path',
+	'wms_recommend_putaway', 'wms_recommend_pick', 'suggest_stocktake', 'suggest_movement',
 ]);
 /** 有直接真实 WMS 写入 API 的类型：波次 / 入库设备任务 / 移库设备任务 */
 const DIRECT_EXEC_TYPES = new Set(['suggest_waves', 'suggest_locations', 'suggest_reslot']);
@@ -620,6 +655,10 @@ const AI_ORDER_META: Record<string, { executionType: string; title: string }> = 
 	predict_fulfillment_risk: { executionType: 'fulfillment_risk_order', title: '履约风险处理单' },
 	predict_maintenance: { executionType: 'maintenance_order', title: '设备维护工单' },
 	suggest_pick_path: { executionType: 'pick_path_order', title: '拣货路径执行单' },
+	wms_recommend_putaway: { executionType: 'putaway_task_created', title: '上架库位执行单' },
+	wms_recommend_pick: { executionType: 'pick_task_created', title: '拣货货源执行单' },
+	suggest_stocktake: { executionType: 'check_order_created', title: '盘点执行单' },
+	suggest_movement: { executionType: 'movement_created', title: '移库执行单' },
 };
 const TRACE_KEY_PREFIX = 'aiCopilot.executionTrace.';
 
@@ -712,7 +751,9 @@ const traceError = ref('');
 const traceSuggestionId = ref<number | null>(null);
 
 /** 业务链向导：把 WMS 后续单据/任务按钮集中到留痕弹窗，用户不用跳到各页面 */
-type ChainInput = 'none' | 'pick' | 'confirmPick' | 'recheckStart' | 'recheckQty' | 'package' | 'ship' | 'taskStart' | 'taskFinish';
+type ChainInput = 'none' | 'pick' | 'confirmPick' | 'recheckStart' | 'recheckQty' | 'package' | 'ship'
+	| 'taskStart' | 'taskFinish' | 'putawayIssue' | 'checkStart' | 'checkInput' | 'checkFinish'
+	| 'movementAudit' | 'inboundReceive' | 'qcStart' | 'qcSubmit';
 type ChainStepDef = { key: string; label: string; hint: string; input: ChainInput };
 const CHAIN_DEFS: Record<string, ChainStepDef[]> = {
 	wave_created: [
@@ -728,6 +769,34 @@ const CHAIN_DEFS: Record<string, ChainStepDef[]> = {
 		{ key: 'create', label: '创建设备任务', hint: '已创建', input: 'none' },
 		{ key: 'taskStart', label: '下发任务', hint: '确认托盘编码，必要时自动建前置移库任务', input: 'taskStart' },
 		{ key: 'taskFinish', label: '完成任务', hint: '设备执行完成后结算入账', input: 'taskFinish' },
+	],
+	inbound_order_created: [
+		{ key: 'inboundReceive', label: '提交收货', hint: '逐行录入实收数量，合格后生成质检或上架任务', input: 'inboundReceive' },
+		{ key: 'qcStart', label: '开始质检', hint: '无质检需求时自动跳过', input: 'qcStart' },
+		{ key: 'qcSubmit', label: '提交质检', hint: '合格数量转入上架任务，不合格数量冻结', input: 'qcSubmit' },
+	],
+	putaway_task_created: [
+		{ key: 'putawayIssue', label: '下发上架任务', hint: '按推荐库位分配并生成设备任务', input: 'putawayIssue' },
+		{ key: 'taskStart', label: '下发设备任务', hint: '确认托盘编码后下发', input: 'taskStart' },
+		{ key: 'taskFinish', label: '完成上架', hint: '设备执行完成后结算入账', input: 'taskFinish' },
+	],
+	pick_task_created: [
+		{ key: 'pick', label: '提交拣货', hint: '逐行录入实拣数量', input: 'pick' },
+		{ key: 'confirmPick', label: '确认复核包装', hint: '按一任务一单生成复核包装单', input: 'confirmPick' },
+		{ key: 'recheckStart', label: '开始复核', hint: '指定复核员并进入复核中', input: 'recheckStart' },
+		{ key: 'recheckQty', label: '录入复核数量', hint: '逐行核对实拣数量', input: 'recheckQty' },
+		{ key: 'package', label: '录入打包', hint: '填写包裹数量', input: 'package' },
+		{ key: 'ship', label: '正式出库', hint: '短拣/复核差异必须填写原因', input: 'ship' },
+	],
+	check_order_created: [
+		{ key: 'checkStart', label: '开始盘点', hint: '进入盘点中状态', input: 'checkStart' },
+		{ key: 'checkInput', label: '录入实盘数量', hint: '逐行录入实物数量', input: 'checkInput' },
+		{ key: 'checkFinish', label: '差异入账完成', hint: '盘盈盘亏写回库存并结案', input: 'checkFinish' },
+	],
+	movement_created: [
+		{ key: 'movementAudit', label: '审核移库单', hint: '审核通过后生成移库设备任务', input: 'movementAudit' },
+		{ key: 'taskStart', label: '下发设备任务', hint: '确认托盘编码后下发', input: 'taskStart' },
+		{ key: 'taskFinish', label: '完成移库', hint: '设备执行完成后结算入账', input: 'taskFinish' },
 	],
 };
 const CHAIN_PREFIX = 'ai-copilot-chain-';
@@ -1269,7 +1338,7 @@ function toolSummary(tc: AiToolCall): string {
 	if (typeof r === 'string') return r.slice(0, 90);
 	if (typeof r === 'number' || typeof r === 'boolean') return String(r);
 	if (Array.isArray(r)) return `${r.length} 条结果`;
-	if (r.count !== undefined) return `${r.count} 条结果${r.tool ? ` · ${r.tool}` : ''}`;
+	if (r.count !== undefined) return `${r.count} 条结果${r.tool ? ` · ${typeLabel(String(r.tool))}` : ''}`;
 	if (r.summary) return String(r.summary).slice(0, 90);
 	if (r.data && Array.isArray(r.data)) return `${r.data.length} 条数据`;
 	// 兜底也只给中文摘要，绝不把 JSON 代码展示给业务用户
@@ -1588,7 +1657,7 @@ function logActionLabel(l: any): string {
 		create: '创建建议', approve: '批准', approved: '批准', reject: '驳回', rejected: '驳回',
 		execute: '执行', executed: '执行', rollback: '回滚', rolled_back: '回滚',
 		trace: '执行留痕', execution_trace: '执行留痕', fail: '执行失败', failed: '执行失败',
-	} as Record<string, string>)[a] || l?.action || l?.event || '操作';
+	} as Record<string, string>)[a] || '操作';
 }
 
 /** 建议内容的中文渲染结果（随 detail 变化） */
@@ -1604,14 +1673,9 @@ const humanTraces = computed(() => {
 	const list: any[] = Array.isArray(raw) ? raw : (raw ? [raw] : []);
 	return list.filter(Boolean).map((t: any) => {
 		const d: any = t.detail && typeof t.detail === 'object' ? t.detail : {};
-		const titleMap: Record<string, string> = {
-			wave_created: '创建波次', wave_issued: '下发拣货任务',
-			location_assigned: '分配库位', reslot_done: '库位优化任务',
-			ai_order_created: '生成执行工单',
-		};
 		const et = String(t.execution_type || '');
 		return {
-			title: et.startsWith('form_update_') ? '对话式修改' : et.startsWith('form_create_') ? '对话式新增' : (titleMap[et] || '执行操作'),
+			title: et.startsWith('form_update_') ? '对话式修改' : et.startsWith('form_create_') ? '对话式新增' : executionLabel(et),
 			no: pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '—'),
 			actor: t.actor || t.approver || '—',
 			time: formatTime(t.recorded_at || t.created_at || t.executed_at),
@@ -1629,14 +1693,9 @@ async function loadOperationLog(silent = false) {
 		operationLog.value = items.map((t: any) => {
 			const d: any = t.detail && typeof t.detail === 'object' ? t.detail : {};
 			const et = String(t.execution_type || '');
-			const titleMap: Record<string, string> = {
-				wave_created: '创建波次', wave_issued: '下发拣货任务',
-				location_assigned: '分配库位', reslot_done: '库位优化任务',
-				ai_order_created: '生成执行工单',
-			};
 			return {
 				log_id: t.log_id,
-				title: et.startsWith('form_update_') ? '对话式修改' : et.startsWith('form_create_') ? '对话式新增' : (titleMap[et] || '执行操作'),
+				title: et.startsWith('form_update_') ? '对话式修改' : et.startsWith('form_create_') ? '对话式新增' : executionLabel(et),
 				no: pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '—'),
 				suggestionLabel: typeLabel(t.suggestion_type || ''),
 				actor: t.actor || '—',
@@ -1669,8 +1728,59 @@ function statusLabel(s: string): string {
 	return ({ pending: '待审批', approved: '已批准', executed: '已执行', failed: '执行失败', rejected: '已驳回', rolled_back: '已回滚' } as Record<string, string>)[s] || s || '未知';
 }
 
+/** 所有对外可见的工具/建议类型统一中文名，禁止把内部标识直接呈现给业务用户 */
+const TYPE_LABELS: Record<string, string> = {
+	query_inventory: '库存查询',
+	inventory_summary: '库存汇总',
+	stock_movements: '库存流水',
+	detect_anomalies: '异常检测',
+	forecast_demand: '需求预测',
+	forecast_labor: '人力预测',
+	predict_stockout: '缺货预测',
+	predict_fulfillment_risk: '履约风险预警',
+	predict_maintenance: '设备维护预测',
+	suggest_locations: '入库货位建议',
+	suggest_pick_path: '拣货路径建议',
+	suggest_replenishment: '补货建议',
+	suggest_reslot: '货位优化建议',
+	suggest_transfer: '跨仓调拨建议',
+	suggest_waves: '出库波次建议',
+	suggest_stocktake: '盘点建议',
+	suggest_movement: '移库建议',
+	list_records: '业务单据查询',
+	wms_recommend_putaway: '上架库位推荐',
+	wms_recommend_pick: '拣货货源推荐',
+};
+
+const EXECUTION_LABELS: Record<string, string> = {
+	wave_created: '创建波次',
+	wave_issued: '下发拣货任务',
+	location_assigned: '分配库位',
+	location_task_created: '创建设备任务',
+	putaway_task_created: '创建上架任务',
+	pick_task_created: '创建拣货任务',
+	check_order_created: '创建盘点任务',
+	movement_created: '创建移库任务',
+	inbound_order_created: '创建入库单',
+	reslot_done: '库位优化任务',
+	ai_order_created: '生成执行工单',
+	demand_followup_order: '需求预测跟进单',
+	stockout_handle_order: '缺货预警处理单',
+	replenishment_order: '补货执行单',
+	transfer_handle_order: '跨仓调拨处理单',
+	labor_plan_order: '人力排班跟进单',
+	anomaly_handle_order: '异常处理单',
+	fulfillment_risk_order: '履约风险处理单',
+	maintenance_order: '设备维护工单',
+	pick_path_order: '拣货路径执行单',
+};
+
 function typeLabel(s: string): string {
-	return ({ query_inventory: '库存查询', inventory_summary: '库存汇总', detect_anomalies: '异常检测', forecast_demand: '需求预测', forecast_labor: '人力预测', predict_stockout: '缺货预测', predict_fulfillment_risk: '履约风险', predict_maintenance: '设备维护预测', suggest_locations: '货位建议', suggest_pick_path: '拣货路径', suggest_replenishment: '补货建议', suggest_reslot: '库位优化', suggest_transfer: '跨仓调拨', suggest_waves: '波次建议' } as Record<string, string>)[s] || s || 'AI 建议';
+	return TYPE_LABELS[s] || 'AI 建议';
+}
+
+function executionLabel(s: string): string {
+	return EXECUTION_LABELS[s] || '执行操作';
 }
 
 function summaryOf(s: AiSuggestion): string {
@@ -1972,7 +2082,19 @@ function executionAvailability(row: AiSuggestion): { ok: boolean; reason: string
 			pickField(n, 'container_code', 'containerCode', 'pallet_code', 'palletCode'));
 		return ok ? { ok: true, reason: '' } : { ok: false, reason: '缺少托盘/容器编码（container_code），无法安全生成入库设备任务' };
 	}
-	// 其余 9 类建议统一生成 AI 执行工单，只要建议内容非空即可确认。
+	if (t === 'wms_recommend_putaway' || t === 'wms_recommend_pick') {
+		const id = Number(row?.input_params?.inbound_order_id ?? row?.input_params?.wave_id ??
+			row?.input_params?.outbound_order_id ?? 0);
+		return id > 0
+			? { ok: true, reason: '' }
+			: { ok: false, reason: '缺少真实单据编号，无法按最终推荐生成执行任务' };
+	}
+	if (t === 'suggest_stocktake' || t === 'suggest_movement') {
+		return row?.content != null
+			? { ok: true, reason: '' }
+			: { ok: false, reason: '建议内容为空，无法生成执行工单' };
+	}
+	// 其余预测/预警类建议统一生成 AI 执行工单，只要建议内容非空即可确认。
 	if (AI_ORDER_META[t]) {
 		return row?.content != null
 			? { ok: true, reason: '' }
@@ -2189,6 +2311,33 @@ function aiOrderBusinessKey(row: AiSuggestion): string {
 	return key || `suggestion-${row.id}`;
 }
 
+/** 从建议草稿中提取真实业务对象ID，写入留痕供下一步向导直接定位单据 */
+function extractBusinessIds(row: AiSuggestion): Record<string, number> {
+	const ids: Record<string, number> = {};
+	const sources: any[] = [row?.input_params, ...contentNodes(row?.content)];
+	const keys = [
+		'putaway_task_id', 'putawayTaskId', 'check_order_id', 'checkOrderId',
+		'movement_order_id', 'movementOrderId', 'inbound_order_id', 'inboundOrderId',
+		'qc_order_id', 'qcOrderId', 'pick_task_id', 'pickTaskId', 'task_id', 'taskId',
+	];
+	for (const src of sources) {
+		if (!src || typeof src !== 'object') continue;
+		for (const key of keys) {
+			const value = Number(src[key] ?? 0);
+			if (value > 0 && !ids[key]) ids[key] = value;
+		}
+	}
+	return {
+		putawayTaskId: ids.putaway_task_id || ids.putawayTaskId || 0,
+		checkOrderId: ids.check_order_id || ids.checkOrderId || 0,
+		movementOrderId: ids.movement_order_id || ids.movementOrderId || 0,
+		inboundOrderId: ids.inbound_order_id || ids.inboundOrderId || 0,
+		qcOrderId: ids.qc_order_id || ids.qcOrderId || 0,
+		pickTaskId: ids.pick_task_id || ids.pickTaskId || 0,
+		taskId: ids.task_id || ids.taskId || 0,
+	};
+}
+
 /**
  * 预测/预警/补货/调拨/异常/维护/路径类建议没有可直接改库存的 API。
  * 确认后调用后端新增 /api/wmsAiExecution/create 生成真实待处理工单，
@@ -2225,7 +2374,7 @@ async function executeAiOrder(row: AiSuggestion): Promise<ExecResult> {
 		externalId: pickField(result, 'id') || idemKey,
 		externalNo: orderNo,
 		executionType: meta.executionType,
-		detail: { suggestionId: row.id, orderNo, idemKey, title: meta.title, businessKey, created: true },
+		detail: { suggestionId: row.id, orderNo, idemKey, title: meta.title, businessKey, created: true, ...extractBusinessIds(row) },
 		message: `已创建${meta.title} ${orderNo}（待处理，需业务人员按单执行）`,
 	};
 }
@@ -2337,6 +2486,9 @@ function ensureChain(id: number | null) {
 	if (!ctx.tasks && Array.isArray(d.tasks)) ctx.tasks = d.tasks;
 	if (!ctx.orderNumbers && Array.isArray(d.orderNumbers)) ctx.orderNumbers = d.orderNumbers;
 	if (!ctx.recheckId && d.recheckId) ctx.recheckId = d.recheckId;
+	for (const key of ['putawayTaskId', 'checkOrderId', 'movementOrderId', 'inboundOrderId', 'qcOrderId', 'pickTaskId', 'taskId', 'businessKey']) {
+		if (!ctx[key] && d[key]) ctx[key] = d[key];
+	}
 	return ctx;
 }
 
@@ -2393,16 +2545,22 @@ async function openNextStep() {
 		reason: '',
 		containerCode: '',
 		orderNo: '',
+		docNo: '',
+		receiverUserName: currentUser.name || '',
 		hasDiff: false,
 	});
 	try {
 		const ctx = chain.ctx || {};
 		switch (chain.next.input) {
 			case 'pick': {
-				if (!ctx.waveId) throw new Error('缺少波次ID，无法定位拣货任务');
-				const task: any = wmsPayload(await wmsWaveApi.getPickTask(Number(ctx.waveId)));
-				if (!task?.id) throw new Error('波次尚未生成拣货任务，请先在 WMS 完成下发');
-				ctx.pickTaskId = task.id;
+				let task: any = null;
+				if (ctx.pickTaskId) {
+					task = wmsPayload(await wmsPickTaskApi.getDetail(Number(ctx.pickTaskId)));
+				} else if (ctx.waveId) {
+					task = wmsPayload(await wmsWaveApi.getPickTask(Number(ctx.waveId)));
+					if (task?.id) ctx.pickTaskId = task.id;
+				}
+				if (!task?.id) throw new Error('尚未找到拣货任务，请先完成建波或下发');
 				nextRows.value = (task.details || []).map((d: any) => ({
 					id: d.id,
 					skuName: d.skuName,
@@ -2442,6 +2600,84 @@ async function openNextStep() {
 							(Number(d.recheckQty ?? 0) > 0 && Number(d.pickedQty ?? 0) - Number(d.recheckQty ?? 0) > 0));
 					}
 				}
+				break;
+			}
+			case 'inboundReceive': {
+				const id = Number(ctx.inboundOrderId || 0);
+				if (!id) throw new Error('缺少入库单ID，无法提交收货');
+				const detail: any = wmsPayload(await wmsInboundOrderApi.getDetail(id));
+				const order = detail?.inboundOrder || detail || {};
+				nextForm.docNo = order.orderNo || '';
+				nextRows.value = (order.details || []).map((d: any) => ({
+					id: d.id,
+					skuName: d.skuName,
+					skuCode: d.skuCode,
+					expectQty: d.expectQty ?? 0,
+					actualQty: Number(d.recvQty ?? d.expectQty ?? 0),
+				}));
+				if (!nextRows.value.length) throw new Error('入库单没有明细，无法提交收货');
+				break;
+			}
+			case 'qcStart':
+			case 'qcSubmit': {
+				const id = Number(ctx.qcOrderId || 0);
+				if (!id) break;
+				const detail: any = wmsPayload(await wmsQcOrderApi.getDetail(id));
+				const order = detail?.qcOrder || detail || {};
+				nextForm.docNo = order.orderNo || '';
+				if (chain.next.input === 'qcSubmit') {
+					nextRows.value = (order.details || []).map((d: any) => ({
+						id: d.id,
+						skuName: d.skuName,
+						skuCode: d.skuCode,
+						expectQty: d.qualifiedQty ?? d.qty ?? 0,
+						qualifiedQty: Number(d.qualifiedQty ?? d.qty ?? 0),
+					}));
+					if (!nextRows.value.length) throw new Error('质检单没有明细，无法提交质检结果');
+				}
+				break;
+			}
+			case 'putawayIssue': {
+				const id = Number(ctx.putawayTaskId || 0);
+				if (!id) throw new Error('缺少上架任务ID，无法下发');
+				const preview: any = wmsPayload(await wmsPutawayTaskApi.previewIssue(id));
+				nextForm.docNo = pickField(preview, 'taskNo', 'orderNo') || `上架任务 ${id}`;
+				const allocations: any[] = Array.isArray(preview?.allocations) ? preview.allocations
+					: Array.isArray(preview?.locationDistribution) ? preview.locationDistribution : [];
+				nextRows.value = allocations.map((d: any) => ({
+					id: d.detailId || d.id,
+					skuName: d.skuName,
+					skuCode: d.skuCode,
+					expectQty: d.qty ?? d.availableQty ?? 0,
+					locationCode: d.locationCode || '',
+				}));
+				break;
+			}
+			case 'checkStart':
+			case 'checkInput':
+			case 'checkFinish': {
+				const id = Number(ctx.checkOrderId || 0);
+				if (!id) throw new Error('缺少盘点单ID，无法继续盘点');
+				const detail: any = wmsPayload(await wmsCheckOrderApi.getDetail(id));
+				const order = detail?.checkOrder || detail || {};
+				nextForm.docNo = order.orderNo || '';
+				if (chain.next.input === 'checkInput') {
+					nextRows.value = (order.details || []).map((d: any) => ({
+						id: d.id,
+						skuName: d.skuName,
+						skuCode: d.skuCode,
+						bookQty: d.bookQty ?? 0,
+						realQty: Number(d.realQty ?? d.bookQty ?? 0),
+					}));
+					if (!nextRows.value.length) throw new Error('盘点单没有明细，无法录入实盘数');
+				}
+				break;
+			}
+			case 'movementAudit': {
+				const id = Number(ctx.movementOrderId || 0);
+				if (!id) throw new Error('缺少移库单ID，无法审核');
+				const detail: any = wmsPayload(await wmsMovementApi.getDetail(id));
+				nextForm.docNo = pickField(detail, 'orderNo') || `移库单 ${id}`;
 				break;
 			}
 			case 'taskStart':
@@ -2522,6 +2758,76 @@ async function submitNextStep() {
 				const reason = String(nextForm.reason || '').trim();
 				if (nextForm.hasDiff && !reason) throw new Error('存在短拣缺口或复核差异，必须填写原因');
 				wmsPayload(await wmsRecheckOrderApi.ship(Number(ctx.recheckId), reason || undefined));
+				break;
+			}
+			case 'inboundReceive': {
+				const details = nextRows.value
+					.map((r) => ({ detailId: Number(r.id), recvQty: Number(r.actualQty) }))
+					.filter((d) => d.recvQty > 0);
+				if (!details.length) throw new Error('请至少录入一行实收数量');
+				wmsPayload(await wmsInboundOrderApi.receive({
+					id: Number(ctx.inboundOrderId),
+					receiverUserName: String(nextForm.receiverUserName || currentUser.name || '').trim(),
+					details,
+				}));
+				break;
+			}
+			case 'qcStart': {
+				if (Number(ctx.qcOrderId) > 0) wmsPayload(await wmsQcOrderApi.start(Number(ctx.qcOrderId)));
+				break;
+			}
+			case 'qcSubmit': {
+				const details = nextRows.value
+					.map((r) => ({ detailId: Number(r.id), passQty: Number(r.qualifiedQty), failQty: 0 }))
+					.filter((d) => d.passQty > 0);
+				if (!details.length) throw new Error('请至少录入一行合格数量');
+				wmsPayload(await wmsQcOrderApi.submit({ id: Number(ctx.qcOrderId), details }));
+				break;
+			}
+			case 'putawayIssue': {
+				const taskId = Number(ctx.putawayTaskId);
+				wmsPayload(await wmsPutawayTaskApi.issue({
+					id: taskId,
+					strategyCode: '',
+					operatorUserId: currentUser.id,
+					operatorUserName: currentUser.name || '',
+					allocations: [],
+				}));
+				try {
+					const page: any = wmsPayload(await wmsTaskApi.getPage({
+						keyword: String(nextForm.docNo || taskId), page: 1, pageSize: 5,
+					}));
+					const items: any[] = Array.isArray(page?.items) ? page.items : [];
+					const task = items.find((t: any) => Number(t.status) === 1) || items[0];
+					if (task?.id) ctx.tasks = [{ taskId: task.id, taskNo: task.taskNo || '' }];
+				} catch { /* 任务列表暂不可读时由用户手工填写托盘编码继续 */ }
+				break;
+			}
+			case 'checkStart':
+				wmsPayload(await wmsCheckOrderApi.start(Number(ctx.checkOrderId)));
+				break;
+			case 'checkInput': {
+				const details = nextRows.value
+					.map((r) => ({ detailId: Number(r.id), realQty: Number(r.realQty) }))
+					.filter((d) => d.realQty >= 0);
+				if (!details.length) throw new Error('盘点单没有可录入的明细');
+				wmsPayload(await wmsCheckOrderApi.inputRealQty({ id: Number(ctx.checkOrderId), details }));
+				break;
+			}
+			case 'checkFinish':
+				wmsPayload(await wmsCheckOrderApi.finish(Number(ctx.checkOrderId)));
+				break;
+			case 'movementAudit': {
+				const id = Number(ctx.movementOrderId);
+				wmsPayload(await wmsMovementApi.audit(id));
+				try {
+					const page: any = wmsPayload(await wmsTaskApi.getPage({
+						keyword: String(nextForm.docNo || id), page: 1, pageSize: 5,
+					}));
+					const items: any[] = Array.isArray(page?.items) ? page.items : [];
+					const task = items.find((t: any) => Number(t.status) === 1) || items[0];
+					if (task?.id) ctx.tasks = [{ taskId: task.id, taskNo: task.taskNo || '' }];
+				} catch { /* 任务列表暂不可读时由用户手工填写托盘编码继续 */ }
 				break;
 			}
 			case 'taskStart': {

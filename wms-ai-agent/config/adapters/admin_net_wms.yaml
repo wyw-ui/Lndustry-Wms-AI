@@ -35,6 +35,9 @@ tables:
   check_order_detail: wms_check_order_detail
   inbound_order: wms_inbound_order
   inbound_order_detail: wms_inbound_order_detail
+  putaway_task: wms_putaway_task
+  pick_task: wms_pick_task
+  movement_order: wms_movement_order
 
 columns:
   warehouse:
@@ -197,6 +200,18 @@ columns:
     sku_id: sku_id
     expect_qty: expect_qty
     recv_qty: recv_qty
+  putaway_task:
+    id: id
+    order_no: order_no
+    status: status
+  pick_task:
+    id: id
+    order_no: order_no
+    status: status
+  movement_order:
+    id: id
+    order_no: order_no
+    status: status
 
 joins:
   inventory_sku:
