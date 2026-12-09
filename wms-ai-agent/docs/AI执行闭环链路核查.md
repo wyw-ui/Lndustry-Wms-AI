@@ -214,3 +214,147 @@ message: `已创建${meta.title} ${orderNo}（待处理，需业务人员按单�
 | `Web/src/views/wms/aiCopilot/index.vue` | 504-510, 1816-1851, 1949-2110 | AI 执行入口与分支 |
 | `wms-ai-agent/app/tools/wms_backend_tools.py` | 150-216, 271-354 | 融合最终推荐字段 |
 | `wms-ai-agent/config/execution.yaml` | `mode: audit_only` | AI 审计默认不写业务库 |
+
+---
+
+## 七、真实点击验证尝试与"后台自动波次竞态"发现（2026-12-09）
+
+### 7.1 本次尝试目标
+
+拿一条真实波次，从 AI"确认执行"开始把 7 步在前端真实点击走完（用户选择"启动前端真实点击 + 走完含正式出库"）。
+
+### 7.2 环境与数据准备（均已完成）
+
+- 前端 8888（vite dev server，自动加载最新代码）、后端 5005、AI 服务 8100（14B）全部在线。
+- 浏览器：Edge 已登录超级管理员，AI Copilot 页面正常，建议中心 50 条。
+- 备份：`backups/biz_before.sql`（370KB）+ `backups/audit_before.sql`（180KB）。
+- 用 AI-ORD-001/002/003 三张测试单：提为已审核(status=2)、补 3 条可拣装载行（测试 SKU 201/202/203）、创建建议 #450（suggest_waves，pending）。
+
+### 7.3 关键发现：后台自动波次任务抢占
+
+准备数据后，三单**没有等来 AI 点击，就被后台自动建波了**：
+
+```
+16:44:00  波次 BC-20261209-0002 (879168054677573) auto_flag=1, create_user_id=NULL
+16:47:xx  波次 BC-20261209-0003 (879168791658565) auto_flag=1, create_user_id=NULL
+```
+
+根因（代码证据）：
+- `Admin.NET/Wms.Application/Job/WmsWaveAutoJob.cs:10-11`：`[Minutely(TriggerId="trigger_wms_outbound_wave_auto")]`——**每分钟**扫描一次。
+- `WmsWaveAutoJob.cs:25`：`IsAutoEnabledAsync()` 读开关 `wms_outbound_wave_auto_enabled=true`（`admin_wms.sys_config` id=1300000000241）。
+- `WmsWaveAutoService.cs:48/63`：审核后 + 定时补偿都会把"已审核未入波"订单自动成波。
+
+**这是真实的竞态**：AI 波次建议"确认执行"的业务键解析（`resolveOrderIds`）要求订单 status=2（已审核未入波），而后台自动任务以每分钟频率抢先把同一批订单变成 status=3（已加波次）。一旦被抢先，前端"确认执行"会因状态不符被后端拒绝——这是符合预期的防御，不是 bug，但会让用户看到"可确认却点不动"的困惑。
+
+### 7.4 按用户指令的处置
+
+用户明确指令：**"后台先一步入波了就删掉这个 AI 任务，不要动后台"**。已执行：
+
+1. 恢复后台自动波次开关 `wms_outbound_wave_auto_enabled=true`（撤销本次验证中临时改成 false 的改动）；
+2. 删掉 AI 建议 #450 及其 1 条审批日志（AI 侧任务清零）；
+3. 后台波次 `BC-20261209-0003` 与三单 status=3 保持原样，**未做任何改动**。
+
+### 7.5 结论与产品建议
+
+- 本次**7 步浏览器点击未实际走完**：第 1 步"确认执行"的前置条件（已审核未入波订单）已被后台正常业务占用，强行验证会与后台自动任务竞态，且会产生不可逆出库。按用户指令选择删 AI 任务、不动后台。
+- **产品改进项已落地**：不再依赖用户刷新，已上线"建议时效主动巡检器"（见第八节）——后台先入波时 AI 自动把对应 pending 建议置为 rejected 并留痕，用户不会再看到"可确认却点不动"的僵尸建议。
+- 上一轮已实现的"下一步向导"代码本身通过前端构建验证；7 步端到端点击验证因本次竞态未完成，待后续在关闭自动波次的隔离测试环境再做。
+
+---
+
+## 八、建议时效主动巡检（解决"不能被动等人刷新"）
+
+### 8.1 需求与边界
+
+用户反馈：**"如果我们也要经常检查任务是否自动入波了，不能被动等人刷新。"**
+
+处理原则（延续 7.4 指令）：
+
+- **只读业务库**：查 `wms_outbound_order` 的 `status / wave_id`，绝不改后台订单或波次；
+- **只写审计库**：过期建议 `pending → rejected`，并写 `ai_approval_log`（`action=reject`，`actor=ai-staleness-sweeper`）；
+- **后台先入波时删 AI 任务，不动后台**；
+- 与人工审批共用状态机与 `FOR UPDATE` 行锁：若用户正在审批/执行，巡检的 `reject` 会抛 `AuditConflict`，记为单条错误，绝不覆盖人工结果。
+
+### 8.2 判定口径
+
+从建议 `content.data[].order_numbers` 提取订单号（兼容 `orderNumbers` / `order_nos` 与 JSON 字符串），逐单查业务库：
+
+| 订单当前状态 | wave_id | 判定 |
+|---|---|---|
+| 2（已审核未入波） | 空 | 仍可成波 → 建议保持 pending |
+| 3（已加波次） | 非空 | 后台已先处理 → 建议失效 |
+| 1/4/5/6/9/0 | 任意 | 状态已推进 → 建议失效 |
+| 查无此单 | — | 建议失效 |
+
+只要**任意一条**订单失效，整条建议失效（一条波次建议对应一组订单，部分入波即无法整体执行）。
+
+### 8.3 代码位置
+
+| 文件 | 内容 |
+|---|---|
+| `wms-ai-agent/app/audit/staleness.py` | `SweepConfig`（env 配置）、`extract_order_numbers()`、`decide_stale()`（纯函数）、`StalenessSweeper.sweep_once()` |
+| `wms-ai-agent/app/main.py` | `lifespan()` 启动即巡检一次 + `asyncio.create_task(_suggestion_sweep_loop())` 每 60 秒巡检；shutdown 取消任务；`POST /suggestions/sweep` 手动端点；`/health` 暴露 `suggestion_sweep` 状态 |
+| `wms-ai-agent/tests/test_staleness.py` | 9 个纯逻辑单测：字段提取、状态判定、缺单判定、SQL 参数化、适配器表名来源、单条失败隔离、非法标识符拦截 |
+| `wms-ai-agent/.env` / `.env.example` | 4 个巡检开关 |
+
+关键实现（表名/列名全部来自 adapter YAML，Python 不写物理表）：
+
+```python
+def decide_stale(order_rows, actionable_status=2) -> tuple[bool, str]:
+    for row in order_rows:
+        if status_int == actionable_status and not wave_id:
+            actionable.append(no)
+        else:
+            blockers.append(f"{no}：{STATUS_LABELS.get(status_int, ...)}（波次{wave_id}）")
+    if blockers:
+        return True, "订单已被后台处理或不存在，建议失效：" + "；".join(blockers)
+    return False, ""
+```
+
+```python
+class StalenessSweeper:
+    def sweep_once(self):
+        pending = self.store.list("pending", self.config.lookback_limit)
+        candidates = [s for s in pending if s.get("suggestion_type") == "suggest_waves"]
+        for suggestion in candidates:
+            numbers = extract_order_numbers(suggestion.get("content"))
+            rows = self._query_orders(numbers)   # 参数化 IN 查询，只读
+            stale, reason = decide_stale([*rows, *missing], self.config.actionable_status)
+            if stale:
+                self.store.reject(sid, ACTOR, reason)  # 状态机 + 行锁，失败只记单条错误
+```
+
+### 8.4 配置
+
+```env
+SUGGESTION_SWEEP_ENABLED=true
+SUGGESTION_SWEEP_INTERVAL_SECONDS=60
+SUGGESTION_SWEEP_LOOKBACK=200
+SUGGESTION_SWEEP_ACTIONABLE_STATUS=2
+```
+
+`ACTIONABLE_STATUS` 是"仍可被 AI 成波"的订单状态值；换其它 WMS 只改这一项和 `config/adapters/*.yaml`，不用改 Python。间隔有 5 秒下限，防止误配刷库。
+
+### 8.5 真实验证结果（2026-12-09）
+
+1. 单测：`python -m pytest tests/test_staleness.py -q` → **9 passed**。
+2. 启动巡检：重启 AI 服务后 `/health.suggestion_sweep` 显示 `available=true`、`last_swept_at=2026-12-09T16:59:06`：
+   ```json
+   {"checked": 14, "stale": 14, "rejected": 14, "errors": []}
+   ```
+   审计库确认 `suggest_waves` 的 14 条 pending **全部变为 rejected**，每条都有 `actor=ai-staleness-sweeper` 的 `reject` 日志，原因精确到订单号和波次号。
+3. 手动端点：新建一条含 `AI-ORD-001` 的待确认建议 #451 → `POST /suggestions/sweep` 返回 `checked=1, stale=1, rejected=1`，随后查询 #451 状态为 `rejected`，拒绝原因写入审计库。
+4. 后台数据未变：三张单仍是 `status=3`、波次 `BC-20261209-0003` 保持原样；开关 `wms_outbound_wave_auto_enabled=true` 未改。
+
+运维可随时手动触发：
+
+```bash
+curl -X POST http://127.0.0.1:8100/suggestions/sweep
+```
+
+### 8.6 已知边界
+
+- 当前只巡检 `suggest_waves`；其它建议类型的 `content` 没有 `order_numbers` 语义，不误判。
+- 每轮最多看最近 `SUGGESTION_SWEEP_LOOKBACK`（默认 200）条 pending；更早的建议需调大该值或由人工审批清理。
+- 巡检周期 60 秒，后台自动波次周期 60 秒，最坏情况用户会看到约 1 分钟的窗口期；前端建议列表刷新后即为最终状态。
+- 巡检不生成新建议、不执行任何业务写入；它只把"已经做不了"的 AI 建议清理掉。

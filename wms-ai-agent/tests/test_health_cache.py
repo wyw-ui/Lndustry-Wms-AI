@@ -19,6 +19,7 @@ EXPECTED_KEYS = {
     "ollama",
     "tools",
     "audit",
+    "suggestion_sweep",
 }
 
 
@@ -158,6 +159,10 @@ def test_response_shape_is_unchanged(
     assert body["ollama"] == client.result
     assert body["tools"] == registry.names()
     assert body["audit"] == {"ok": True, "error": None, "mode": "audit_only"}
+    assert set(body["suggestion_sweep"]) == {
+        "enabled", "available", "interval_seconds", "lookback_limit",
+        "last_swept_at", "last_result", "error",
+    }
     assert adapter.calls == 1
 
 

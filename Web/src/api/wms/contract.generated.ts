@@ -1,7 +1,7 @@
 // ============================================================================
 // 本文件由 wms-ai-agent/scripts/generate_contract_clients.py 自动生成，请勿手改。
 // 唯一真源：wms-ai-agent/config/api-contract.json
-// 契约版本：1.0.0 / 更新于 2026-12-08T14:06:28
+// 契约版本：1.0.1 / 更新于 2026-12-09T09:01:28Z
 // 改接口只改 api-contract.json，然后执行 pnpm run sync-api-contract。
 // ============================================================================
 
@@ -16,6 +16,7 @@ export const AI_ENDPOINTS = {
   "operation-logs.create": { path: "/operation-logs", method: "POST", auth: "none", risk: "write" } as const,
   "suggestions.list": { path: "/suggestions", method: "GET", auth: "none", risk: "read" } as const,
   "suggestions.create": { path: "/suggestions", method: "POST", auth: "none", risk: "write" } as const,
+  "suggestions.sweep": { path: "/suggestions/sweep", method: "POST", auth: "none", risk: "write-audit-only" } as const,
   "suggestions.get": { path: "/suggestions/{suggestion_id}", method: "GET", auth: "none", risk: "read" } as const,
   "suggestions.log": { path: "/suggestions/{suggestion_id}/log", method: "GET", auth: "none", risk: "read" } as const,
   "suggestions.trace.get": { path: "/suggestions/{suggestion_id}/execution-trace", method: "GET", auth: "none", risk: "read" } as const,
@@ -340,7 +341,7 @@ export const WMS_CRUD_GROUPS = {
   "wmsZone": { page: WMS_ENDPOINTS["wmsZone.page"], detail: WMS_ENDPOINTS["wmsZone.detail"], list: WMS_ENDPOINTS["wmsZone.list"], add: WMS_ENDPOINTS["wmsZone.add"], update: WMS_ENDPOINTS["wmsZone.update"], delete: WMS_ENDPOINTS["wmsZone.delete"] } as const,
 } as const;
 
-export const API_CONTRACT_VERSION = "1.0.0";
+export const API_CONTRACT_VERSION = "1.0.1";
 
 /** 把 /suggestions/{suggestion_id} 这类路径模板替换为真实值 */
 export function bindPath(

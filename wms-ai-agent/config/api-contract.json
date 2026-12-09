@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-08T14:06:28",
+  "schemaVersion": "1.0.1",
+  "updatedAt": "2026-12-09T09:01:28Z",
   "sourceOfTruth": true,
   "description": "WMS AI 产品对外接口的唯一机器可读契约。前端生成 contract.generated.ts，后端 ExecutionConfig 解析 contract_ref。修改接口只改本文件。",
   "bases": {
@@ -99,6 +99,17 @@
           "caller": [
             "AI 服务内部/测评脚本"
           ]
+        },
+        "suggestions.sweep": {
+          "path": "/suggestions/sweep",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write-audit-only",
+          "caller": [
+            "AI 服务定时巡检任务",
+            "运维/测评脚本"
+          ],
+          "description": "主动巡检 pending 波次建议是否已被后台处理；只写 AI 审计库 pending->rejected，不改业务库"
         },
         "suggestions.get": {
           "path": "/suggestions/{suggestion_id}",

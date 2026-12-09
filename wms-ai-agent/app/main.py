@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 from collections.abc import Awaitable, Callable
@@ -19,6 +20,7 @@ from .agent import form_filler
 from .audit.config import load_audit_schema, load_execution_config
 from .audit.executor import build_executor
 from .audit.state import AuditConflict, AuditNotFound
+from .audit.staleness import StalenessSweeper, SweepConfig
 from .audit.store import AuditStore
 from .config import get_settings, load_adapter
 from .tools.algorithm_tools import register_algorithm_tools
@@ -46,6 +48,25 @@ SUGGESTION_TOOLS = {
     "wms_recommend_putaway",
     "wms_recommend_pick",
 }
+
+logger = logging.getLogger(__name__)
+
+
+async def _suggestion_sweep_loop(sweeper: StalenessSweeper) -> None:
+    """后台定时巡检；先 sleep 再跑，避免与启动首轮重复。"""
+    while True:
+        try:
+            await asyncio.sleep(sweeper.config.interval_seconds)
+            result = await asyncio.to_thread(sweeper.sweep_once)
+            if result.get("stale"):
+                logger.info(
+                    "建议时效巡检：检查 %s 条，失效 %s 条，已拒绝 %s 条",
+                    result.get("checked"), result.get("stale"), result.get("rejected"),
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # 单轮异常不能让常驻任务退出
+            logger.warning("建议时效巡检循环异常：%s", exc)
 
 
 @asynccontextmanager
@@ -91,7 +112,41 @@ async def lifespan(app: FastAPI):
         app.state.executor = None
         app.state.audit_schema = None
         app.state.audit_error = str(exc)
-    yield
+
+    # 主动巡检：不等人刷新，定时把"后台已先处理"的 pending 建议自动置为失效。
+    sweep_config = SweepConfig.from_env()
+    app.state.sweep_config = sweep_config
+    app.state.staleness_sweeper = None
+    app.state.sweep_task = None
+    app.state.sweep_error = None
+    if store is not None and sweep_config.enabled:
+        try:
+            sweeper = StalenessSweeper(store, adapter, sweep_config)
+            app.state.staleness_sweeper = sweeper
+            # 启动即巡检一次：补上停机期间被后台处理掉的旧建议。
+            startup_sweep = await asyncio.to_thread(sweeper.sweep_once)
+            if startup_sweep.get("stale"):
+                logger.info(
+                    "启动时建议时效巡检：检查 %s 条，失效 %s 条，已拒绝 %s 条",
+                    startup_sweep.get("checked"),
+                    startup_sweep.get("stale"),
+                    startup_sweep.get("rejected"),
+                )
+            app.state.sweep_task = asyncio.create_task(_suggestion_sweep_loop(sweeper))
+        except Exception as exc:
+            app.state.sweep_error = str(exc)
+            logger.warning("建议时效巡检初始化失败：%s", exc)
+
+    try:
+        yield
+    finally:
+        task = getattr(app.state, "sweep_task", None)
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title="通用 WMS AI 接入服务", version="0.1.0", lifespan=lifespan)
@@ -306,6 +361,8 @@ async def health() -> dict[str, Any]:
         "base_url": getattr(settings, "llm_base_url", "") or getattr(settings, "ollama_base_url", ""),
         "health": llm_health,
     }
+    sweeper = getattr(app.state, "staleness_sweeper", None)
+    sweep_config = getattr(app.state, "sweep_config", None)
     return {
         "status": "ok" if db_ok and llm_health.get("ok") else "degraded",
         "adapter": adapter.config.name,
@@ -320,6 +377,15 @@ async def health() -> dict[str, Any]:
             "ok": audit_error is None and getattr(app.state, "store", None) is not None,
             "error": audit_error,
             "mode": getattr(app.state, "execution_mode", None),
+        },
+        "suggestion_sweep": {
+            "enabled": bool(sweep_config and sweep_config.enabled),
+            "available": sweeper is not None,
+            "interval_seconds": getattr(sweep_config, "interval_seconds", None),
+            "lookback_limit": getattr(sweep_config, "lookback_limit", None),
+            "last_swept_at": getattr(sweeper, "last_swept_at", None),
+            "last_result": getattr(sweeper, "last_result", None),
+            "error": getattr(app.state, "sweep_error", None),
         },
     }
 
@@ -455,6 +521,35 @@ async def create_suggestion(payload: CreateSuggestionRequest) -> dict[str, Any]:
     except Exception as exc:
         raise _audit_http_error(exc) from exc
     return {"suggestion": row}
+
+
+@app.post("/suggestions/sweep")
+async def sweep_suggestions() -> dict[str, Any]:
+    """主动巡检：把"后台已先处理"的 pending 建议自动置为 rejected，并写审计日志。
+
+    只写 AI 审计库，不改后台业务数据；运维/测评可随时手动触发验证。
+    """
+    sweeper = getattr(app.state, "staleness_sweeper", None)
+    if sweeper is None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "建议时效巡检不可用: "
+                f"{getattr(app.state, 'sweep_error', None) or '审计存储不可用或未启用'}"
+            ),
+        )
+    result = await asyncio.to_thread(sweeper.sweep_once)
+    config = getattr(app.state, "sweep_config", None)
+    return {
+        "sweep": result,
+        "config": {
+            "enabled": bool(config and config.enabled),
+            "interval_seconds": getattr(config, "interval_seconds", None),
+            "lookback_limit": getattr(config, "lookback_limit", None),
+            "actionable_status": getattr(config, "actionable_status", None),
+        },
+        "last_swept_at": sweeper.last_swept_at,
+    }
 
 
 @app.get("/suggestions/{suggestion_id}")
