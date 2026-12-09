@@ -469,6 +469,7 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
 
     state = form_filler.build_form_state(form_key, session["collected"], mode=mode)
     state["session_id"] = sid
+    state.setdefault("form_key", form_key)
     if state.get("error"):
         state["answer"] = state["error"]
         return state

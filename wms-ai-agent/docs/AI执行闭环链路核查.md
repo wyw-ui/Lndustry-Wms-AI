@@ -390,3 +390,116 @@ by_type: 出库波次1 拣货货源1 上架库位1 拣货路径1 盘点1 移库1
 ```
 
 7 条过期建议全部变为 `rejected` 并写入 `actor=ai-staleness-sweeper` 的审计日志；2 条仍可操作的建议保持 `pending`。前端 `vite build` 通过；全量测试 128 passed + 5 个脚本式测试 PASS。
+
+## 9. 对话式新增/修改全量核查（2026-12-09 本轮）
+
+### 9.1 物料"手机 / IPHONE"失败根因
+
+用户原话："我要新增个物料，手机，IPHONE"。真实接口复现结果：
+
+```text
+POST /api/wmsItemSku/add
+{"Code":"AI-TEST-PHONE-1","Name":"手机","CategoryId":"手机"}
+=> {"code":400,"message":"{\n  \"\": [\n    \"The supplied value is invalid.\"\n  ]\n}"}
+```
+
+根因有三层：
+
+1. `WmsItemSku.CategoryId` 是 `long`，前端 lookup 曾开启 `allow-create`，用户自由输入的"手机"未被下拉选项命中时被原样提交，ASP.NET Core 模型绑定失败。
+2. 字段抽取把中文商品名写进了 `Name`，把型号 `IPHONE` 当成唯一名称；`Code` 又被误设为必填，而后端实际支持留空自动生成。
+3. 后端还要求分类必须合法（物料必须挂末级分类），所以即使类型改成数字，也不能凭空生成分类 ID。
+
+```csharp
+// Admin.NET/Wms.Application/Service/Basic/WmsItemSku/WmsItemSkuService.cs
+entity.Code = await WmsAutoCodeHelper.EnsureAsync(entity.Code, entity.Name, c => Rep.IsAnyAsync(u => u.Code == c));
+if (await Rep.IsAnyAsync(u => u.Code == entity.Code)) throw Oops.Oh("物料编码已存在");
+await CheckLeafCategoryAsync(entity.CategoryId);
+```
+
+### 9.2 修复实现
+
+| 层级 | 文件 | 修复内容 |
+|---|---|---|
+| 字段定义 | `config/form_definitions.yaml` | `item_sku.Code` 改为非必填并提示可自动生成；`CategoryId` 提示必须选择末级分类；新增 `IsSnManage` 开关 |
+| 字段抽取 | `app/agent/form_filler.py` | 新增物料专用确定性抽取："手机"→`Name`、`IPHONE`→`Spec`；分类补充轮次不再覆盖已有名称；lookup/Id 字段禁止普通文本进入 |
+| 前端下拉 | `Web/src/views/wms/aiCopilot/index.vue` | 所有 lookup 去掉 `allow-create`；物料分类只展示无子级的末级分类；未匹配到真实选项时清空并提示重新选择 |
+| 提交校验 | `Web/src/views/wms/aiCopilot/index.vue` | 新增 `buildFormPayload()`：lookup 必须命中真实选项；`*Id`/number/enum 统一类型归一；必填空值逐项拦截 |
+| 后端联动 | 表单配置 | 补 `AisleId`、`OrderNo`、`RecordNo`、`SegmentConfig` 等真实后端必填字段；数值型"类型"字段全部改为中文枚举 |
+| 不支持操作 | `form_definitions.yaml` / `form_filler.py` | `recheck_order` 明确标注 `create_supported=false`、`update_supported=false`，AI 返回业务原因而不是调用被后台封禁的接口 |
+
+关键代码：
+
+```python
+def _extract_item_sku_fields(form_key: str, message: str, result: dict[str, Any]) -> None:
+    category_reply = not explicit_name and bool(re.search(r"(分类|类别)", text))
+    if category_reply or (_field_value_present(result.get("CategoryId")) and not explicit_name):
+        if not explicit_code: result.pop("Code", None)
+        if not explicit_name: result.pop("Name", None)
+        if not explicit_spec: result.pop("Spec", None)
+```
+
+```ts
+function resolveLookupValue(field: FormFieldDef, value: any): { ok: boolean; value: any } {
+	if (value === undefined || value === null || String(value).trim() === '') return { ok: true, value: undefined };
+	const opts = formLookups[field.lookup || ''] || [];
+	const text = String(value).trim();
+	if (opts.length) {
+		const hit = opts.find((o) => String(o.value) === text || o.label === text || (o.code && o.code === text));
+		return hit ? { ok: true, value: hit.value } : { ok: false, value: undefined };
+	}
+	if (/^-?\d+$/.test(text)) return { ok: true, value: Number(text) };
+	return { ok: false, value: undefined };
+}
+```
+
+### 9.3 全量矩阵结果
+
+脚本：`scripts/verify_form_matrix.py`
+报告：`.agent-runs/2026-12-09/form-matrix/report-96816549.json`
+
+```text
+forms=28
+intent_pass=28  intent_fail=0
+state_ready_pass=28
+create_pass=26  create_fail=0
+update_pass=26  update_fail=0
+```
+
+口径说明：
+
+- 28 类表单全部能被 AI 意图识别并生成 ready 表单状态；
+- 26 类可新增表单全部通过真实 WMS `add/update` 接口验证；
+- `recheck_order` 后台禁止手工新增/通用编辑，AI 改为明确提示走"拣货完成 → 生成复核包装"业务链；
+- `inventory_sn` 为系统生成，不支持修改；矩阵用本轮创建的 SN 物料真实生成 2 个序列号后清理；
+- `check_order` 新增受"同一仓库不能存在进行中全仓盘点"业务约束，本轮改用现有盘点单验证修改链路；
+- 所有矩阵创建数据均通过真实 delete 接口清理；盘点单使用既有单据，不做业务状态变更。
+
+### 9.4 复验用户原始场景
+
+```text
+input:  我要新增个物料，手机，IPHONE
+turn1:  Name=手机, Spec=IPHONE, Unit=个; missing=CategoryId
+turn2:  分类选择电器 -> CategoryId=电器（前端映射为真实末级分类 ID）
+add:    code=200, result=879212030885957
+cleanup: code=200
+```
+
+说明：AI 不再猜分类；分类必须来自真实下拉选项。物料编码留空时由后台按编码规则生成，避免用户被迫填无用字段。
+
+### 9.5 全量测试与构建
+
+```text
+pytest tests -q --ignore=tests/test_algorithm_review_fixes.py
+=> 171 passed
+
+python tests/test_algorithm_review_fixes.py
+=> 27 PASS / 0 FAIL
+
+python tests/test_display_values.py          => 10 PASS
+python tests/test_entity_query_and_update.py  => 8 PASS
+python tests/test_form_filler.py              => 15 PASS
+python tests/test_wms_backend_fusion.py       => 10 PASS
+
+vite build => success
+Chinese comments in delivered code => 0
+```

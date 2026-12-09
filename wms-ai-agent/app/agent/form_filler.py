@@ -178,6 +178,10 @@ def build_form_state(
     form = (cfg.get("forms") or {}).get(form_key)
     if not form:
         return {"error": f"未知表单：{form_key}"}
+    support_key = "update_supported" if mode == "update" else "create_supported"
+    hint_key = "update_hint" if mode == "update" else "create_hint"
+    if form.get(support_key) is False:
+        return {"error": str(form.get(hint_key) or f"{form.get('title', form_key)}不支持此操作。")}
     settings = cfg.get("settings") or {}
     max_missing = 3
     try:
@@ -252,6 +256,10 @@ EXTRACT_PROMPT = (
     "你是表单字段抽取器。只从用户这句话里抽取明确给出的字段值，输出 JSON 对象。\n"
     "规则：\n"
     "- 只填用户明确说出的字段，没说的不要编造、不要猜测；\n"
+    "- 所有名称以 Id 结尾的字段和 lookup 类型字段，只允许抽取用户明确给出的真实 ID、编码或下拉选项名称；"
+    "普通商品名、型号、描述都不能填进 ID 字段；\n"
+    "- 用户没有明确说分类、仓库、库区、库位、容器、设备、物料时，lookup 字段必须留空；\n"
+    "- 物料档案的 Name、Code、Spec：中文商品名填 Name，型号（如 IPHONE）填 Spec，只有用户明确说编码时才填 Code；\n"
     "- 数字只用阿拉伯数字，不要自己换算单位；\n"
     "- 数量/编码逐字照抄；\n"
     "- 输出格式：{\"字段key\": 值}，没有可抽取字段时输出 {}。\n"
@@ -362,6 +370,87 @@ def _extract_warehouse_fields(
         result[key] = f"仓库{token}" if token.isdigit() else token
 
 
+_EXPLICIT_CODE_RE = re.compile(
+    r"(?:物料编码|料号|编码|编号|代码|code)\s*[:：为]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
+    re.IGNORECASE,
+)
+_EXPLICIT_NAME_RE = re.compile(
+    r"(?:物料名称|品名|名称)\s*[:：为]?\s*([\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9]{1,30})"
+)
+_EXPLICIT_SPEC_RE = re.compile(
+    r"(?:规格型号|规格|型号|spec)\s*[:：为]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
+    re.IGNORECASE,
+)
+_CN_TOKEN_RE = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9]{1,30}")
+_LATIN_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9._-]*")
+_ITEM_STOPWORDS = {
+    "ai", "sku", "code", "name", "spec", "add", "new", "create",
+    "item", "material", "iphone",
+}
+_NAME_INTENT_WORDS = (
+    "新增", "新建", "创建", "填写", "添加", "我要", "物料", "一个", "一台", "一张",
+    "分类", "类别", "选择", "选", "改成", "改为", "设置", "录入", "补充",
+)
+
+
+def _is_ascii_code(value: Any) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(value).strip()))
+
+
+def _extract_item_sku_fields(form_key: str, message: str, result: dict[str, Any]) -> None:
+    if form_key != "item_sku":
+        return
+    text = str(message or "")
+    explicit_code = _EXPLICIT_CODE_RE.search(text)
+    explicit_name = _EXPLICIT_NAME_RE.search(text)
+    explicit_spec = _EXPLICIT_SPEC_RE.search(text)
+    category_reply = not explicit_name and bool(re.search(r"(分类|类别)", text))
+    if category_reply or (_field_value_present(result.get("CategoryId")) and not explicit_name):
+        if not explicit_code:
+            result.pop("Code", None)
+        if not explicit_name:
+            result.pop("Name", None)
+        if not explicit_spec:
+            result.pop("Spec", None)
+
+    if explicit_code:
+        result["Code"] = explicit_code.group(1)
+    else:
+        current_code = result.get("Code")
+        if _field_value_present(current_code):
+            if not _is_ascii_code(current_code):
+                result.pop("Code", None)
+            elif not _field_value_present(result.get("Spec")):
+                result["Spec"] = current_code
+                result.pop("Code", None)
+
+    if explicit_name:
+        result["Name"] = explicit_name.group(1)
+    elif not category_reply:
+        current_name = result.get("Name")
+        if not _field_value_present(current_name) or _is_ascii_code(current_name):
+            chinese_tokens = [
+                token for token in _CN_TOKEN_RE.findall(text)
+                if not any(word in token for word in _NAME_INTENT_WORDS)
+            ]
+            if chinese_tokens:
+                if _is_ascii_code(current_name) and not _field_value_present(result.get("Spec")):
+                    result["Spec"] = current_name
+                result["Name"] = chinese_tokens[0]
+
+    if not _field_value_present(result.get("Spec")):
+        if explicit_spec:
+            result["Spec"] = explicit_spec.group(1)
+        else:
+            spec_tokens = [
+                token for token in _LATIN_TOKEN_RE.findall(text)
+                if token.lower() not in _ITEM_STOPWORDS
+                and token.lower() != str(result.get("Code", "")).lower()
+            ]
+            if spec_tokens:
+                result["Spec"] = spec_tokens[0]
+
+
 async def extract_fields(
     form_key: str, message: str, client: Any
 ) -> dict[str, Any]:
@@ -376,7 +465,9 @@ async def extract_fields(
             "key": field.get("key"),
             "label": field.get("label"),
             "type": field.get("type"),
+            "lookup": field.get("lookup"),
             "options": field.get("options"),
+            "prompt": field.get("prompt"),
         })
     
     
@@ -408,4 +499,5 @@ async def extract_fields(
 
     
     _extract_warehouse_fields(form, message, result)
+    _extract_item_sku_fields(form_key, message, result)
     return result

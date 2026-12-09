@@ -119,6 +119,64 @@ def test_warehouse_lookup_fallback():
     assert got.get("Details")[0]["ExpectQty"] == 100
 
 
+class _ItemSkuFakeClient:
+    ""
+
+    async def chat(self, messages, options=None):
+        return {"message": {"content": '{"Name":"IPHONE"}'}}
+
+
+def test_item_sku_extracts_name_and_spec_without_fake_category():
+    got = asyncio.run(
+        extract_fields("item_sku", "我要新增个物料，手机，IPHONE", _ItemSkuFakeClient())
+    )
+    assert got.get("Name") == "手机"
+    assert got.get("Spec") == "IPHONE"
+    assert "CategoryId" not in got
+
+
+def test_item_sku_keeps_explicit_code():
+    got = asyncio.run(
+        extract_fields(
+            "item_sku",
+            "新建物料，名称小米，编码MI-14，型号XIAOMI14",
+            _ItemSkuFakeClient(),
+        )
+    )
+    assert got.get("Name") == "小米"
+    assert got.get("Code") == "MI-14"
+    assert got.get("Spec") == "XIAOMI14"
+
+
+class _CategoryReplyFakeClient:
+    ""
+
+    async def chat(self, messages, options=None):
+        return {"message": {"content": '{"Name":"分类选择电器","CategoryId":"电器"}'}}
+
+
+def test_item_sku_category_reply_does_not_overwrite_name():
+    got = asyncio.run(
+        extract_fields("item_sku", "分类选择电器", _CategoryReplyFakeClient())
+    )
+    assert got.get("CategoryId") == "电器"
+    assert "Name" not in got
+    assert "Spec" not in got
+
+
+def test_recheck_order_create_is_blocked_with_business_reason():
+    state = build_form_state("recheck_order", {})
+    assert state.get("error")
+    assert "自动生成" in state["error"]
+
+
+def test_item_sku_code_is_optional():
+    state = build_form_state("item_sku", {"Name": "手机"})
+    keys = {m["key"] for m in state["missing"]}
+    assert "Code" not in keys
+    assert "CategoryId" in keys
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):

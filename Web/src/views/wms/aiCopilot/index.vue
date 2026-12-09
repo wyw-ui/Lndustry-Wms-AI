@@ -1,6 +1,5 @@
 <template>
 	<div class="copilot" :class="{ 'is-dialog': dialogMode }">
-		<!-- 顶部标题栏 / 服务状态 -->
 		<header v-if="!dialogMode" class="copilot__bar">
 			<div class="copilot__brand">
 				<span class="copilot__logo">AI</span>
@@ -29,7 +28,6 @@
 		</header>
 
 		<div class="copilot__body">
-			<!-- 对话区 -->
 			<section class="copilot__chat">
 				<div class="copilot__chat-head">
 					<div class="copilot__chat-title">
@@ -70,7 +68,6 @@
 							</template>
 							<div v-else class="copilot__text" :class="{ 'is-error': m.error }">{{ humanizeAnswer(m.text, m.toolCalls) }}</div>
 							<div v-if="m.pending" class="copilot__thinking"><i></i><i></i><i></i> 正在查询数据 / 推理，请稍候</div>
-							<!-- 客户只看中文结论：工具调用折叠成一行提示，不再展示工具名与字段 -->
 							<div v-if="m.toolCalls.length && !m.pending && !m.error" class="copilot__tools-min">
 								<i></i>已核对 {{ m.toolCalls.length }} 项真实数据
 							</div>
@@ -116,7 +113,6 @@
 				</div>
 			</section>
 
-			<!-- 建议中心 / 操作日志（工具清单对客户无意义，已隐藏） -->
 			<aside class="copilot__side">
 				<div class="copilot__tabs">
 					<button type="button" :class="{ 'is-active': activeSideTab === 'suggestions' }" @click="activeSideTab = 'suggestions'">
@@ -156,7 +152,6 @@
 							</div>
 						</div>
 						<div class="copilot__suggestion-actions">
-							<!-- 真实写入按钮：仅建议类工具 + pending/approved；不支持的类型禁用并给出原因 -->
 							<template v-if="canShowExecute(row)">
 								<el-button
 									v-if="executionAvailability(row).ok"
@@ -232,8 +227,7 @@
 					</div>
 				</div>
 
-				<!-- 操作日志：所有通过 AI 执行过的任务（来自审计库，跨会话持久化） -->
-				<div v-else class="copilot__side-body">
+					<div v-else class="copilot__side-body">
 					<div class="copilot__side-toolbar">
 						<span class="copilot__toolbar-count">共 {{ operationLog.length }} 条操作</span>
 						<el-button size="small" text :loading="operationLogLoading" @click="loadOperationLog(true)">刷新</el-button>
@@ -259,7 +253,6 @@
 			</aside>
 		</div>
 
-		<!-- 执行留痕：优先读 AI 服务 8100，未就绪时回退本地执行记录 -->
 		<el-dialog
 			v-model="traceVisible"
 			:title="traceSuggestionId ? `执行留痕 · 建议 #${traceSuggestionId}` : '执行留痕'"
@@ -286,7 +279,6 @@
 					<div v-if="t.extra" class="copilot__trace-line"><span>说明</span><em>{{ t.extra }}</em></div>
 				</div>
 
-				<!-- 业务链进度：把 WMS 后续单据/任务按钮集中到这里，用户无需跳转各页面 -->
 				<div v-if="chainView" class="copilot__chain">
 					<div class="copilot__chain-title">业务链进度（可在本弹窗继续操作）</div>
 					<div class="copilot__chain-steps">
@@ -309,7 +301,6 @@
 			</template>
 		</el-dialog>
 
-		<!-- 业务链下一步：需要人工录入的真实数据在此填写，AI 不代填 -->
 		<el-dialog
 			v-model="nextStepVisible"
 			:title="nextStep ? `下一步 · ${nextStep.label}` : '下一步'"
@@ -416,7 +407,6 @@
 			</template>
 		</el-dialog>
 
-		<!-- 执行前审核：待审核项列表 + 单条审批，闭环内完成，无需到别处操作 -->
 		<el-dialog
 			v-model="approvalVisible"
 			:title="`执行前审核 · 建议 #${approvalRow?.id ?? ''}`"
@@ -469,7 +459,6 @@
 			</template>
 		</el-dialog>
 
-		<!-- 待审核项详情：出库单业务信息，全中文、物料带编码+名称 -->
 		<el-dialog
 			v-model="approvalDetailVisible"
 			:title="`单据详情 · ${approvalDetailOrder?.label ?? ''}`"
@@ -490,7 +479,6 @@
 			</template>
 		</el-dialog>
 
-		<!-- 对话式填表：字段收齐后弹出可编辑表单预览，人工点确认才写入 -->
 		<el-dialog
 			v-model="formPreviewVisible"
 			:title="`${formState?.mode === 'update' ? '确认修改' : '确认填写'} · ${formState?.title ?? ''}`"
@@ -507,7 +495,6 @@
 						{{ f.label }}
 						<span v-if="f.required" class="copilot__form-req">*</span>
 					</label>
-					<!-- 明细列表：按 item_fields 通用渲染，可增删行 -->
 					<template v-if="f.type === 'detail_list'">
 						<div v-for="(row, ri) in formDetailRows(f)" :key="ri" class="copilot__form-detail-row">
 							<template v-for="sub in (f.item_fields || [])" :key="sub.key">
@@ -515,7 +502,6 @@
 									v-if="sub.type === 'lookup' && formLookups[sub.lookup || '']?.length"
 									v-model="row[sub.key]"
 									filterable
-									allow-create
 									default-first-option
 									size="small"
 									class="copilot__form-detail-input"
@@ -538,12 +524,10 @@
 						</div>
 						<el-button size="small" text type="primary" @click="addFormDetail(f)">+ 添加一行明细</el-button>
 					</template>
-					<!-- 外键下拉：显示中文名称，提交时用真实 ID/编码 -->
 					<el-select
 						v-else-if="f.type === 'lookup' && formLookups[f.lookup || '']?.length"
 						v-model="formValues[f.key]"
 						filterable
-						allow-create
 						default-first-option
 						size="small"
 						style="width:100%"
@@ -551,15 +535,11 @@
 					>
 						<el-option v-for="opt in formLookups[f.lookup || '']" :key="String(opt.value)" :label="opt.label" :value="opt.value" />
 					</el-select>
-					<!-- 枚举/下拉 -->
 					<el-select v-else-if="f.type === 'enum' && f.options" v-model="formValues[f.key]" size="small" style="width:100%">
 						<el-option v-for="(label, val) in f.options" :key="val" :label="label" :value="val" />
 					</el-select>
-					<!-- 布尔 -->
 					<el-switch v-else-if="f.type === 'bool'" v-model="formValues[f.key]" />
-					<!-- 数字 -->
 					<el-input-number v-else-if="f.type === 'number'" v-model="formValues[f.key]" :min="0" :precision="2" size="small" controls-position="right" style="width:100%" />
-					<!-- 文本 -->
 					<el-input v-else v-model="formValues[f.key]" size="small" :placeholder="`请输入${f.label}`" />
 				</div>
 			</div>
@@ -979,7 +959,10 @@ async function loadFormLookups() {
 		try {
 			const body = wmsPayload(await loader());
 			const rows = Array.isArray(body) ? body : (body?.items || []);
-			formLookups[key] = pickLookupOptions(rows, valueKey, labelKeys, codeKey);
+			const sourceRows = key === 'category'
+				? rows.filter((row: any) => !row?.hasChildren && !row?.children?.length)
+				: rows;
+			formLookups[key] = pickLookupOptions(sourceRows, valueKey, labelKeys, codeKey);
 		} catch {
 			formLookups[key] = [];
 		}
@@ -987,11 +970,13 @@ async function loadFormLookups() {
 }
 
 
-function normalizeLookupValue(field: FormFieldDef, value: any): any {
-	if (value === undefined || value === null || value === '') return value;
+function resolveLookupValue(field: FormFieldDef, value: any): { ok: boolean; value: any } {
+	if (value === undefined || value === null || String(value).trim() === '') {
+		return { ok: true, value: undefined };
+	}
 	const opts = formLookups[field.lookup || ''] || [];
+	const text = String(value).trim();
 	if (opts.length) {
-		const text = String(value);
 		const hit = opts.find(
 			(o) => String(o.value) === text
 				|| o.label === text
@@ -999,12 +984,14 @@ function normalizeLookupValue(field: FormFieldDef, value: any): any {
 				|| o.label.startsWith(`${text}（`)
 				|| o.label.includes(`（${text}）`),
 		);
-		if (hit) return hit.value;
+		return hit ? { ok: true, value: hit.value } : { ok: false, value: undefined };
 	}
-	if (['warehouse', 'zone', 'category'].includes(field.lookup || '') && /^\d+$/.test(String(value))) {
-		return Number(value);
-	}
-	return value;
+	if (/^-?\d+$/.test(text)) return { ok: true, value: Number(text) };
+	return { ok: false, value: undefined };
+}
+
+function normalizeLookupValue(field: FormFieldDef, value: any): any {
+	return resolveLookupValue(field, value).value;
 }
 
 function makeDetailRow(field: FormFieldDef): Record<string, any> {
@@ -1038,9 +1025,10 @@ function removeFormDetail(field: FormFieldDef, index: number) {
 }
 
 
-function applyFormState(state: FormState) {
+function applyFormState(state: FormState): string[] {
 	formState.value = state;
 	Object.keys(formValues).forEach((k) => delete formValues[k]);
+	const invalidLookups: string[] = [];
 	for (const field of state.fields || []) {
 		if (field.type === 'detail_list') {
 			const raw = state.values?.[field.key];
@@ -1050,7 +1038,9 @@ function applyFormState(state: FormState) {
 			for (const row of rows) {
 				for (const sub of field.item_fields || []) {
 					if (sub.type === 'lookup' && row[sub.key] !== undefined) {
-						row[sub.key] = normalizeLookupValue(sub, row[sub.key]);
+						const resolved = resolveLookupValue(sub, row[sub.key]);
+						if (!resolved.ok) invalidLookups.push(`${field.label}中的${sub.label}`);
+						row[sub.key] = resolved.value;
 					}
 				}
 			}
@@ -1058,7 +1048,11 @@ function applyFormState(state: FormState) {
 			continue;
 		}
 		let value = state.values?.[field.key] !== undefined ? state.values[field.key] : field.default;
-		if (field.type === 'lookup') value = normalizeLookupValue(field, value);
+		if (field.type === 'lookup') {
+			const resolved = resolveLookupValue(field, value);
+			if (!resolved.ok) invalidLookups.push(field.label);
+			value = resolved.value;
+		}
 		if (field.type === 'enum' && field.options && typeof value === 'string' && !(value in field.options)) {
 			const entry = Object.entries(field.options).find(([, label]) => label === value);
 			if (entry) value = /^\d+$/.test(entry[0]) ? Number(entry[0]) : entry[0];
@@ -1066,6 +1060,7 @@ function applyFormState(state: FormState) {
 		if (field.type === 'bool' && typeof value === 'string') value = value === 'true' || value === '是' || value === '需要';
 		formValues[field.key] = value ?? (field.type === 'number' ? undefined : '');
 	}
+	return invalidLookups;
 }
 
 
@@ -1123,7 +1118,10 @@ async function sendFormMessage(text: string) {
 			return;
 		}
 		if (state?.ready) {
-			applyFormState(state);
+			const invalidLookups = applyFormState(state);
+			if (invalidLookups.length) {
+				ElMessage.warning(`已清除无法匹配的下拉内容，请重新选择：${invalidLookups.join('、')}`);
+			}
 			formPreviewVisible.value = true;
 		}
 	} catch (e: any) {
@@ -1147,35 +1145,87 @@ function cancelFormFromDialog() {
 }
 
 
-function validateFormValues(): string {
+function isEmptyFormValue(value: any): boolean {
+	return value === undefined || value === null || String(value).trim() === '';
+}
+
+function coerceFormValue(field: FormFieldDef, value: any): { ok: boolean; value: any } {
+	if (field.type === 'lookup') return resolveLookupValue(field, value);
+	const text = String(value).trim();
+	if (field.type === 'number') {
+		const num = Number(text);
+		return Number.isFinite(num) ? { ok: true, value: num } : { ok: false, value: undefined };
+	}
+	if (field.type === 'enum' && field.options) {
+		if (text in field.options) return { ok: true, value: /^\d+$/.test(text) ? Number(text) : text };
+		const entry = Object.entries(field.options).find(([, label]) => label === text);
+		return entry ? { ok: true, value: /^\d+$/.test(entry[0]) ? Number(entry[0]) : entry[0] } : { ok: false, value: undefined };
+	}
+	if (field.type === 'bool') {
+		return { ok: true, value: value === true || value === 'true' || value === '是' || value === '需要' };
+	}
+	if (field.key.endsWith('Id') && /^-?\d+$/.test(text)) return { ok: true, value: Number(text) };
+	return { ok: true, value: text };
+}
+
+function buildFormPayload(): { ok: boolean; payload: Record<string, any>; error: string } {
 	const state = formState.value;
-	if (!state) return '表单数据未就绪';
+	if (!state) return { ok: false, payload: {}, error: '表单数据未就绪' };
+	const payload: Record<string, any> = {};
 	for (const field of state.fields || []) {
-		const value = formValues[field.key];
 		if (field.type === 'detail_list') {
-			if (field.required && (!Array.isArray(value) || !value.length)) return `请至少填写一条${field.label}`;
-			for (const sub of field.item_fields || []) {
-				if (!sub.required) continue;
-				for (const row of (value || []) as Array<Record<string, any>>) {
-					const v = row[sub.key];
-					if (v === undefined || v === null || String(v).trim() === '') return `请填写${field.label}中的${sub.label}`;
+			const rows = Array.isArray(formValues[field.key]) ? formValues[field.key] as Array<Record<string, any>> : [];
+			if (field.required && !rows.length) return { ok: false, payload: {}, error: `请至少填写一条${field.label}` };
+			const items: Array<Record<string, any>> = [];
+			for (const row of rows) {
+				const item: Record<string, any> = {};
+				for (const sub of field.item_fields || []) {
+					const raw = row[sub.key];
+					if (isEmptyFormValue(raw)) {
+						if (sub.required) return { ok: false, payload: {}, error: `请填写${field.label}中的${sub.label}` };
+						continue;
+					}
+					const coerced = coerceFormValue(sub, raw);
+					if (!coerced.ok) {
+						const reason = sub.type === 'lookup' ? `请从下拉列表选择${sub.label}` : `请检查${sub.label}的格式`;
+						return { ok: false, payload: {}, error: `${field.label}中的${reason}` };
+					}
+					item[sub.key] = coerced.value;
 				}
+				items.push(item);
 			}
+			payload[field.key] = items;
 			continue;
 		}
-		if (!field.required) continue;
-		if (value === undefined || value === null || String(value).trim() === '') return `请填写${field.label}`;
+		const raw = formValues[field.key];
+		if (isEmptyFormValue(raw)) {
+			if (field.required) return { ok: false, payload: {}, error: `请填写${field.label}` };
+			continue;
+		}
+		const coerced = coerceFormValue(field, raw);
+		if (!coerced.ok) {
+			const reason = field.type === 'lookup' ? `请从下拉列表选择${field.label}` : `请检查${field.label}的格式`;
+			return { ok: false, payload: {}, error: reason };
+		}
+		payload[field.key] = coerced.value;
 	}
-	return '';
+	if (state.mode === 'update' && state.values?.Id != null) {
+		payload.Id = /^\d+$/.test(String(state.values.Id)) ? Number(state.values.Id) : state.values.Id;
+	}
+	return { ok: true, payload, error: '' };
+}
+
+function validateFormValues(): string {
+	return buildFormPayload().error;
 }
 
 
 async function confirmFormSubmit() {
 	const state = formState.value;
 	if (!state || formSubmitting.value) return;
-	const invalid = validateFormValues();
-	if (invalid) {
-		ElMessage.warning(invalid);
+	const built = buildFormPayload();
+	if (!built.ok) {
+		ElMessage.warning(built.error);
 		return;
 	}
 	const endpoint = (WMS_ENDPOINTS as Record<string, any>)[state.wms_api || ''];
@@ -1185,23 +1235,7 @@ async function confirmFormSubmit() {
 	}
 	formSubmitting.value = true;
 	try {
-		const payload: Record<string, any> = {};
-		for (const field of state.fields || []) {
-			if (field.type === 'detail_list') {
-				payload[field.key] = ((formValues[field.key] || []) as Array<Record<string, any>>).map((row) => {
-					const item: Record<string, any> = {};
-					for (const sub of field.item_fields || []) {
-						const v = row[sub.key];
-						if (v !== undefined && v !== null && String(v).trim() !== '') item[sub.key] = v;
-					}
-					return item;
-				});
-			} else {
-				const v = formValues[field.key];
-				if (v !== undefined && v !== null && String(v).trim() !== '') payload[field.key] = v;
-			}
-		}
-		if (state.mode === 'update' && state.values?.Id != null) payload.Id = state.values.Id;
+		const payload = built.payload;
 		const isUpdate = state.mode === 'update';
 		const result = wmsPayload(await request.post(endpoint.path, payload));
 		const id = (typeof result === 'string' || typeof result === 'number')
