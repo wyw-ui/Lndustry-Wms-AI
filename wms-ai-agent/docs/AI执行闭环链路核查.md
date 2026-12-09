@@ -14,9 +14,9 @@
    - 波次建议：建波 + 下发，生成出库任务（拣货任务）；
    - 库位/移库建议：生成设备任务（入库任务或移库任务）；
    - 其余 9 类建议：生成 AI 执行工单，状态为待处理。
-   
+
    执行成功后 AI 会自动弹出执行留痕，展示业务链进度和"下一步"按钮。用户不需要跳到 WMS 各个页面找按钮，直接在这个弹窗里一路点下去即可走完拣货、复核包装、复核、打包、正式出库，或设备任务下发与完成。
-   
+
    **边界**：实收数量、实拣数量、复核数量、包裹数量、差异原因、托盘编码必须由用户录入，AI 不代填；设备完成依赖真实设备回报或人工现场确认。
 
 3. **不能把整条链自动串完**。原因不是技术做不到，而是中间多个环节必须由人或设备录入真实数据：实收数量、合格/不合格数量、实拣数量、复核数量、包裹数量、差异原因、设备回报、托盘编码。AI 自动填这些数字属于业务造假风险。
@@ -114,8 +114,8 @@ const confirmPick = async (row: any) => {
 | `suggest_locations` | `executeLocation` | `wmsRack3DApi.createTask(optType:'In')` | 入库设备任务 | 任务下发 → 设备执行 → 完成 → 库存变化 | 是，通过向导下发并完成 |
 | `suggest_reslot` | `executeReslot` | `wmsRack3DApi.createTask(optType:'Move')` | 移库设备任务 | 任务下发 → 设备执行 → 完成 → 库位变化 | 是，通过向导下发并完成 |
 | 其余 9 类 | `executeAiOrder` | `wmsAiExecutionApi.create` | AI 执行工单（待处理） | 业务人员按工单执行 | 否，停在"工单已创建" |
-| `wms_recommend_putaway` | **无** | **无** | **无** | — | **无执行入口** |
-| `wms_recommend_pick` | **无** | **无** | **无** | — | **无执行入口** |
+| `wms_recommend_putaway` | `executeAiOrder` | `wmsAiExecutionApi.create` + 向导调用 `wmsInboundOrder.receive` / `wmsPutawayTask.issue` | 上架库位执行单 + 按最终库位生成设备任务 | 设备任务下发 → 设备执行 → 完成 → 库位变化 | 是，通过向导按最终库位下发 |
+| `wms_recommend_pick` | `executeAiOrder` | `wmsAiExecutionApi.create` + 向导调用 `wmsWave.issue` / `wmsWave.issueByOrder` | 拣货货源执行单 + 按最终货源生成出库任务 | 拣货 → 复核包装 → 正式出库 | 是，通过向导按最终货源下发 |
 
 现有代码里的提示语本身是诚实：
 
@@ -174,16 +174,21 @@ message: `已创建${meta.title} ${orderNo}（待处理，需业务人员按单�
 - `openNextStep()`：按步骤加载单据明细（拣货任务明细、复核单明细、任务下发预检）
 - `submitNextStep()`：按步骤调用真实 WMS 接口
 
-### 5.2 待补：`wms_recommend_putaway` / `wms_recommend_pick` 执行入口
+### 5.2 已完成：最终推荐落到真实执行字段
 
-现状：
-- 不在前端 `SUGGESTION_TYPES` 中，没有执行按钮；
-- 工具返回中文键 `最终上架库位` / `最终拣货库位`，缺 `container_code`、缺 `detailId`/`contentId`；
-- 不能直接复用 `executeLocation()`（它要求托盘编码 + 库位编码）。
+融合工具在中文展示字段之外，同时输出机器可读字段，展示答案不再出现英文标识：
 
-建议：
-- 短期：在回答中明确"此为最终推荐，需在入库单/波次页面按推荐库位执行"，不放执行按钮；
-- 中期：工具层补出 `inbound_order_id`、`detail_id`、`location_code`、`container_code`、`content_id`，并通过只读校验确认单据状态后，再开放受控执行按钮。
+| 工具 | 机器可读字段 | 用途 |
+|---|---|---|
+| `wms_recommend_putaway` | `inbound_detail_id`、`sku_id`、`location_id`、`location_code`、`alloc_qty`、`batch_no`、`container_code`、`strategy_code` | 向导提交收货后，把最终库位组装成 `wmsPutawayTask.issue` 的 `allocations` |
+| `wms_recommend_pick` | `order_id`、`order_detail_id`、`sku_id`、`location_id`、`location_code`、`container_code`、`batch_no`、`alloc_qty`、`need_qty`、`strategy_code` | 向导用 `wmsWave.manualSources` 反查 `contentId`，把最终货源组装成 `wmsWave.issue` / `issueByOrder` 的 `manualSources` |
+
+执行口径：
+- 最终推荐工具本身仍是只读，不直接写业务库；
+- 点击"确认执行"先创建 AI 执行工单并登记留痕，再在留痕弹窗里按最终推荐继续；
+- 上架链加入"提交收货 → 需质检时质检 → 按最终推荐上架 → 下发设备任务 → 完成上架"；
+- 出库链加入"按最终推荐创建出库任务 → 提交拣货 → 确认复核包装 → 复核 → 打包 → 正式出库"；
+- 数量、库位、装载行以 WMS 后端二次校验为准；校验不通过时拒绝下发，不静默回退到另一套算法。
 
 ### 5.3 不建议做：全链路自动串完
 

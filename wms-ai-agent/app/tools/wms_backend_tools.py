@@ -141,10 +141,10 @@ def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         candidates = list(row.get("candidates") or [])
         scored: list[tuple[float, int, dict[str, Any]]] = []
         for index, candidate in enumerate(candidates):
-            score = max(0.0, 30.0 - index * 3.0)  
+            score = max(0.0, 30.0 - index * 3.0)
             cost = _as_float(candidate.get("策略排序权重"))
             if cost is not None:
-                score -= min(max(cost, 0.0) / 100.0, 12.0)  
+                score -= min(max(cost, 0.0) / 100.0, 12.0)
             remain = _as_float(candidate.get("剩余承重kg"))
             if remain is not None and remain >= 0:
                 score += min(remain / 1000.0, 6.0)
@@ -168,6 +168,14 @@ def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "在后台合法候选内，按就近代价、剩余承载和空位优先综合排序"
                 if best else "后台未返回可用候选，请人工核实单据状态"
             ),
+            "inbound_detail_id": _first(row, ("detailId", "DetailId")),
+            "sku_id": _first(row, ("skuId", "SkuId")),
+            "location_id": _first(best, ("locationId", "LocationId")),
+            "location_code": _first(best, ("locationCode", "LocationCode")),
+            "alloc_qty": row.get("expectQty", ""),
+            "batch_no": row.get("batchNo", "") or row.get("BatchNo", ""),
+            "container_code": row.get("containerCode", "") or row.get("ContainerCode", ""),
+            "strategy_code": row.get("strategyCode", "") or row.get("StrategyCode", ""),
         }
         if best.get("剩余承重kg") is not None:
             final["剩余承重kg"] = best["剩余承重kg"]
@@ -198,6 +206,16 @@ def _arbitrate_pick(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "建议出库数量": row.get("allocQty", ""),
             "本单需求数量": row.get("needQty", ""),
             "命中策略": row.get("strategyName") or row.get("allocationRule") or "",
+            "order_id": row.get("OrderId", "") or row.get("orderId", ""),
+            "order_detail_id": row.get("OrderDetailId", "") or row.get("orderDetailId", ""),
+            "sku_id": row.get("SkuId", "") or row.get("skuId", ""),
+            "location_id": row.get("LocationId", "") or row.get("locationId", ""),
+            "location_code": row.get("LocationCode", "") or row.get("locationCode", ""),
+            "container_code": row.get("ContainerCode", "") or row.get("containerCode", ""),
+            "batch_no": row.get("BatchNo", "") or row.get("batchNo", ""),
+            "alloc_qty": row.get("AllocQty", "") or row.get("allocQty", ""),
+            "need_qty": row.get("NeedQty", "") or row.get("needQty", ""),
+            "strategy_code": row.get("StrategyCode", "") or row.get("strategyCode", ""),
         }
         final_rows.append(final)
     return final_rows
@@ -278,6 +296,7 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
             "final_result": True,
             "result_mode": "compare" if compare else "final",
             "rules": sorted({r.get("allocationRule", "") for r in raw_rows if r.get("allocationRule")}),
+            "strategy_code": next((r.get("strategy_code") for r in final_rows if r.get("strategy_code")), ""),
         }
         meta["final_answer"] = _compose_final_answer(
             "上架库位", final_rows,
@@ -325,6 +344,9 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
             "final_result": True,
             "result_mode": "compare" if compare else "final",
             "rules": sorted({r.get("allocationRule", "") for r in raw_rows if r.get("allocationRule")}),
+            "strategy_code": next((r.get("strategy_code") for r in final_rows if r.get("strategy_code")), ""),
+            "wave_id": wave_id or 0,
+            "outbound_order_id": outbound_order_id or 0,
         }
         meta["final_answer"] = _compose_final_answer(
             "出库货源",

@@ -122,7 +122,7 @@ def test_no_token_returns_actionable_error():
 def test_missing_wave_and_order_ids():
     registry = _registry()
     result = registry._handlers["wms_recommend_pick"]()
-    
+
     assert isinstance(result, ToolResult) or isinstance(result, dict)
     payload = result if isinstance(result, dict) else result.model_dump()
     assert payload.get("ok") is False
@@ -172,6 +172,11 @@ def test_putaway_returns_single_result_and_no_comparison_by_default():
     assert payload["count"] == 1
     assert payload["data"][0]["最终上架库位"] == "1-1-1-2"
     assert payload["data"][0]["库位状态"] == "可用"
+    assert payload["data"][0]["inbound_detail_id"] == 1
+    assert payload["data"][0]["sku_id"] == 9
+    assert payload["data"][0]["location_id"] == 1
+    assert payload["data"][0]["location_code"] == "1-1-1-2"
+    assert payload["data"][0]["alloc_qty"] == 12
     assert "剩余承重kg" not in payload["data"][0] or payload["data"][0]["剩余承重kg"] == 800
     meta = payload["meta"]
     assert meta["final_result"] is True
@@ -180,6 +185,8 @@ def test_putaway_returns_single_result_and_no_comparison_by_default():
     assert "测评对比模式" not in meta["final_answer"]
     for word in ("后台口径", "AI 口径", "AI口径", "二选一", "并列", "仅供参考"):
         assert word not in meta["final_answer"]
+    for key in ("inbound_detail_id", "location_id", "alloc_qty"):
+        assert key not in meta["final_answer"]
 
 
 def test_compare_mode_only_when_explicit():
@@ -195,7 +202,7 @@ def test_compare_mode_only_when_explicit():
     assert "测评对比模式" in meta["final_answer"]
     assert "后台原始候选" in meta["final_answer"]
     assert "AI 仲裁后最终推荐" in meta["final_answer"]
-    
+
     assert payload["count"] == 1
 
 
@@ -210,6 +217,11 @@ def test_pick_returns_one_execution_order_without_changing_allocations():
     assert payload["ok"] is True
     assert [row["执行顺序"] for row in payload["data"]] == [1, 2]
     assert payload["data"][0]["最终拣货库位"] == "1-1-1-2"
+    assert payload["data"][0]["order_id"] == 88
+    assert payload["data"][0]["sku_id"] == 9
+    assert payload["data"][0]["location_code"] == "1-1-1-2"
+    assert payload["data"][0]["container_code"] == "P1"
+    assert payload["data"][0]["batch_no"] == "B1"
     assert sum(row["建议出库数量"] for row in payload["data"]) == 8
     answer = payload["meta"]["final_answer"]
     assert "唯一推荐结果" in answer

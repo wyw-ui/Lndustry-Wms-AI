@@ -720,7 +720,7 @@ const traceError = ref('');
 const traceSuggestionId = ref<number | null>(null);
 
 
-type ChainInput = 'none' | 'pick' | 'confirmPick' | 'recheckStart' | 'recheckQty' | 'package' | 'ship'
+type ChainInput = 'none' | 'issueSources' | 'pick' | 'confirmPick' | 'recheckStart' | 'recheckQty' | 'package' | 'ship'
 	| 'taskStart' | 'taskFinish' | 'putawayIssue' | 'checkStart' | 'checkInput' | 'checkFinish'
 	| 'movementAudit' | 'inboundReceive' | 'qcStart' | 'qcSubmit';
 type ChainStepDef = { key: string; label: string; hint: string; input: ChainInput };
@@ -745,11 +745,15 @@ const CHAIN_DEFS: Record<string, ChainStepDef[]> = {
 		{ key: 'qcSubmit', label: '提交质检', hint: '合格数量转入上架任务，不合格数量冻结', input: 'qcSubmit' },
 	],
 	putaway_task_created: [
-		{ key: 'putawayIssue', label: '下发上架任务', hint: '按推荐库位分配并生成设备任务', input: 'putawayIssue' },
+		{ key: 'inboundReceive', label: '提交收货', hint: '逐行录入实收数量', input: 'inboundReceive' },
+		{ key: 'qcStart', label: '开始质检', hint: '需质检时执行', input: 'qcStart' },
+		{ key: 'qcSubmit', label: '提交质检', hint: '合格数量转入上架任务', input: 'qcSubmit' },
+		{ key: 'putawayIssue', label: '按最终推荐上架', hint: '使用 AI 最终库位分配，生成设备任务', input: 'putawayIssue' },
 		{ key: 'taskStart', label: '下发设备任务', hint: '确认托盘编码后下发', input: 'taskStart' },
 		{ key: 'taskFinish', label: '完成上架', hint: '设备执行完成后结算入账', input: 'taskFinish' },
 	],
 	pick_task_created: [
+		{ key: 'issueSources', label: '按最终推荐创建出库任务', hint: '使用 AI 最终货源下发，不再选择后台或 AI', input: 'issueSources' },
 		{ key: 'pick', label: '提交拣货', hint: '逐行录入实拣数量', input: 'pick' },
 		{ key: 'confirmPick', label: '确认复核包装', hint: '按一任务一单生成复核包装单', input: 'confirmPick' },
 		{ key: 'recheckStart', label: '开始复核', hint: '指定复核员并进入复核中', input: 'recheckStart' },
@@ -1538,7 +1542,7 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 		rows.push({ label, value });
 	};
 
-	
+
 	const addMeasure = (key: string, raw: any) => {
 		const val = displayValue(raw.value);
 		const unit = raw.unit ? String(raw.unit).trim() : '';
@@ -1549,7 +1553,7 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 		});
 	};
 
-	
+
 	const skuCodeSeen = new Set<string>();
 	const addSkuPair = (node: any) => {
 		const code = pickField(node, 'sku_code', 'skuCode', 'code');
@@ -1822,7 +1826,7 @@ async function postFallback(path: string, body: Record<string, unknown>) {
 	try {
 		payload = await response.json();
 	} catch {
-		
+
 	}
 	if (!response.ok) {
 		const err: any = new Error(payload?.detail || `HTTP ${response.status}`);
@@ -2043,12 +2047,24 @@ function executionAvailability(row: AiSuggestion): { ok: boolean; reason: string
 			pickField(n, 'container_code', 'containerCode', 'pallet_code', 'palletCode'));
 		return ok ? { ok: true, reason: '' } : { ok: false, reason: '缺少托盘/容器编码（container_code），无法安全生成入库设备任务' };
 	}
-	if (t === 'wms_recommend_putaway' || t === 'wms_recommend_pick') {
-		const id = Number(row?.input_params?.inbound_order_id ?? row?.input_params?.wave_id ??
-			row?.input_params?.outbound_order_id ?? 0);
-		return id > 0
+	if (t === 'wms_recommend_putaway') {
+		const id = Number(row?.input_params?.inbound_order_id ?? 0);
+		const hasFinal = contentNodes(row?.content).some((n) =>
+			stepNumber(pickField(n, 'location_id', 'locationId')) > 0
+			&& stepNumber(pickField(n, 'alloc_qty', 'allocQty', '应收数量')) > 0);
+		return id > 0 && hasFinal
 			? { ok: true, reason: '' }
-			: { ok: false, reason: '缺少真实单据编号，无法按最终推荐生成执行任务' };
+			: { ok: false, reason: '缺少入库单编号或最终库位明细，无法按推荐生成上架任务' };
+	}
+	if (t === 'wms_recommend_pick') {
+		const waveId = stepNumber(row?.input_params?.wave_id ?? row?.input_params?.WaveId);
+		const orderId = stepNumber(row?.input_params?.outbound_order_id ?? row?.input_params?.OrderId);
+		const hasFinal = contentNodes(row?.content).some((n) =>
+			!!pickField(n, 'location_code', 'locationCode', '最终拣货库位')
+			&& stepNumber(pickField(n, 'alloc_qty', 'allocQty', '建议出库数量')) > 0);
+		return (waveId > 0 || orderId > 0) && hasFinal
+			? { ok: true, reason: '' }
+			: { ok: false, reason: '缺少波次/出库单编号或最终货源明细，无法按推荐创建出库任务' };
 	}
 	if (t === 'suggest_stocktake' || t === 'suggest_movement') {
 		return row?.content != null
@@ -2276,6 +2292,8 @@ function extractBusinessIds(row: AiSuggestion): Record<string, number> {
 		'putaway_task_id', 'putawayTaskId', 'check_order_id', 'checkOrderId',
 		'movement_order_id', 'movementOrderId', 'inbound_order_id', 'inboundOrderId',
 		'qc_order_id', 'qcOrderId', 'pick_task_id', 'pickTaskId', 'task_id', 'taskId',
+		'wave_id', 'waveId', 'outbound_order_id', 'outboundOrderId', 'order_id', 'orderId',
+		'inbound_detail_id', 'inboundDetailId',
 	];
 	for (const src of sources) {
 		if (!src || typeof src !== 'object') continue;
@@ -2289,9 +2307,13 @@ function extractBusinessIds(row: AiSuggestion): Record<string, number> {
 		checkOrderId: ids.check_order_id || ids.checkOrderId || 0,
 		movementOrderId: ids.movement_order_id || ids.movementOrderId || 0,
 		inboundOrderId: ids.inbound_order_id || ids.inboundOrderId || 0,
+		inboundDetailId: ids.inbound_detail_id || ids.inboundDetailId || 0,
 		qcOrderId: ids.qc_order_id || ids.qcOrderId || 0,
 		pickTaskId: ids.pick_task_id || ids.pickTaskId || 0,
 		taskId: ids.task_id || ids.taskId || 0,
+		waveId: ids.wave_id || ids.waveId || 0,
+		outboundOrderId: ids.outbound_order_id || ids.outboundOrderId || 0,
+		orderId: ids.order_id || ids.orderId || 0,
 	};
 }
 
@@ -2438,7 +2460,7 @@ function ensureChain(id: number | null) {
 	if (!ctx.tasks && Array.isArray(d.tasks)) ctx.tasks = d.tasks;
 	if (!ctx.orderNumbers && Array.isArray(d.orderNumbers)) ctx.orderNumbers = d.orderNumbers;
 	if (!ctx.recheckId && d.recheckId) ctx.recheckId = d.recheckId;
-	for (const key of ['putawayTaskId', 'checkOrderId', 'movementOrderId', 'inboundOrderId', 'qcOrderId', 'pickTaskId', 'taskId', 'businessKey']) {
+	for (const key of ['putawayTaskId', 'checkOrderId', 'movementOrderId', 'inboundOrderId', 'inboundDetailId', 'qcOrderId', 'pickTaskId', 'taskId', 'waveId', 'outboundOrderId', 'orderId', 'strategyCode', 'needQc', 'businessKey']) {
 		if (!ctx[key] && d[key]) ctx[key] = d[key];
 	}
 	return ctx;
@@ -2448,9 +2470,14 @@ function chainFor(id: number | null) {
 	if (!id) return null;
 	const trace = executionTraces[id];
 	if (!trace) return null;
-	const defs = CHAIN_DEFS[trace.execution_type];
-	if (!defs) return null;
+	const rawDefs = CHAIN_DEFS[trace.execution_type];
+	if (!rawDefs) return null;
 	const ctx = ensureChain(id);
+	const defs = rawDefs.filter((s) => {
+		if (['qcStart', 'qcSubmit'].includes(s.input) && ctx.needQc === false) return false;
+		if (s.input === 'issueSources' && !(ctx.waveId || ctx.orderId || ctx.outboundOrderId)) return false;
+		return true;
+	});
 	const done = chainDone[id] || [];
 	const next = defs.find((s) => !done.includes(s.key)) || null;
 	return { defs, done, ctx, next };
@@ -2480,6 +2507,113 @@ async function findRecheckId(ctx: Record<string, any>): Promise<number> {
 	return id;
 }
 
+function stepNumber(value: any): number {
+	const num = Number(value);
+	return Number.isFinite(num) ? num : 0;
+}
+
+async function refreshInboundContext(ctx: Record<string, any>) {
+	const inboundId = stepNumber(ctx.inboundOrderId);
+	if (!inboundId) return;
+	try {
+		const detail: any = wmsPayload(await wmsInboundOrderApi.getDetail(inboundId));
+		const order = detail?.inboundOrder || detail || {};
+		ctx.needQc = !!order.needQc;
+		ctx.docNo = order.orderNo || ctx.docNo || '';
+	} catch {  }
+	if (ctx.needQc && !ctx.qcOrderId) {
+		try {
+			const page: any = wmsPayload(await wmsQcOrderApi.getPage({ keyword: ctx.docNo, page: 1, pageSize: 10 }));
+			const items: any[] = Array.isArray(page?.items) ? page.items : [];
+			const hit = items.find((r) => Number(r.status) === 1) || items[0];
+			if (hit?.id) ctx.qcOrderId = Number(hit.id);
+		} catch {  }
+	}
+	if (!ctx.putawayTaskId) {
+		try {
+			const page: any = wmsPayload(await wmsPutawayTaskApi.getPage({ keyword: ctx.docNo, page: 1, pageSize: 10 }));
+			const items: any[] = Array.isArray(page?.items) ? page.items : [];
+			const hit = items.find((r) => Number(r.status) === 1)
+				|| items.find((r) => Number(r.inboundOrderId) === inboundId)
+				|| items[0];
+			if (hit?.id) ctx.putawayTaskId = Number(hit.id);
+		} catch {  }
+	}
+}
+
+async function resolveManualPickSources(row: AiSuggestion, ctx: Record<string, any>): Promise<{ contentId: number; qty: number }[]> {
+	const waveId = stepNumber(ctx.waveId);
+	const orderId = stepNumber(ctx.orderId || ctx.outboundOrderId);
+	const sources: any[] = wmsPayload(await wmsWaveApi.manualSources({
+		waveId: waveId || undefined,
+		orderId: orderId || undefined,
+	})) || [];
+	const finalRows = contentNodes(row?.content).filter((n) =>
+		stepNumber(pickField(n, 'alloc_qty', 'allocQty', '建议出库数量')) > 0);
+	if (!finalRows.length) throw new Error('AI 建议内容缺少可执行货源明细');
+	const used = new Set<number>();
+	const result: { contentId: number; qty: number }[] = [];
+	for (const node of finalRows) {
+		const locationCode = String(pickField(node, 'location_code', 'locationCode', '最终拣货库位') || '').trim();
+		const containerCode = String(pickField(node, 'container_code', 'containerCode', '托盘') || '').trim();
+		const batchNo = String(pickField(node, 'batch_no', 'batchNo', '批次') || '').trim();
+		const skuId = stepNumber(pickField(node, 'sku_id', 'skuId'));
+		const qty = stepNumber(pickField(node, 'alloc_qty', 'allocQty', '建议出库数量'));
+		if (!locationCode || qty <= 0) throw new Error('AI 推荐货源缺少库位或数量');
+		const hit = sources.find((s) => {
+			const contentId = stepNumber(s?.contentId ?? s?.id);
+			if (!contentId || used.has(contentId)) return false;
+			if (String(s?.locationCode || s?.location?.code || '').trim() !== locationCode) return false;
+			if (skuId && stepNumber(s?.skuId) !== skuId) return false;
+			if (containerCode && String(s?.containerCode || '').trim() !== containerCode) return false;
+			if (batchNo && String(s?.batchNo || '').trim() !== batchNo) return false;
+			return true;
+		});
+		if (!hit) throw new Error(`未找到与 AI 推荐一致的装载行：${locationCode}`);
+		const contentId = stepNumber(hit.contentId ?? hit.id);
+		used.add(contentId);
+		result.push({ contentId, qty });
+	}
+	return result;
+}
+
+function resolveManualPutawayAllocations(row: AiSuggestion, details: any[]): any[] {
+	const finalRows = contentNodes(row?.content).filter((n) =>
+		stepNumber(pickField(n, 'location_id', 'locationId')) > 0
+		&& stepNumber(pickField(n, 'alloc_qty', 'allocQty', '应收数量')) > 0);
+	if (!finalRows.length) return [];
+	const grouped = new Map<number, any[]>();
+	for (const node of finalRows) {
+		const inboundDetailId = stepNumber(pickField(node, 'inbound_detail_id', 'inboundDetailId'));
+		const skuId = stepNumber(pickField(node, 'sku_id', 'skuId'));
+		const qty = stepNumber(pickField(node, 'alloc_qty', 'allocQty', '应收数量'));
+		const batchNo = String(pickField(node, 'batch_no', 'batchNo') || '').trim();
+		const locationId = stepNumber(pickField(node, 'location_id', 'locationId'));
+		if (!locationId || qty <= 0) throw new Error('AI 推荐上架库位缺少库位或数量');
+		const target = details.find((d) => Number(d?.id) === inboundDetailId)
+			|| details.find((d) => skuId && Number(d?.skuId) === skuId
+				&& (!batchNo || String(d?.batchNo || '').trim() === batchNo)
+				&& stepNumber(d?.qty ?? d?.expectQty) === qty)
+			|| details.find((d) => skuId && Number(d?.skuId) === skuId);
+		if (!target?.id) throw new Error('未找到 AI 推荐对应的上架任务明细');
+		const detailId = Number(target.id);
+		const lines = grouped.get(detailId) || [];
+		lines.push({ locationId, qty });
+		grouped.set(detailId, lines);
+	}
+	const allocations: any[] = [];
+	for (const [detailId, lines] of grouped) {
+		const detail = details.find((d) => Number(d?.id) === detailId);
+		const expected = stepNumber(detail?.expectQty ?? detail?.qty);
+		const total = lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
+		if (expected > 0 && Math.abs(total - expected) > 0.0001) {
+			throw new Error(`上架明细 ${detailId} 的 AI 推荐数量与任务数量不一致`);
+		}
+		allocations.push({ detailId, lines });
+	}
+	return allocations;
+}
+
 async function openNextStep() {
 	const id = traceSuggestionId.value;
 	const chain = chainFor(id);
@@ -2504,6 +2638,12 @@ async function openNextStep() {
 	try {
 		const ctx = chain.ctx || {};
 		switch (chain.next.input) {
+			case 'issueSources': {
+				const waveId = stepNumber(ctx.waveId);
+				const orderId = stepNumber(ctx.orderId || ctx.outboundOrderId);
+				if (!waveId && !orderId) throw new Error('缺少波次ID或出库订单ID，无法创建出库任务');
+				break;
+			}
 			case 'pick': {
 				let task: any = null;
 				if (ctx.pickTaskId) {
@@ -2559,6 +2699,7 @@ async function openNextStep() {
 				if (!id) throw new Error('缺少入库单ID，无法提交收货');
 				const detail: any = wmsPayload(await wmsInboundOrderApi.getDetail(id));
 				const order = detail?.inboundOrder || detail || {};
+				ctx.needQc = !!order.needQc;
 				nextForm.docNo = order.orderNo || '';
 				nextRows.value = (order.details || []).map((d: any) => ({
 					id: d.id,
@@ -2594,14 +2735,16 @@ async function openNextStep() {
 				if (!id) throw new Error('缺少上架任务ID，无法下发');
 				const preview: any = wmsPayload(await wmsPutawayTaskApi.previewIssue(id));
 				nextForm.docNo = pickField(preview, 'taskNo', 'orderNo') || `上架任务 ${id}`;
-				const allocations: any[] = Array.isArray(preview?.allocations) ? preview.allocations
-					: Array.isArray(preview?.locationDistribution) ? preview.locationDistribution : [];
-				nextRows.value = allocations.map((d: any) => ({
+				ctx.strategyCode = pickField(preview, 'strategyCode') || ctx.strategyCode || '';
+				const taskDetails: any[] = Array.isArray(preview?.details) ? preview.details : [];
+				if (!taskDetails.length) throw new Error('上架预览未返回任务明细，无法确认最终库位');
+				nextRows.value = taskDetails.map((d: any) => ({
 					id: d.detailId || d.id,
+					skuId: d.skuId,
 					skuName: d.skuName,
 					skuCode: d.skuCode,
 					expectQty: d.qty ?? d.availableQty ?? 0,
-					locationCode: d.locationCode || '',
+					locationCode: d.toLocationCode || d.locationCode || '',
 				}));
 				break;
 			}
@@ -2668,6 +2811,27 @@ async function submitNextStep() {
 	try {
 		const ctx = chain.ctx || {};
 		switch (step.input) {
+			case 'issueSources': {
+				const row = suggestions.value.find((s) => Number(s.id) === Number(id));
+				if (!row) throw new Error('未找到原 AI 建议，无法读取最终货源');
+				const manualSources = await resolveManualPickSources(row, ctx);
+				const waveId = stepNumber(ctx.waveId);
+				const orderId = stepNumber(ctx.orderId || ctx.outboundOrderId);
+				if (waveId) {
+					wmsPayload(await wmsWaveApi.issue(waveId, pickField(row.input_params, 'strategy_code', 'strategyCode') || ctx.strategyCode || undefined, manualSources));
+					const task: any = wmsPayload(await wmsWaveApi.getPickTask(waveId));
+					if (task?.id) ctx.pickTaskId = Number(task.id);
+				} else if (orderId) {
+					wmsPayload(await wmsWaveApi.issueByOrder(orderId, pickField(row.input_params, 'strategy_code', 'strategyCode') || ctx.strategyCode || undefined, manualSources));
+					const finalRows = contentNodes(row.content);
+					const orderNo = String(pickField(finalRows[0] || {}, '出库单号') || ctx.docNo || '');
+					const page: any = wmsPayload(await wmsPickTaskApi.getPage({ keyword: orderNo, page: 1, pageSize: 10 }));
+					const items: any[] = Array.isArray(page?.items) ? page.items : [];
+					const task = items.find((t: any) => Number(t.outboundOrderId) === orderId) || items[0];
+					if (task?.id) ctx.pickTaskId = Number(task.id);
+				} else throw new Error('缺少波次ID或出库订单ID');
+				break;
+			}
 			case 'pick': {
 				const details = nextRows.value
 					.filter((r) => Number(r.actualQty) > 0)
@@ -2722,6 +2886,7 @@ async function submitNextStep() {
 					receiverUserName: String(nextForm.receiverUserName || currentUser.name || '').trim(),
 					details,
 				}));
+				await refreshInboundContext(ctx);
 				break;
 			}
 			case 'qcStart': {
@@ -2734,16 +2899,19 @@ async function submitNextStep() {
 					.filter((d) => d.passQty > 0);
 				if (!details.length) throw new Error('请至少录入一行合格数量');
 				wmsPayload(await wmsQcOrderApi.submit({ id: Number(ctx.qcOrderId), details }));
+				await refreshInboundContext(ctx);
 				break;
 			}
 			case 'putawayIssue': {
 				const taskId = Number(ctx.putawayTaskId);
+				const suggestion = suggestions.value.find((s) => Number(s.id) === Number(id));
+				const allocations = suggestion ? resolveManualPutawayAllocations(suggestion, nextRows.value) : [];
 				wmsPayload(await wmsPutawayTaskApi.issue({
 					id: taskId,
-					strategyCode: '',
+					strategyCode: ctx.strategyCode || '',
 					operatorUserId: currentUser.id,
 					operatorUserName: currentUser.name || '',
-					allocations: [],
+					allocations,
 				}));
 				try {
 					const page: any = wmsPayload(await wmsTaskApi.getPage({
@@ -3020,7 +3188,7 @@ onBeforeUnmount(() => {
 	color: var(--text);
 	font-family: 'Barlow', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
 	-webkit-font-smoothing: antialiased;
-	
+
 	&.is-dialog {
 		height: 100%;
 		min-height: 0;
@@ -3285,7 +3453,7 @@ onBeforeUnmount(() => {
 	padding: 18px 20px 8px;
 	scrollbar-width: thin;
 	scrollbar-color: rgba(97, 215, 255, 0.24) transparent;
-	
+
 	background-image:
 		radial-gradient(ellipse 60% 45% at 50% 30%, rgba(77, 141, 255, 0.10) 0%, transparent 72%),
 		linear-gradient(rgba(97, 215, 255, 0.035) 1px, transparent 1px),
