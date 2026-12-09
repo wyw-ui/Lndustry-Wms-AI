@@ -1,11 +1,13 @@
-"""WMS 后台算法融合工具的确定性测试（不发真实 HTTP）。"""
+"""WMS 后台融合工具的确定性测试（不发真实 HTTP）。"""
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.agent.render import render_query_answer  # noqa: E402
 from app.domain.models import ToolResult  # noqa: E402
-from app.tools.registry import ToolDefinition, ToolRegistry  # noqa: E402
+from app.tools import wms_backend_tools as backend  # noqa: E402
+from app.tools.registry import ToolRegistry  # noqa: E402
 from app.tools.wms_backend_tools import (  # noqa: E402
     _get,
     _humanize_putaway_rows,
@@ -19,6 +21,83 @@ def _registry():
     registry = ToolRegistry()
     register_wms_backend_tools(registry)
     return registry
+
+
+def _putaway_payload():
+    return [{
+        "detailId": 1,
+        "skuId": 9,
+        "skuName": "电机",
+        "expectQty": 12,
+        "allocationRule": "EMPTY_LOCATION",
+        "strategyName": "空库位优先",
+        "candidates": [
+            {
+                "locationId": 1,
+                "locationCode": "1-1-1-2",
+                "status": "AVAILABLE",
+                "isEmpty": True,
+                "hasPallet": False,
+                "aisleWeight": 1012,
+                "remainWeight": 800,
+                "remainQty": -1,
+            },
+            {
+                "locationId": 2,
+                "locationCode": "1-2-1-2",
+                "status": "AVAILABLE",
+                "isEmpty": False,
+                "hasPallet": True,
+                "aisleWeight": 300,
+                "remainWeight": 100,
+                "remainQty": -1,
+            },
+        ],
+    }]
+
+
+def _pick_payload():
+    return [
+        {
+            "orderId": 88,
+            "orderNo": "OUT-1",
+            "skuId": 9,
+            "skuName": "电机",
+            "skuSpec": "Y2-90",
+            "skuUnit": "台",
+            "locationCode": "1-2-1-2",
+            "containerCode": "P2",
+            "batchNo": "B2",
+            "needQty": 10,
+            "allocQty": 5,
+            "allocationRule": "PALLET_FIRST",
+            "strategyName": "整托优先",
+        },
+        {
+            "orderId": 88,
+            "orderNo": "OUT-1",
+            "skuId": 9,
+            "skuName": "电机",
+            "skuSpec": "Y2-90",
+            "skuUnit": "台",
+            "locationCode": "1-1-1-2",
+            "containerCode": "P1",
+            "batchNo": "B1",
+            "needQty": 10,
+            "allocQty": 3,
+            "allocationRule": "PALLET_FIRST",
+            "strategyName": "整托优先",
+        },
+    ]
+
+
+def _with_mocked_get(payload, fn):
+    original = backend._get
+    backend._get = lambda path, params: {"ok": True, "data": payload}
+    try:
+        return fn()
+    finally:
+        backend._get = original
 
 
 def test_tools_registered_and_readonly():
@@ -70,6 +149,87 @@ def test_token_is_not_stored_in_tool_definition():
         blob = definition.model_dump_json()
         assert "Wms@" not in blob
         assert "password" not in blob.lower()
+
+
+def test_tool_definitions_do_not_ask_user_to_choose():
+    registry = _registry()
+    for name in ("wms_recommend_putaway", "wms_recommend_pick"):
+        description = registry.get(name).description
+        assert "二选一" not in description
+        assert "并列" not in description
+        assert "只返回一个最终" in description
+
+
+def test_putaway_returns_single_result_and_no_comparison_by_default():
+    registry = _registry()
+    handler = registry._handlers["wms_recommend_putaway"]
+
+    def run():
+        return handler(inbound_order_id=1, top_n=3)
+
+    payload = _with_mocked_get(_putaway_payload(), run)
+    assert payload["ok"] is True
+    assert payload["count"] == 1
+    assert payload["data"][0]["最终上架库位"] == "1-1-1-2"
+    assert payload["data"][0]["库位状态"] == "可用"
+    assert "剩余承重kg" not in payload["data"][0] or payload["data"][0]["剩余承重kg"] == 800
+    meta = payload["meta"]
+    assert meta["final_result"] is True
+    assert meta["result_mode"] == "final"
+    assert "唯一推荐结果" in meta["final_answer"]
+    assert "测评对比模式" not in meta["final_answer"]
+    for word in ("后台口径", "AI 口径", "AI口径", "二选一", "并列", "仅供参考"):
+        assert word not in meta["final_answer"]
+
+
+def test_compare_mode_only_when_explicit():
+    registry = _registry()
+    handler = registry._handlers["wms_recommend_putaway"]
+
+    def run():
+        return handler(inbound_order_id=1, compare=True)
+
+    payload = _with_mocked_get(_putaway_payload(), run)
+    meta = payload["meta"]
+    assert meta["result_mode"] == "compare"
+    assert "测评对比模式" in meta["final_answer"]
+    assert "后台原始候选" in meta["final_answer"]
+    assert "AI 仲裁后最终推荐" in meta["final_answer"]
+    # 即使是测评模式，最终推荐仍然只有一个，不让用户挑。
+    assert payload["count"] == 1
+
+
+def test_pick_returns_one_execution_order_without_changing_allocations():
+    registry = _registry()
+    handler = registry._handlers["wms_recommend_pick"]
+
+    def run():
+        return handler(wave_id=7)
+
+    payload = _with_mocked_get(_pick_payload(), run)
+    assert payload["ok"] is True
+    assert [row["执行顺序"] for row in payload["data"]] == [1, 2]
+    assert payload["data"][0]["最终拣货库位"] == "1-1-1-2"
+    assert sum(row["建议出库数量"] for row in payload["data"]) == 8
+    answer = payload["meta"]["final_answer"]
+    assert "唯一推荐结果" in answer
+    assert "测评对比模式" not in answer
+
+
+def test_final_answer_is_rendered_deterministically():
+    registry = _registry()
+    handler = registry._handlers["wms_recommend_putaway"]
+
+    def run():
+        return handler(inbound_order_id=1)
+
+    payload = _with_mocked_get(_putaway_payload(), run)
+    executed = [{
+        "name": "wms_recommend_putaway",
+        "arguments": {"inbound_order_id": 1},
+        "result": payload,
+    }]
+    assert render_query_answer(executed) == payload["meta"]["final_answer"]
 
 
 if __name__ == "__main__":

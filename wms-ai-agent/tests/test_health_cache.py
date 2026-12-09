@@ -15,6 +15,7 @@ EXPECTED_KEYS = {
     "dialect",
     "database",
     "db",
+    "llm",
     "ollama",
     "tools",
     "audit",
@@ -56,10 +57,19 @@ class FakeRegistry:
         return list(self.names_value)
 
 
+class FakeSettings:
+    llm_backend = "ollama"
+    llm_model = "qwen2.5:14b"
+    llm_base_url = "http://127.0.0.1:11434"
+    ollama_model = ""
+    ollama_base_url = ""
+
+
 @pytest.fixture
 def health_env(monkeypatch: pytest.MonkeyPatch) -> tuple[FakeAdapter, FakeOllamaClient, FakeRegistry]:
     adapter, client, registry = FakeAdapter(), FakeOllamaClient(), FakeRegistry()
     monkeypatch.setattr(app.state, "adapter", adapter, raising=False)
+    monkeypatch.setattr(app.state, "settings", FakeSettings(), raising=False)
     monkeypatch.setattr(app.state, "client", client, raising=False)
     monkeypatch.setattr(app.state, "registry", registry, raising=False)
     monkeypatch.setattr(app.state, "store", object(), raising=False)

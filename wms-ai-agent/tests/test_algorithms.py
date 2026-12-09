@@ -95,6 +95,7 @@ def test_slotting_flags_overweight_missing_dims_and_fefo():
     result = suggest_locations(
         _sku(dims=False), [location], [LocationOccupancy(location_id=1, sku_id=1)],
         quantity=10, has_batch=True,
+        params={"hard_reject_overload": False},
     )
     assert any("超重" in risk for risk in result[0].risks)
     assert any("尺寸缺失" in risk for risk in result[0].risks)
@@ -128,7 +129,10 @@ def test_reslot_returns_suggestions_with_confidence():
         Location(id=2, code="L2", warehouse_id=1, row_no=2, col_no=2, status="AVAILABLE"),
         Location(id=3, code="L3", warehouse_id=1, row_no=3, col_no=3, status="AVAILABLE"),
     ]
-    skus = [Sku(id=1, code="sku1", name="电机", weight=Decimal("2"))]
+    skus = [
+        Sku(id=1, code="sku1", name="电机", weight=Decimal("2")),
+        Sku(id=2, code="sku2", name="轴承", weight=Decimal("2")),
+    ]
     result = suggest_reslot(_movements(), skus, locations, top_n=2, anchor_note="测试锚点")
     assert result.data_quality.confidence == "high"
     assert result.anchor_assumption == "测试锚点"

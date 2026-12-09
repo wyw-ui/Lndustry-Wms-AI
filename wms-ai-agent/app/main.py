@@ -43,6 +43,8 @@ SUGGESTION_TOOLS = {
     "predict_fulfillment_risk",
     "predict_maintenance",
     "suggest_pick_path",
+    "wms_recommend_putaway",
+    "wms_recommend_pick",
 }
 
 
@@ -58,7 +60,7 @@ async def lifespan(app: FastAPI):
     )
     # 全菜单只读查询（28 类主数据/单据），由 config/entity_catalog.yaml 驱动
     registry = register_entity_tools(registry, adapter.connection_kwargs)
-    # 融合：WMS 后台权威推荐（只读预览，token 由前端透传，AI 服务不存凭据）
+    # 融合：后台合法候选 + AI 内部仲裁，只返回最终推荐（token 由前端透传，AI 服务不存凭据）
     registry = wms_backend_tools.register_wms_backend_tools(registry)
     # LLM 后端由 LLM_BACKEND 决定：默认 ollama，真实部署可切 vLLM + 14B。
     # 工厂返回的客户端响应结构统一，orchestrator 与意图识别无需改动。

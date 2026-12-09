@@ -20,8 +20,10 @@ try:
 except ImportError:  # 配置不可用时必须仍能确定性渲染
     yaml = None
 
-# 只有这三类工具的结果可以确定性渲染，其余（建议类/算法类）保持 LLM 归纳。
+# 查询类工具确定性渲染；融合推荐工具的结果由工具层仲裁并生成 final_answer，
+# 同样不交给 LLM 二次归纳，防止模型把后台与 AI 两套口径并列输出。
 QUERY_TOOLS = {"query_inventory", "inventory_summary", "stock_movements", "list_records"}
+FINAL_RESULT_TOOLS = {"wms_recommend_putaway", "wms_recommend_pick"}
 DEFAULT_QUERY_LIMIT = 50
 
 # 边界感知：不匹配被字母/数字/下划线包裹的数字（如 SKU-01 中的 01），
@@ -653,7 +655,7 @@ def render_query_answer(
         return None
     adapter = _resolve_adapter(adapter, executed)
     for call in executed:
-        if call.get("name") not in QUERY_TOOLS:
+        if call.get("name") not in QUERY_TOOLS | FINAL_RESULT_TOOLS:
             return None
         result = call.get("result")
         if not isinstance(result, dict) or result.get("ok") is not True:
@@ -672,4 +674,8 @@ def render_query_answer(
             lines.extend(_render_stock_movements(result, arguments, adapter))
         elif name == "list_records":
             lines.extend(_render_list_records(result))
+        elif name in FINAL_RESULT_TOOLS:
+            meta = result.get("meta") or {}
+            final_answer = meta.get("final_answer")
+            lines.append(str(final_answer) if final_answer else render_tool_readable(call, adapter))
     return "\n".join(lines)

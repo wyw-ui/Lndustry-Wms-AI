@@ -1,21 +1,24 @@
-"""WMS 后台算法融合工具（只读）。
+"""WMS 后台融合推荐工具（只读）。
 
-设计原则（用户明确要求）：
-- 后台算法只是"参考和地基"，不是唯一真相；AI 自有算法继续保留。
-- 本模块调用后台**只读推荐接口**，把后台权威口径（预占/满位/托盘承载/策略规则）
-  与 AI 自有算法结果并列返回，由 LLM 解释差异，绝不偷偷替换任何一方。
+产品契约（用户明确要求）：客户只想要一个结果，不参与"后台 vs AI"的选择。
+
+- 后台只读推荐接口 = 合法性地基：预占、满位、托盘承载、策略规则、最少出库任务。
+- AI 仲裁 = 在后台合法候选内做确定性重排（就近、剩余承载、空位优先、拣货顺序）。
+- 普通回答只输出一个"最终推荐"，由工具层直接渲染，不交给 LLM 二次并列归纳。
+- 对比能力仅用于测评：用户明确要求"对比后台和 AI"时传 compare=true，才附内部对比段。
 - 鉴权：token 由前端请求头 X-WMS-Token 透传，AI 服务不保存后台账号密码。
-- 无 token 时不报错中断，返回明确提示让 AI 只用自己的算法回答。
 """
 from __future__ import annotations
 
 import contextvars
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
 
+from ..algorithms.intelligence import _nearest_route
 from ..domain.models import ToolResult
 from .registry import ToolDefinition, ToolRegistry
 
@@ -25,13 +28,15 @@ wms_base_var: contextvars.ContextVar[str] = contextvars.ContextVar(
     "wms_base", default="http://127.0.0.1:5005"
 )
 
+_FORBIDDEN_PUBLIC_WORDS = ("后台口径", "AI 口径", "AI口径", "二选一", "并列", "仅供参考")
+
 
 def _get(path: str, params: dict[str, Any]) -> dict[str, Any]:
     token = wms_token_var.get("").strip()
     if not token:
         return {
             "ok": False,
-            "error": "未收到 WMS 登录 token，无法调用后台权威推荐；请从已登录的前端发起请求。",
+            "error": "未收到 WMS 登录 token，无法读取后台合法候选；请从已登录的前端发起请求。",
         }
     base = wms_base_var.get().rstrip("/")
     query = urllib.parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
@@ -56,8 +61,7 @@ def _humanize_putaway_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """把后台 VO 的歧义字段重命名，防止 LLM 把排序权重误读成 kg。
 
     后台 `aisleWeight` 是策略排序用的权重分（无单位），不是公斤；
-    直接把原名交给 14B，它会写出"通道重量：1012 kg"这种编造单位的话。
-    因此在工具层就换成明确中文键，让 LLM 逐字照抄即可。
+    转换后工具层自己解析用于仲裁，LLM 只读最终中文结果。
     """
     out: list[dict[str, Any]] = []
     for row in rows or []:
@@ -72,7 +76,8 @@ def _humanize_putaway_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             remain_weight = c.pop("remainWeight", None)
             if remain_weight is not None and remain_weight >= 0:
                 c["剩余承重kg"] = remain_weight
-            c.pop("remainQty", None) if c.get("remainQty") in (None, -1) else None
+            if c.get("remainQty") in (None, -1):
+                c.pop("remainQty", None)
             cleaned.append(c)
         if candidates:
             item["candidates"] = cleaned
@@ -80,13 +85,193 @@ def _humanize_putaway_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _as_float(value: Any, default: float | None = None) -> float | None:
+    """从数字或带中文注释的字符串里取数值，取不到返回 default。"""
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        if isinstance(value, str):
+            match = re.search(r"-?\d+(?:\.\d+)?", value)
+            if not match:
+                return default
+            return float(match.group(0))
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _first(item: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    for key in keys:
+        value = item.get(key)
+        if value is not None and str(value).strip() != "":
+            return value
+    return ""
+
+
+def _location_coords(code: Any) -> tuple[float, float] | None:
+    """从库位编码中近似提取坐标，仅用于合法候选内的路径排序。"""
+    numbers = [int(part) for part in re.findall(r"\d+", str(code or ""))]
+    if len(numbers) < 2:
+        return None
+    return float(numbers[0]), float(numbers[1])
+
+
+def _route_order(codes: list[Any]) -> list[str]:
+    coords: dict[str, tuple[float, float]] = {}
+    for code in codes:
+        text = str(code or "").strip()
+        point = _location_coords(text)
+        if text and point:
+            coords.setdefault(text, point)
+    if not coords:
+        return []
+    anchor = (min(point[0] for point in coords.values()), min(point[1] for point in coords.values()))
+    ordered, _ = _nearest_route(list(coords.keys()), coords, anchor)
+    return ordered
+
+
+def _humanize_status(value: Any) -> str:
+    text = str(value or "").strip()
+    if text.upper() in {"AVAILABLE", "ENABLED", "1"}:
+        return "可用"
+    if text.upper() in {"DISABLED", "LOCKED", "BLOCKED", "0"}:
+        return "不可用"
+    return text
+
+
+def _material_label(item: dict[str, Any]) -> str:
+    code = _first(item, ("skuCode", "sku_code", "code"))
+    name = _first(item, ("skuName", "sku_name", "name"))
+    if code and name and str(code) != str(name):
+        return f"{code}（{name}）"
+    return str(code or name)
+
+
+def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """在后台合法候选内做 AI 重排：每条入库明细只保留一个最终库位。"""
+    final_rows: list[dict[str, Any]] = []
+    for row in rows or []:
+        candidates = list(row.get("candidates") or [])
+        scored: list[tuple[float, int, dict[str, Any]]] = []
+        for index, candidate in enumerate(candidates):
+            score = max(0.0, 30.0 - index * 3.0)  # 尊重后台策略的先验排序
+            cost = _as_float(candidate.get("策略排序权重"))
+            if cost is not None:
+                score -= min(max(cost, 0.0) / 100.0, 12.0)  # 代价越小越近
+            remain = _as_float(candidate.get("剩余承重kg"))
+            if remain is not None and remain >= 0:
+                score += min(remain / 1000.0, 6.0)
+            if candidate.get("isEmpty") is True:
+                score += 4.0
+            elif candidate.get("hasPallet") is True:
+                score -= 2.0
+            if _location_coords(candidate.get("locationCode")) is not None:
+                score += 1.0
+            scored.append((score, index, candidate))
+
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        best = scored[0][2] if scored else {}
+        final: dict[str, Any] = {
+            "物料": _material_label(row),
+            "应收数量": row.get("expectQty", ""),
+            "最终上架库位": best.get("locationCode", ""),
+            "库位状态": _humanize_status(best.get("status")),
+            "命中策略": row.get("strategyName") or row.get("allocationRule") or "",
+            "推荐理由": (
+                "在后台合法候选内，按就近代价、剩余承载和空位优先综合排序"
+                if best else "后台未返回可用候选，请人工核实单据状态"
+            ),
+        }
+        if best.get("剩余承重kg") is not None:
+            final["剩余承重kg"] = best["剩余承重kg"]
+        final_rows.append(final)
+    return final_rows
+
+
+def _arbitrate_pick(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """在后台合法货源内做 AI 路径重排：只输出一个执行顺序，不改变分配数量。"""
+    if not rows:
+        return []
+    ordered_codes = _route_order([row.get("locationCode") for row in rows])
+    route_index = {code: index for index, code in enumerate(ordered_codes)}
+    indexed = list(enumerate(rows))
+    indexed.sort(key=lambda pair: (route_index.get(str(pair[1].get("locationCode") or ""), 999), pair[0]))
+
+    final_rows: list[dict[str, Any]] = []
+    for step, (_, row) in enumerate(indexed, start=1):
+        final: dict[str, Any] = {
+            "执行顺序": step,
+            "出库单号": row.get("orderNo", ""),
+            "物料": _material_label(row),
+            "规格": row.get("skuSpec", ""),
+            "单位": row.get("skuUnit", ""),
+            "最终拣货库位": row.get("locationCode", ""),
+            "托盘": row.get("containerCode", ""),
+            "批次": row.get("batchNo", ""),
+            "建议出库数量": row.get("allocQty", ""),
+            "本单需求数量": row.get("needQty", ""),
+            "命中策略": row.get("strategyName") or row.get("allocationRule") or "",
+        }
+        final_rows.append(final)
+    return final_rows
+
+
+def _join_parts(item: dict[str, Any], keys: tuple[str, ...]) -> str:
+    parts: list[str] = []
+    for key in keys:
+        value = item.get(key)
+        if value is not None and str(value).strip() != "":
+            parts.append(f"{key} {value}")
+    return "；".join(parts)
+
+
+def _compose_final_answer(
+    title: str, final_rows: list[dict[str, Any]], keys: tuple[str, ...], warnings: list[str]
+) -> str:
+    lines = [f"{title}（已完成内部仲裁，以下为唯一推荐结果，需人工确认后执行）："]
+    if not final_rows:
+        lines.append("后台未返回可用候选，请核对单据状态后再试。")
+    for item in final_rows:
+        text = _join_parts(item, keys)
+        lines.append(text if text else "（该条无可展示字段）")
+    lines.append("以上为系统最终推荐，不需要再选择其他口径。")
+    if warnings:
+        lines.append("提示：" + "；".join(warnings))
+    return "\n".join(lines)
+
+
+def _comparison_block(raw_rows: list[dict[str, Any]], final_rows: list[dict[str, Any]], kind: str) -> str:
+    """仅测评模式使用；普通客户不会看到这一段。"""
+    raw_codes: list[str] = []
+    for row in raw_rows:
+        for candidate in row.get("candidates") or []:
+            code = candidate.get("locationCode")
+            if code:
+                raw_codes.append(str(code))
+    if not raw_codes:
+        for row in raw_rows:
+            code = row.get("locationCode")
+            if code:
+                raw_codes.append(str(code))
+    final_codes = [
+        str(row.get("最终上架库位") or row.get("最终拣货库位") or "")
+        for row in final_rows
+    ]
+    final_codes = [code for code in final_codes if code]
+    return (
+        "\n\n【测评对比模式，仅用于算法核查，不是给业务人员的选项】\n"
+        f"后台原始候选（{kind}）：{'、'.join(dict.fromkeys(raw_codes)) or '无'}\n"
+        f"AI 仲裁后最终推荐：{'、'.join(dict.fromkeys(final_codes)) or '无'}"
+    )
+
+
 def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
-    """注册两个后台只读推荐工具，供意图识别与 LLM 选择。"""
+    """注册两个只读的"统一最终推荐"工具，供意图识别与 LLM 选择。"""
 
     def wms_recommend_putaway(
-        inbound_order_id: int, top_n: int = 3, strategy_code: str | None = None
+        inbound_order_id: int, top_n: int = 3, strategy_code: str | None = None, compare: bool = False
     ) -> dict[str, Any]:
-        """后台上架库位推荐：仓库策略 + 预占/满位/托盘承载的权威口径。"""
+        """按真实入库单给出最终上架库位（后台合法性 + AI 内部仲裁）。"""
         result = _get(
             "/api/wmsInboundOrder/recommendPutawayTargets",
             {"orderId": inbound_order_id, "topN": top_n, "strategyCode": strategy_code},
@@ -95,27 +280,40 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
             return ToolResult(
                 ok=False, tool="wms_recommend_putaway", error=result.get("error", "")
             ).model_dump()
-        rows = _humanize_putaway_rows(result["data"])
+        raw_rows = _humanize_putaway_rows(result["data"])
+        final_rows = _arbitrate_putaway(raw_rows)
+        warnings: list[str] = []
+        if any(not row.get("最终上架库位") for row in final_rows):
+            warnings.append("部分明细没有可用候选库位，请人工核实")
+        meta: dict[str, Any] = {
+            "source": "WMS 后台合法候选 + AI 仲裁（只读）",
+            "requires_confirmation": True,
+            "final_result": True,
+            "result_mode": "compare" if compare else "final",
+            "rules": sorted({r.get("allocationRule", "") for r in raw_rows if r.get("allocationRule")}),
+        }
+        meta["final_answer"] = _compose_final_answer(
+            "上架库位", final_rows,
+            ("物料", "应收数量", "最终上架库位", "库位状态", "命中策略", "推荐理由", "剩余承重kg"),
+            warnings,
+        )
+        if compare:
+            meta["final_answer"] += _comparison_block(raw_rows, final_rows, "入库上架")
         return ToolResult(
             ok=True,
             tool="wms_recommend_putaway",
-            data=rows,
-            count=len(rows),
-            meta={
-                "source": "WMS 后台 RecommendPutawayTargets（只读）",
-                "requires_confirmation": True,
-                "note": "后台权威口径，含预占/满位/托盘承载/策略规则；与 AI 自有算法并列参考，不自动上架",
-                "rules": sorted({r.get("allocationRule", "") for r in rows if r.get("allocationRule")}),
-                "ai_caveat": "后台候选未做体积/尺寸校验，也未计算拣货路径距离；AI 自有算法可补充这两项",
-            },
+            data=final_rows,
+            count=len(final_rows),
+            meta=meta,
         ).model_dump()
 
     def wms_recommend_pick(
         wave_id: int | None = None,
         outbound_order_id: int | None = None,
         strategy_code: str | None = None,
+        compare: bool = False,
     ) -> dict[str, Any]:
-        """后台出库货源推荐：整托优先/FEFO/LIFO/波次拣选/最少任务口径。"""
+        """按真实波次/出库单给出最终拣货货源（后台合法性 + AI 路径重排）。"""
         params: dict[str, Any] = {"StrategyCode": strategy_code}
         if wave_id and wave_id > 0:
             params["WaveId"] = wave_id
@@ -132,36 +330,48 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
             return ToolResult(
                 ok=False, tool="wms_recommend_pick", error=result.get("error", "")
             ).model_dump()
-        rows = result["data"]
+        raw_rows: list[dict[str, Any]] = result["data"]
+        final_rows = _arbitrate_pick(raw_rows)
+        meta: dict[str, Any] = {
+            "source": "WMS 后台合法货源 + AI 路径仲裁（只读）",
+            "requires_confirmation": True,
+            "final_result": True,
+            "result_mode": "compare" if compare else "final",
+            "rules": sorted({r.get("allocationRule", "") for r in raw_rows if r.get("allocationRule")}),
+        }
+        meta["final_answer"] = _compose_final_answer(
+            "出库货源",
+            final_rows,
+            ("执行顺序", "出库单号", "物料", "规格", "单位", "最终拣货库位", "托盘", "批次", "建议出库数量", "本单需求数量", "命中策略"),
+            [],
+        )
+        if compare:
+            meta["final_answer"] += _comparison_block(raw_rows, final_rows, "出库货源")
         return ToolResult(
             ok=True,
             tool="wms_recommend_pick",
-            data=rows,
-            count=len(rows),
-            meta={
-                "source": "WMS 后台 RecommendOutboundSources（只读）",
-                "requires_confirmation": True,
-                "note": "后台权威口径：策略排序 + 最少出库任务 + 整托/批次/库位；与 AI 自有算法并列参考",
-                "rules": sorted({r.get("allocationRule", "") for r in rows if r.get("allocationRule")}),
-                "ai_caveat": "后台不生成拣货行走路径；AI 的 suggest_pick_path 可补充最近邻路径与耗时估算",
-            },
+            data=final_rows,
+            count=len(final_rows),
+            meta=meta,
         ).model_dump()
 
     registry.register(
         ToolDefinition(
             name="wms_recommend_putaway",
             description=(
-                "调用 WMS 后台的权威入库上架库位推荐（只读预览，需已登录 token）。"
-                "返回后台按仓库策略、库位预占、满位、托盘承载算出的候选库位与命中策略。"
-                "当用户说『后台推荐的上架库位』『WMS 建议放哪』『用系统策略推荐上架』时使用。"
-                "注意：这是后台口径，不包含 AI 的体积校验与拣货距离，应与 suggest_locations 并列参考。"
+                "按真实入库单 ID 给出最终上架库位推荐（只读预览，需已登录 token）。"
+                "工具内部先用后台合法性口径过滤预占/满位/承载，再由 AI 在合法候选内按就近、剩余承载、空位优先重排，"
+                "只返回一个最终库位，不让用户选择后台或 AI。"
+                "用户问『入库单X上架放哪』『这张入库单推荐库位』『按系统策略放哪』时使用。"
+                "只有明确要求『对比后台和 AI 的上架推荐』时才传 compare=true，作为测评用途。"
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "inbound_order_id": {"type": "integer", "description": "真实入库单 ID，禁止编造"},
-                    "top_n": {"type": "integer", "description": "每个明细返回候选库位数，默认3"},
-                    "strategy_code": {"type": "string", "description": "可选：指定入库策略码切换推荐"},
+                    "top_n": {"type": "integer", "description": "后台候选数，默认3"},
+                    "strategy_code": {"type": "string", "description": "可选：指定策略码"},
+                    "compare": {"type": "boolean", "description": "仅测评对比时使用；普通问答不要传"},
                 },
                 "required": ["inbound_order_id"],
             },
@@ -172,17 +382,19 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
         ToolDefinition(
             name="wms_recommend_pick",
             description=(
-                "调用 WMS 后台的权威出库货源推荐（只读预览，需已登录 token）。"
-                "返回后台按策略（整托优先/FEFO/LIFO/波次拣选/补货清空）分配的库位、托盘、批次和数量。"
-                "当用户说『后台推荐从哪拣』『WMS 建议出库货源』『用系统策略分配货源』时使用。"
-                "波次 ID 或已审核出库订单 ID 二选一。注意：后台不生成行走路径，AI 的 suggest_pick_path 可补充。"
+                "按真实波次 ID 或出库单 ID 给出最终拣货货源推荐（只读预览，需已登录 token）。"
+                "工具内部先用后台合法性口径保证整托/批次/库位可拣，再由 AI 在合法货源内重排拣货顺序，"
+                "只返回一个最终执行方案，不让用户选择后台或 AI。"
+                "用户问『波次X从哪拣』『这张出库单货源怎么分配』时使用。"
+                "只有明确要求『对比后台和 AI 的出库推荐』时才传 compare=true，作为测评用途。"
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "wave_id": {"type": "integer", "description": "待拣货波次 ID（与订单 ID 二选一）"},
                     "outbound_order_id": {"type": "integer", "description": "已审核出库订单 ID"},
-                    "strategy_code": {"type": "string", "description": "可选：指定出库策略码切换推荐"},
+                    "strategy_code": {"type": "string", "description": "可选：指定策略码"},
+                    "compare": {"type": "boolean", "description": "仅测评对比时使用；普通问答不要传"},
                 },
                 "required": [],
             },
