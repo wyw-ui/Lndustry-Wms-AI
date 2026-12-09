@@ -52,7 +52,23 @@
 								<span>{{ m.time }}</span>
 								<span v-if="m.mode" class="copilot__mode">{{ m.mode }}</span>
 							</div>
-							<div class="copilot__text" :class="{ 'is-error': m.error }">{{ humanizeAnswer(m.text, m.toolCalls) }}</div>
+							<template v-if="m.table">
+								<div class="copilot__answer-title">{{ m.table.title }}</div>
+								<div class="copilot__table-wrap">
+									<table class="copilot__answer-table">
+										<thead>
+											<tr><th v-for="(h, hi) in m.table.headers" :key="hi">{{ h }}</th></tr>
+										</thead>
+										<tbody>
+											<tr v-for="(row, ri) in m.table.rows" :key="ri">
+												<td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
+											</tr>
+										</tbody>
+									</table>
+								</div>
+								<div v-if="m.table.footer" class="copilot__answer-footer">{{ m.table.footer }}</div>
+							</template>
+							<div v-else class="copilot__text" :class="{ 'is-error': m.error }">{{ humanizeAnswer(m.text, m.toolCalls) }}</div>
 							<div v-if="m.pending" class="copilot__thinking"><i></i><i></i><i></i> 正在查询数据 / 推理，请稍候</div>
 							<!-- 客户只看中文结论：工具调用折叠成一行提示，不再展示工具名与字段 -->
 							<div v-if="m.toolCalls.length && !m.pending && !m.error" class="copilot__tools-min">
@@ -360,11 +376,20 @@ import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueTe
 const props = defineProps<{ dialogMode?: boolean }>();
 const dialogMode = computed(() => Boolean(props.dialogMode));
 
+/** 查询结果表格：数字逐字来自 tool_calls[].result.data，前端只做列映射不做算术 */
+type AnswerTable = {
+	title: string;
+	headers: string[];
+	rows: string[][];
+	footer: string;
+};
+
 type ChatMessage = {
 	id: number;
 	role: 'user' | 'assistant';
 	text: string;
 	toolCalls: AiToolCall[];
+	table?: AnswerTable | null;
 	mode?: string;
 	time: string;
 	pending?: boolean;
@@ -593,6 +618,7 @@ async function sendMessage(preset?: string) {
 					result: t?.result,
 				}))
 			: [];
+		aiMsg.table = buildAnswerTable(aiMsg.text, aiMsg.toolCalls);
 		aiMsg.mode = data?.mode;
 		aiMsg.pending = false;
 		if (aiMsg.toolCalls.length) void loadSuggestions(true);
@@ -670,6 +696,62 @@ function humanizeAnswer(text: string, toolCalls: AiToolCall[]): string {
 	const conclusion = conclusionFromTools(toolCalls);
 	if (conclusion) return conclusion;
 	return looksTechnical ? sanitizeText(raw) : raw;
+}
+
+/**
+ * 查询类工具结果表格化。
+ * 设计约束（与后端 render.py 保持一致）：
+ * - 只对全部成功的查询类工具生成表格，任何失败/非查询工具都不生成，回退原文；
+ * - 单元格值一律 String(原值) 逐字照抄工具 JSON，不格式化、不补零、不做算术；
+ * - 物料编码与名称分成两列同时展示，不只有编码；
+ * - 标题与"共 N 条"沿用后端确定性文本，不在前端重新生成数字。
+ */
+const QUERY_TABLE_COLUMNS: Record<string, Array<{ keys: string[]; label: string }>> = {
+	query_inventory: [
+		{ keys: ['warehouse_name', 'warehouse_code'], label: '仓库' },
+		{ keys: ['sku_code', 'code'], label: '物料编码' },
+		{ keys: ['sku_name', 'name'], label: '物料名称' },
+		{ keys: ['on_hand_qty'], label: '账面量' },
+		{ keys: ['available_qty'], label: '可用量' },
+		{ keys: ['unit'], label: '单位' },
+	],
+	stock_movements: [
+		{ keys: ['sku_code', 'code'], label: '物料编码' },
+		{ keys: ['sku_name', 'name'], label: '物料名称' },
+		{ keys: ['biz_no'], label: '业务单号' },
+		{ keys: ['movement_type'], label: '流水类型' },
+		{ keys: ['quantity'], label: '数量' },
+		{ keys: ['occurred_at'], label: '发生时间' },
+	],
+};
+
+function buildAnswerTable(text: string, toolCalls: AiToolCall[]): AnswerTable | null {
+	if (!toolCalls.length || !toolCalls.every((tc) => tc?.ok && QUERY_TABLE_COLUMNS[tc.tool || ''])) return null;
+	const lines = String(text || '').split('\n').map((s) => s.trim()).filter(Boolean);
+	const title = lines.find((s) => /^查询到的.+如下/.test(s)) || '查询结果：';
+	const footer = lines.filter((s) => /^共\s*\d+\s*条/.test(s) || /^可能仅显示部分数据/.test(s)).join(' ');
+	const headers: string[] = [];
+	const rows: string[][] = [];
+
+	for (const tc of toolCalls) {
+		const tool = String(tc.tool || '');
+		const data: any = tc.result?.data;
+		if (tool === 'inventory_summary' && data && typeof data === 'object' && !Array.isArray(data)) {
+			if (!headers.length) headers.push('指标', '数值');
+			for (const [key, value] of Object.entries(data)) {
+				if (value === null || value === undefined || String(value) === '') continue;
+				rows.push([labelOf(key), String(value)]);
+			}
+			continue;
+		}
+		const columns = QUERY_TABLE_COLUMNS[tool];
+		if (!columns || !Array.isArray(data) || !data.length) continue;
+		if (!headers.length) headers.push(...columns.map((c) => c.label));
+		for (const item of data) {
+			rows.push(columns.map((c) => pickField(item, ...c.keys) || '—'));
+		}
+	}
+	return rows.length ? { title, headers, rows, footer } : null;
 }
 
 /** 从成功查询的工具结果生成中文结论（物料编码+名称同时展示） */
@@ -2159,6 +2241,60 @@ onBeforeUnmount(() => {
 }
 .copilot__text.is-error {
 	color: #ff93a0;
+}
+/* 查询类回答表格化：数字逐字照抄工具结果，科技感深色玻璃风 */
+.copilot__answer-title {
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--text);
+	margin-bottom: 7px;
+}
+.copilot__table-wrap {
+	max-width: 100%;
+	max-height: 260px;
+	overflow: auto;
+	margin: 6px 0;
+	border: 1px solid rgba(97, 215, 255, 0.18);
+	border-radius: 8px;
+	background: rgba(12, 26, 46, 0.55);
+	box-shadow: inset 0 0 24px rgba(20, 110, 180, 0.06);
+}
+.copilot__answer-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 12px;
+	white-space: nowrap;
+}
+.copilot__answer-table th {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding: 7px 10px;
+	text-align: left;
+	font-weight: 600;
+	letter-spacing: 0.3px;
+	color: #9edcff;
+	background: rgba(97, 215, 255, 0.12);
+	border-bottom: 1px solid rgba(97, 215, 255, 0.24);
+}
+.copilot__answer-table td {
+	padding: 6px 10px;
+	color: var(--text);
+	border-bottom: 1px solid rgba(122, 182, 232, 0.09);
+}
+.copilot__answer-table tbody tr:nth-child(even) {
+	background: rgba(97, 215, 255, 0.03);
+}
+.copilot__answer-table tbody tr:hover {
+	background: rgba(97, 215, 255, 0.09);
+}
+.copilot__answer-table tbody tr:last-child td {
+	border-bottom: none;
+}
+.copilot__answer-footer {
+	margin-top: 6px;
+	font-size: 11px;
+	color: var(--text-mute);
 }
 .copilot__thinking {
 	display: flex;
