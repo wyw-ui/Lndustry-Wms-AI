@@ -85,12 +85,22 @@ def _load_config() -> dict[str, Any] | None:
 
 
 def _build_prompt(config: dict[str, Any], question: str, available_tools: list[str]) -> str:
-    """构造分类 prompt：工具清单 + 每个工具的典型问法（来自配置）。"""
+    """构造分类 prompt：工具清单 + 每个工具的典型问法（来自配置）。
+
+    展示条数由 config/intent_examples.yaml 的 settings.max_examples_per_tool 决定，
+    默认 20。3B 时代硬编码 6 条，切 14B 后发现会把后加的区分样例截掉，
+    导致"每个仓库各有多少库存"被误判为明细查询，故改为配置驱动。
+    """
+    settings = config.get("settings") or {}
+    try:
+        limit = max(1, int(settings.get("max_examples_per_tool", 20)))
+    except (TypeError, ValueError):
+        limit = 20
     lines = ["工具清单（工具名：典型问法）："]
     for tool_name, examples in config.get("tools", {}).items():
         if tool_name not in available_tools or not isinstance(examples, list):
             continue
-        samples = "、".join(str(e).strip() for e in examples[:6] if str(e).strip())
+        samples = "、".join(str(e).strip() for e in examples[:limit] if str(e).strip())
         lines.append(f"- {tool_name}: {samples}")
     lines.append(f"\n用户问题：{question}")
     lines.append("最匹配的工具名（只输出工具名）：")

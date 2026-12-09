@@ -1,6 +1,7 @@
 # === WMS AI Agent：本地凭据与运行态产物（禁止入库） ===
 # 明文凭据：root 密码、只读账号密码都在这里
 wms-ai-agent/.env
+wms-ai-agent/.env.bak-*
 # 造数/清理的运行清单（可能含库名等环境信息）
 wms-ai-agent/.seed-manifest.json
 wms-ai-agent/.clear-manifest.json
