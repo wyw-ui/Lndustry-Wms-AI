@@ -69,8 +69,8 @@ def forecast_demand(
         split = max(1, len(values) // 2)
         early = sum(values[:split], Decimal("0")) / Decimal(split)
         recent = sum(values[split:], Decimal("0")) / Decimal(len(values) - split)
-        
-        
+
+
         trend = (recent - early) / (early + smoothing) if (early + smoothing) > 0 else Decimal("0")
         trend = max(trend_min, min(trend, trend_max))
         average = sum(values, Decimal("0")) / Decimal(len(values))
@@ -219,11 +219,11 @@ def suggest_transfer(
         min_stock = threshold.min_stock if threshold else Decimal("0")
         daily = forecast_by_sku.get(sku_id, Decimal("0"))
         if daily > 0:
-            
+
             forecast_gap = max(Decimal("0"), daily * Decimal(lead_time_days) - target_qty)
             basis = f"预测缺口（日均{daily}×提前期{lead_time_days}天 - 目标现有{target_qty}）"
         else:
-            
+
             forecast_gap = max(Decimal("0"), min_stock - target_qty)
             basis = f"阈值缺口（阈值{min_stock} - 目标现有{target_qty}），无预测数据"
         max_can_transfer = min(
@@ -479,13 +479,13 @@ def suggest_pick_path(
     if strategy == "NEAREST":
         ordered, total_distance = _nearest_route(points, coords, anchor)
         method_note = (
-            "启发式最近邻（TSP greedy），未强制通道单向遍历，可能存在局部回头路，"
+            "启发式就近取货，未强制巷道单向遍历，可能存在局部回头路，"
             "建议结合前置区复核；拥堵用历史任务密度近似，设备可用性用设备状态近似"
         )
     else:
         ordered, total_distance = _aisle_route(points, coords, strategy)
         method_note = (
-            f"布局感知 {strategy} 巷道遍历（按 col 分组巷道，组内按 row 顺序/蛇形），"
+            "布局感知巷道遍历（按列分组巷道，组内按行顺序或蛇形前进），"
             "减少跨巷道回头；拥堵用历史任务密度近似，设备可用性用设备状态近似"
         )
 
@@ -503,7 +503,7 @@ def suggest_pick_path(
         "estimated_distance": {
             "value": round(total_distance, 2),
             "unit": "坐标格",
-            "note": "库位行列坐标 row_no/col_no 的欧氏距离，非物理米数；换算成米需乘以每格实际间距，当前数据无标定",
+            "note": "按库位行列格数计算的相对距离，非物理米数；换算成米需乘以每格实际间距，当前数据无标定",
         },
         "estimated_minutes": {
             "value": round(total_distance * 1.5 + len(ordered) * 2, 1),
@@ -555,18 +555,18 @@ def _aisle_route(
         members = sorted(aisles[col], key=lambda item: item[0])
         if strategy == "S_SHAPE" and index % 2 == 1:
             members.reverse()
-        
+
         first_row, first_code = members[0]
         if current is not None:
             total += hypot(first_row - current[0], col - current[1])
         ordered.append(first_code)
-        
+
         for position in range(1, len(members)):
             prev_row, _ = members[position - 1]
             row, code = members[position]
             total += abs(row - prev_row)
             ordered.append(code)
-        
+
         if strategy == "RETURN":
             total += abs(members[0][0] - members[-1][0])
         current = (members[-1][0], col) if strategy == "S_SHAPE" else (members[0][0], col)

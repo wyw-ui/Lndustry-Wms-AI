@@ -86,7 +86,7 @@ async def detect_form(question: str, client: Any) -> str | None:
         return None
     if answer in forms:
         return answer
-    
+
     for key, form in forms.items():
         for hint in form.get("intent_hints") or []:
             if str(hint) in question:
@@ -127,23 +127,23 @@ _KEYWORD_STOPWORDS = {
 def extract_update_keyword(question: str, client: Any) -> str:
     ""
     text = str(question or "")
-    
+
     labelled = _LABEL_TOKEN_RE.search(text)
     if labelled:
         return labelled.group(1)
-    
+
     token = _CODE_TOKEN_RE.search(text)
     if token:
         return token.group(1)
-    
+
     quoted = re.search(r"[「『\"']([^」』\"']{2,30})[」』\"']", text)
     if quoted:
         return quoted.group(1)
-    
+
     for candidate in _PLAIN_TOKEN_RE.findall(text):
         if candidate.lower() not in _KEYWORD_STOPWORDS:
             return candidate
-    
+
     prompt = (
         "从用户这句话里找出要修改的那条记录的编码或名称，只输出这个关键词本身，不要解释。\n"
         f"用户说：{text}\n关键词："
@@ -193,7 +193,7 @@ def build_form_state(
     values: dict[str, Any] = {}
     missing: list[dict[str, str]] = []
 
-    
+
     if mode == "update" and collected.get("Id") not in (None, ""):
         values["Id"] = collected["Id"]
 
@@ -220,7 +220,7 @@ def build_form_state(
     question = ""
     action = "修改" if mode == "update" else "填写"
     if not ready:
-        
+
         ask = missing[:max_missing]
         question = "好的，我来帮您" + action + str(form.get("title", form_key)) + "。还差这些信息：\n" + "\n".join(
             f"{i + 1}. {item['prompt']}" for i, item in enumerate(ask)
@@ -228,14 +228,14 @@ def build_form_state(
         if len(missing) > max_missing:
             question += f"\n（还有 {len(missing) - max_missing} 项稍后再问）"
 
-    
+
     wms_api = form.get("wms_api")
     if mode == "update":
         add_api = str(wms_api or "")
         if add_api.endswith(".add"):
             wms_api = add_api[:-4] + ".update"
         elif add_api.endswith(".generateCodes"):
-            
+
             return {"error": f"{form.get('title', form_key)}由系统生成，不支持修改。"}
 
     return {
@@ -244,10 +244,10 @@ def build_form_state(
         "mode": mode,
         "wms_api": wms_api,
         "confirm_mode": settings.get("confirm_mode", "preview_only"),
-        "fields": fields,          
-        "values": values,          
-        "missing": missing,        
-        "ready": ready,            
+        "fields": fields,
+        "values": values,
+        "missing": missing,
+        "ready": ready,
         "question": question,
     }
 
@@ -286,7 +286,7 @@ def _extract_detail_rows(field: dict[str, Any], message: str) -> list[dict[str, 
     if not item_fields:
         return []
 
-    
+
     location_field = next((f for f in item_fields if f.get("key") == "LocationId"), None)
     target_field = next((f for f in item_fields if f.get("key") == "TargetLocationId"), None)
     if location_field and target_field:
@@ -317,7 +317,7 @@ def _extract_detail_rows(field: dict[str, Any], message: str) -> list[dict[str, 
     if not code_field or not qty_field:
         return []
 
-    
+
     text = _WAREHOUSE_NO_RE.sub("", str(message or ""))
     match = _MATERIAL_LABEL_RE.search(text)
     code = match.group(1) if match else None
@@ -371,14 +371,14 @@ def _extract_warehouse_fields(
 
 
 _EXPLICIT_CODE_RE = re.compile(
-    r"(?:物料编码|料号|编码|编号|代码|code)\s*[:：为]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
+    r"(?:物料编码|料号|编码|编号|代码|code)\s*(?:是|叫|为|[:：])?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
     re.IGNORECASE,
 )
 _EXPLICIT_NAME_RE = re.compile(
-    r"(?:物料名称|品名|名称)\s*[:：为]?\s*([\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9]{1,30})"
+    r"(?:物料名称|品名|名称)\s*(?:是|叫|为|[:：])?\s*([\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9]{1,30})"
 )
 _EXPLICIT_SPEC_RE = re.compile(
-    r"(?:规格型号|规格|型号|spec)\s*[:：为]?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
+    r"(?:规格型号|规格|型号|spec)\s*(?:是|叫|为|[:：])?\s*([A-Za-z0-9][A-Za-z0-9._-]{1,40})",
     re.IGNORECASE,
 )
 _CN_TOKEN_RE = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9]{1,30}")
@@ -469,8 +469,8 @@ async def extract_fields(
             "options": field.get("options"),
             "prompt": field.get("prompt"),
         })
-    
-    
+
+
     prompt = EXTRACT_PROMPT.replace("{fields}", json.dumps(fields, ensure_ascii=False)).replace(
         "{message}", message
     )
@@ -486,7 +486,7 @@ async def extract_fields(
         _logger.warning("字段抽取失败: %s", exc)
         result = {}
 
-    
+
     for field in form.get("fields") or []:
         if field.get("type") != "detail_list":
             continue
@@ -497,7 +497,7 @@ async def extract_fields(
         if fallback:
             result[field["key"]] = fallback
 
-    
+
     _extract_warehouse_fields(form, message, result)
     _extract_item_sku_fields(form_key, message, result)
     return result

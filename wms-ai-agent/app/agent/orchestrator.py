@@ -38,6 +38,8 @@ SYSTEM_PROMPT = (
     "若工具结果带 warning，必须用中文转述提示用户（如 location_unavailable 说成'库位坐标不可用'），不要输出英文技术值。"
     "工具返回的带 unit 字段必须原样读出单位，不得自行换算或改写。"
     "不要提及数据库、表名、字段名或任何技术细节。"
+    "严禁向用户提及『工具』『工具列表』『函数』『function calling』『原生调用』等内部实现概念；"
+    "用户问系统有哪些功能或菜单时，用客户能懂的话介绍支持的业务能力（如查库存、波次、上架、拣货、盘点、移库、预测与建议），不要说『工具列表里没有』。"
 )
 
 EXTRACT_PROMPT = (
@@ -75,9 +77,9 @@ async def _route_by_meaning(
 
     current_names = [str((c.get("function") or {}).get("name") or "") for c in tool_calls]
     if best_tool in current_names:
-        return tool_calls, intent  
+        return tool_calls, intent
 
-    
+
     corrected = list(tool_calls)
     first = corrected[0]
     function = first.get("function") or {}
@@ -145,7 +147,7 @@ class Orchestrator:
         assistant_message = response.get("message") or {}
         tool_calls = assistant_message.get("tool_calls") or []
 
-        
+
         if not tool_calls:
             retry_message = {
                 "role": "user",
@@ -160,9 +162,9 @@ class Orchestrator:
             tool_calls = assistant_message.get("tool_calls") or []
             user_message = retry_message
 
-        
-        
-        
+
+
+
         tool_calls, intent = await _route_by_meaning(question, tool_calls, self.registry, self.client)
 
         if not tool_calls:
@@ -174,10 +176,10 @@ class Orchestrator:
 
         executed = await self._execute(tool_calls)
 
-        
+
         deterministic = render_query_answer(executed)
         if deterministic is not None:
-            
+
             return {
                 "answer": humanize_datetime(deterministic),
                 "tool_calls": executed,
@@ -194,13 +196,13 @@ class Orchestrator:
             options={"temperature": 0},
         )
         answer = message_content(follow_up) or json.dumps(executed, ensure_ascii=False)
-        
-        
+
+
         if has_hallucinated_number(answer, executed):
             answer = render_executed_fallback(executed)
-        
-        
+
+
         answer = humanize_technical_values(answer, executed)
-        
+
         answer = humanize_datetime(answer)
         return {"answer": answer, "tool_calls": executed, "mode": "native"}

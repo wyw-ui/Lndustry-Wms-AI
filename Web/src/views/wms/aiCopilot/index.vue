@@ -36,7 +36,6 @@
 						<span class="copilot__chat-sub">基于真实仓储数据与只读工具链，回答不编造业务数字</span>
 					</div>
 					<div class="copilot__chat-actions">
-						<span v-if="lastMode" class="copilot__mode-pill">模式：{{ lastMode }}</span>
 						<el-button size="small" text @click="clearChat">清空对话</el-button>
 					</div>
 				</div>
@@ -48,7 +47,6 @@
 							<div class="copilot__meta">
 								<b>{{ m.role === 'user' ? '你' : 'AI Copilot' }}</b>
 								<span>{{ m.time }}</span>
-								<span v-if="m.mode" class="copilot__mode">{{ m.mode }}</span>
 							</div>
 							<template v-if="m.table">
 								<div class="copilot__answer-title">{{ m.table.title }}</div>
@@ -219,7 +217,7 @@
 									<b>{{ logActionLabel(l) }}</b>
 									<span v-if="(l.from_status || l.from) && (l.to_status || l.to)">{{ statusLabel(l.from_status || l.from) }} → {{ statusLabel(l.to_status || l.to) }}</span>
 								</div>
-									<div class="copilot__log-meta">{{ l.actor || l.approver || '-' }} · {{ formatTime(l.created_at || l.timestamp) }}</div>
+									<div class="copilot__log-meta">{{ actorLabel(l.actor || l.approver) }} · {{ formatTime(l.created_at || l.timestamp) }}</div>
 									<small v-if="humanizeLogDetail(l.note || l.reason || l.detail)">{{ humanizeLogDetail(l.note || l.reason || l.detail) }}</small>
 								</div>
 							</template>
@@ -244,7 +242,7 @@
 						</div>
 						<div class="copilot__op-line"><span>业务单号</span><em>{{ op.no }}</em></div>
 						<div class="copilot__op-line"><span>操作类型</span><em>{{ op.suggestionLabel }}</em></div>
-						<div class="copilot__op-line"><span>操作人</span><em>{{ op.actor || '—' }}</em></div>
+						<div class="copilot__op-line"><span>操作人</span><em>{{ actorLabel(op.actor) }}</em></div>
 						<div class="copilot__op-line"><span>时间</span><em>{{ op.time }}</em></div>
 						<div v-if="op.message" class="copilot__op-line"><span>说明</span><em>{{ op.message }}</em></div>
 					</div>
@@ -274,7 +272,7 @@
 						<span class="copilot__trace-ok">执行成功</span>
 					</div>
 					<div class="copilot__trace-line"><span>业务单号</span><em>{{ t.no }}</em></div>
-					<div class="copilot__trace-line"><span>执行人</span><em>{{ t.actor }}</em></div>
+					<div class="copilot__trace-line"><span>执行人</span><em>{{ actorLabel(t.actor) }}</em></div>
 					<div class="copilot__trace-line"><span>时间</span><em>{{ t.time }}</em></div>
 					<div v-if="t.extra" class="copilot__trace-line"><span>说明</span><em>{{ t.extra }}</em></div>
 				</div>
@@ -674,11 +672,15 @@ const formLookupsLoaded = ref(false);
 
 
 const formHints = ref<Array<{ key: string; title: string; hints: string[] }>>([]);
-const FORM_GENERIC_RE = /(新建|新增|填写|填一[张个]|建一[张个]|我要建|我要填|录入|登记|创建|生成|预约|修改|更改|改成|改为|编辑|更新|调整为)/;
+const FORM_GENERIC_RE = /(新建|新增|填写|填一[张个]|建一[张个]|我要建|我要填|录入|登记|创建|预约|修改|更改|改成|改为|编辑|更新|调整为)/;
+const ANALYSIS_INTENT_RE = /(建议|推荐|预测|分析|异常|盘点报告|补货方案|库位优化|拣货路径|波次组合)/;
 
 function looksLikeFormIntent(text: string): boolean {
 	const t = String(text || '').trim();
 	if (!t) return false;
+	if (ANALYSIS_INTENT_RE.test(t) && !/(新建|新增|填写|录入|创建|登记)(一[张个])?(入库单|出库单|物料|仓库|库位|盘点单|移库单|预约单)/.test(t)) {
+		return false;
+	}
 	for (const form of formHints.value) {
 		for (const hint of form.hints || []) {
 			if (hint && t.includes(hint)) return true;
@@ -1057,9 +1059,14 @@ function applyFormState(state: FormState): string[] {
 			if (!resolved.ok) invalidLookups.push(field.label);
 			value = resolved.value;
 		}
-		if (field.type === 'enum' && field.options && typeof value === 'string' && !(value in field.options)) {
-			const entry = Object.entries(field.options).find(([, label]) => label === value);
-			if (entry) value = /^\d+$/.test(entry[0]) ? Number(entry[0]) : entry[0];
+		if (field.type === 'enum' && field.options && value !== undefined && value !== null && value !== '') {
+			const text = String(value).trim();
+			if (text in field.options) {
+				value = text;
+			} else {
+				const entry = Object.entries(field.options).find(([, label]) => label === text);
+				if (entry) value = entry[0];
+			}
 		}
 		if (field.type === 'bool' && typeof value === 'string') value = value === 'true' || value === '是' || value === '需要';
 		formValues[field.key] = value ?? (field.type === 'number' ? undefined : '');
@@ -1673,7 +1680,7 @@ async function loadOperationLog(silent = false) {
 				title: et.startsWith('form_update_') ? '对话式修改' : et.startsWith('form_create_') ? '对话式新增' : executionLabel(et),
 				no: pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '—'),
 				suggestionLabel: typeLabel(t.suggestion_type || ''),
-				actor: t.actor || '—',
+				actor: actorLabel(t.actor),
 				time: formatTime(t.created_at || t.recorded_at),
 				message: pickField(d, 'message', 'waveNo', 'orderNo') || '',
 			};
@@ -1697,6 +1704,25 @@ function formatTime(v: any): string {
 	if (Number.isNaN(d.getTime())) return humanizeDateTime(String(v));
 	const p = (n: number) => String(n).padStart(2, '0');
 	return `${d.getFullYear()}年${p(d.getMonth() + 1)}月${p(d.getDate())}日 ${p(d.getHours())}时${p(d.getMinutes())}分${p(d.getSeconds())}秒`;
+}
+
+const ACTOR_LABELS: Record<string, string> = {
+	ai: '智能助手',
+	'ai-copilot': '智能助手',
+	'ai-copilot-eval': '智能助手测评台',
+	'AI Copilot 测评台': '智能助手测评台',
+	'ai-staleness-sweeper': '智能巡检',
+	'ai-audit': '智能审计',
+	admin: '系统管理员',
+	system: '系统',
+};
+
+function actorLabel(actor: any): string {
+	const text = String(actor ?? '').trim();
+	if (!text) return '—';
+	if (ACTOR_LABELS[text]) return ACTOR_LABELS[text];
+	if (/^[a-z][a-z0-9._-]*$/i.test(text) && !/[一-龥]/.test(text)) return '智能助手';
+	return text;
 }
 
 function statusLabel(s: string): string {
@@ -2923,9 +2949,26 @@ async function submitNextStep() {
 				} catch {  }
 				break;
 			}
-			case 'checkStart':
-				wmsPayload(await wmsCheckOrderApi.start(Number(ctx.checkOrderId)));
+			case 'checkStart': {
+				const checkId = Number(ctx.checkOrderId);
+				const detail: any = wmsPayload(await wmsCheckOrderApi.getDetail(checkId));
+				const order: any = detail?.checkOrder || detail || {};
+				const status = Number(order.status ?? -1);
+				if (status !== 0) {
+					nextForm.docNo = order.orderNo || nextForm.docNo || String(checkId);
+					break;
+				}
+				try {
+					wmsPayload(await wmsCheckOrderApi.start(checkId));
+				} catch (e: any) {
+					if (/只有待盘|已开始|盘点中/.test(String(e?.message || e))) {
+						nextForm.docNo = order.orderNo || nextForm.docNo || String(checkId);
+						break;
+					}
+					throw e;
+				}
 				break;
+			}
 			case 'checkInput': {
 				const details = nextRows.value
 					.map((r) => ({ detailId: Number(r.id), realQty: Number(r.realQty) }))

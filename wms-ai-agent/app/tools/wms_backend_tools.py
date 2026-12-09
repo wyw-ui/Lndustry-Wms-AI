@@ -27,7 +27,7 @@ def _get(path: str, params: dict[str, Any]) -> dict[str, Any]:
     if not token:
         return {
             "ok": False,
-            "error": "未收到 WMS 登录 token，无法读取后台合法候选；请从已登录的前端发起请求。",
+            "error": "当前会话尚未连接业务系统，无法核对真实单据；请从已登录的仓储页面重新发起提问。",
         }
     base = wms_base_var.get().rstrip("/")
     query = urllib.parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})

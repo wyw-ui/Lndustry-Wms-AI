@@ -30,7 +30,7 @@ def test_new_form_missing_required():
 
 def test_defaults_applied():
     state = build_form_state("inbound_order", {"WarehouseId": "1", "Details": [{"SkuId": "X", "ExpectQty": 1}]})
-    
+
     missing_keys = {m["key"] for m in state["missing"]}
     assert "Type" not in missing_keys
     assert "NeedQc" not in missing_keys
@@ -45,14 +45,14 @@ def test_ready_when_all_required():
     )
     assert state["ready"] is True
     assert state["missing"] == []
-    assert state["question"] == ""  
+    assert state["question"] == ""
 
 
 def test_max_missing_limit():
     state = build_form_state("item_sku", {})
     max_missing = len(state["missing"]) if state["missing"] else 0
     assert max_missing >= 1
-    
+
     numbered = sum(1 for line in state["question"].split("\n") if line.strip()[:2] in ("1.", "2.", "3."))
     assert numbered <= 3
 
@@ -89,7 +89,7 @@ class _FakeClient:
 
 
 def test_extract_fields_fills_detail_without_format_error():
-    
+
     got = asyncio.run(extract_fields("inbound_order", "物料AI-BATTERY-01 100个", _FakeClient()))
     assert got.get("Details")
     assert got["Details"][0]["SkuId"] == "AI-BATTERY-01"
@@ -133,6 +133,19 @@ def test_item_sku_extracts_name_and_spec_without_fake_category():
     assert got.get("Name") == "手机"
     assert got.get("Spec") == "IPHONE"
     assert "CategoryId" not in got
+
+
+def test_item_sku_name_with_connector_word_is_not_polluted():
+    got = asyncio.run(
+        extract_fields(
+            "item_sku",
+            "我要新增个物料，名称是测试手机，规格是IPHONE，编码是AI-TEST-PHONE-9",
+            _ItemSkuFakeClient(),
+        )
+    )
+    assert got.get("Name") == "测试手机"
+    assert got.get("Spec") == "IPHONE"
+    assert got.get("Code") == "AI-TEST-PHONE-9"
 
 
 def test_item_sku_keeps_explicit_code():

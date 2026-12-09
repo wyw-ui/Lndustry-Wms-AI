@@ -114,7 +114,8 @@ def test_no_token_returns_actionable_error():
     try:
         result = _get("/api/x", {"a": 1})
         assert result.get("ok") is False
-        assert "token" in result.get("error", "")
+        assert "已登录" in result.get("error", "")
+        assert "token" not in result.get("error", "")
     finally:
         wms_token_var.reset(token)
 
