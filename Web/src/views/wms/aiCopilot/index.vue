@@ -361,16 +361,116 @@
 				</div>
 			</template>
 		</el-dialog>
+
+		<!-- 对话式填表：字段收齐后弹出可编辑表单预览，人工点确认才写入 -->
+		<el-dialog
+			v-model="formPreviewVisible"
+			:title="`确认填写 · ${formState?.title ?? ''}`"
+			width="min(640px, 94vw)"
+			append-to-body
+			class="copilot__form-dialog"
+			destroy-on-close
+		>
+			<div class="copilot__form-tip">AI 已根据对话填好以下信息，请核对后再确认。确认前不会写入业务系统。</div>
+			<div v-if="!formState" class="copilot__empty">表单数据未就绪</div>
+			<div v-else class="copilot__form-grid">
+				<div v-for="f in formState.fields" :key="f.key" class="copilot__form-field" :class="{ 'is-full': f.type === 'detail_list' }">
+					<label>
+						{{ f.label }}
+						<span v-if="f.required" class="copilot__form-req">*</span>
+					</label>
+					<!-- 明细列表：按 item_fields 通用渲染，可增删行 -->
+					<template v-if="f.type === 'detail_list'">
+						<div v-for="(row, ri) in formDetailRows(f)" :key="ri" class="copilot__form-detail-row">
+							<template v-for="sub in (f.item_fields || [])" :key="sub.key">
+								<el-select
+									v-if="sub.type === 'lookup' && formLookups[sub.lookup || '']?.length"
+									v-model="row[sub.key]"
+									filterable
+									allow-create
+									default-first-option
+									size="small"
+									class="copilot__form-detail-input"
+									:placeholder="`请选择${sub.label}`"
+								>
+									<el-option v-for="opt in formLookups[sub.lookup || '']" :key="String(opt.value)" :label="opt.label" :value="opt.value" />
+								</el-select>
+								<el-input-number
+									v-else-if="sub.type === 'number'"
+									v-model="row[sub.key]"
+									:min="0"
+									:precision="2"
+									size="small"
+									controls-position="right"
+									class="copilot__form-detail-input"
+								/>
+								<el-input v-else v-model="row[sub.key]" size="small" class="copilot__form-detail-input" :placeholder="`请输入${sub.label}`" />
+							</template>
+							<el-button size="small" text type="danger" @click="removeFormDetail(f, ri)">删除</el-button>
+						</div>
+						<el-button size="small" text type="primary" @click="addFormDetail(f)">+ 添加一行明细</el-button>
+					</template>
+					<!-- 外键下拉：显示中文名称，提交时用真实 ID/编码 -->
+					<el-select
+						v-else-if="f.type === 'lookup' && formLookups[f.lookup || '']?.length"
+						v-model="formValues[f.key]"
+						filterable
+						allow-create
+						default-first-option
+						size="small"
+						style="width:100%"
+						:placeholder="`请选择${f.label}`"
+					>
+						<el-option v-for="opt in formLookups[f.lookup || '']" :key="String(opt.value)" :label="opt.label" :value="opt.value" />
+					</el-select>
+					<!-- 枚举/下拉 -->
+					<el-select v-else-if="f.type === 'enum' && f.options" v-model="formValues[f.key]" size="small" style="width:100%">
+						<el-option v-for="(label, val) in f.options" :key="val" :label="label" :value="val" />
+					</el-select>
+					<!-- 布尔 -->
+					<el-switch v-else-if="f.type === 'bool'" v-model="formValues[f.key]" />
+					<!-- 数字 -->
+					<el-input-number v-else-if="f.type === 'number'" v-model="formValues[f.key]" :min="0" :precision="2" size="small" controls-position="right" style="width:100%" />
+					<!-- 文本 -->
+					<el-input v-else v-model="formValues[f.key]" size="small" :placeholder="`请输入${f.label}`" />
+				</div>
+			</div>
+			<template #footer>
+				<el-button text type="danger" @click="cancelFormFromDialog">取消填表</el-button>
+				<el-button @click="formPreviewVisible = false">返回修改</el-button>
+				<el-button type="primary" :loading="formSubmitting" @click="confirmFormSubmit">确认提交</el-button>
+			</template>
+		</el-dialog>
 	</div>
 </template>
 
 <script setup lang="ts" name="wmsAiCopilot">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import aiApi, { type AiChatResponse, type AiSuggestion, type AiToolCall, type AiToolMeta } from '/@/api/wms/ai';
+import aiApi, { type AiChatResponse, type AiSuggestion, type AiToolCall, type AiToolMeta, type FormState, type FormFieldDef } from '/@/api/wms/ai';
 import mittBus from '/@/utils/mitt';
-import { wmsWaveApi, wmsOutboundOrderApi, wmsRack3DApi, wmsLocationApi, wmsAiExecutionApi } from '/@/api/wms';
-import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText } from './fieldLabels';
+import request from '/@/utils/request';
+import { WMS_ENDPOINTS } from '/@/api/wms/contract.generated';
+import {
+	wmsWaveApi, wmsOutboundOrderApi, wmsRack3DApi, wmsLocationApi, wmsAiExecutionApi,
+	wmsWarehouseApi, wmsZoneApi, wmsItemSkuApi, wmsItemCategoryApi,
+} from '/@/api/wms';
+import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText } from './fieldLabels';
+
+/** 从工具结果收集仓库编码→名称映射，用于回答文本中文化 */
+function warehouseNamesFromTools(toolCalls: AiToolCall[]): Record<string, string> {
+	const map: Record<string, string> = {};
+	for (const tc of toolCalls || []) {
+		const data: any = tc?.result?.data;
+		const rows = Array.isArray(data) ? data : (data && typeof data === 'object' ? [data] : []);
+		for (const row of rows) {
+			if (row && row.warehouse_code && row.warehouse_name && row.warehouse_code !== row.warehouse_name) {
+				map[String(row.warehouse_code)] = String(row.warehouse_name);
+			}
+		}
+	}
+	return map;
+}
 
 /** dialogMode=true 时作为弹窗内容渲染（高度自适应，不占满页面）；页面路由模式下为 false */
 const props = defineProps<{ dialogMode?: boolean }>();
@@ -448,6 +548,20 @@ const healthLoading = ref(false);
 const inputText = ref('');
 const sending = ref(false);
 const messageListRef = ref<HTMLElement | null>(null);
+
+// ===== 对话式填表（slot filling）=====
+const formSessionId = ref('');
+const formState = ref<FormState | null>(null);
+const formPreviewVisible = ref(false);
+const formSubmitting = ref(false);
+const formValues = reactive<Record<string, any>>({});
+/** lookup 字段的中文选项：warehouse/sku/category/zone，值来自真实 WMS 列表接口 */
+const formLookups = reactive<Record<string, Array<{ value: any; label: string; code?: string }>>>({});
+const formLookupsLoaded = ref(false);
+
+/** 轻量关键词：命中才走 /form/chat（避免每条消息都多调一次 LLM 分类） */
+const FORM_HINT_RE = /(新建|新增|填写|填一张|建一张|我要建|我要填|录入|登记|创建).{0,8}(入库单|出库单|出库订单|移库|调拨单|物料|仓库|库位|订单)|(入库单|出库单|出库订单|移库单|物料档案|仓库档案|库位档案).{0,6}(填写|新增|新建|录入)|我要(入库|出库|移库)/;
+
 
 const suggestions = ref<AiSuggestion[]>([]);
 const suggestionLoading = ref(false);
@@ -591,11 +705,286 @@ function refreshAll() {
 	void loadTools(true);
 }
 
+// ===== 对话式填表：会话推进 / 字段归一化 / 预览校验 / 人工确认写入 =====
+
+/** 用户主动退出填表，避免一旦触发关键词就被困在问答里 */
+const FORM_CANCEL_RE = /^(取消|算了|不填了|不要了|退出|停止|放弃)/;
+
+function resetFormSession() {
+	formSessionId.value = '';
+	formState.value = null;
+	formPreviewVisible.value = false;
+	formSubmitting.value = false;
+	Object.keys(formValues).forEach((k) => delete formValues[k]);
+}
+
+/** 从 WMS 列表接口抽成 { value, label, code }；物料显示"编码（名称）"，提交仍用真实 ID */
+function pickLookupOptions(
+	rows: any[], valueKey: string, labelKeys: string[], codeKey = ''
+): Array<{ value: any; label: string; code?: string }> {
+	const out: Array<{ value: any; label: string; code?: string }> = [];
+	const seen = new Set<string>();
+	for (const row of rows || []) {
+		if (!row || typeof row !== 'object') continue;
+		const value = row[valueKey];
+		if (value === undefined || value === null || value === '') continue;
+		const found = labelKeys.map((k) => row[k]).find((v) => v !== undefined && v !== null && String(v).trim() !== '');
+		const code = codeKey ? row[codeKey] : undefined;
+		const name = found ? String(found) : '';
+		const label = code && name && String(code) !== name
+			? `${code}（${name}）`
+			: (name || (code ? String(code) : '') || String(value));
+		const dedupe = `${String(value)}|${label}`;
+		if (seen.has(dedupe)) continue;
+		seen.add(dedupe);
+		out.push({ value, label, code: code ? String(code) : undefined });
+	}
+	return out;
+}
+
+/** 外键下拉选项按需加载一次；失败不影响手输 */
+async function loadFormLookups() {
+	if (formLookupsLoaded.value) return;
+	formLookupsLoaded.value = true;
+	const tasks: Array<[string, () => Promise<any>, string, string[], string]> = [
+		['warehouse', () => wmsWarehouseApi.getList(), 'id', ['name', 'code'], ''],
+		['zone', () => wmsZoneApi.getList(), 'id', ['name', 'code'], ''],
+		// 物料下拉显示"编码（名称）"，但提交值必须是 SkuId
+		['sku', () => wmsItemSkuApi.getList(), 'id', ['name', 'code'], 'code'],
+		['category', () => wmsItemCategoryApi.getList(), 'id', ['name', 'code'], ''],
+		// 移库单按库位编码选源/目标库位，提交值是库位 ID
+		['location', () => wmsLocationApi.getList(), 'id', ['code', 'name'], 'code'],
+	];
+	for (const [key, loader, valueKey, labelKeys, codeKey] of tasks) {
+		try {
+			const body = wmsPayload(await loader());
+			const rows = Array.isArray(body) ? body : (body?.items || []);
+			formLookups[key] = pickLookupOptions(rows, valueKey, labelKeys, codeKey);
+		} catch {
+			formLookups[key] = [];
+		}
+	}
+}
+
+/** LLM 抽取到中文名/编码时，归一化为 WMS 真实 ID 或编码 */
+function normalizeLookupValue(field: FormFieldDef, value: any): any {
+	if (value === undefined || value === null || value === '') return value;
+	const opts = formLookups[field.lookup || ''] || [];
+	if (opts.length) {
+		const text = String(value);
+		const hit = opts.find(
+			(o) => String(o.value) === text
+				|| o.label === text
+				|| (o.code && o.code === text)
+				|| o.label.startsWith(`${text}（`)
+				|| o.label.includes(`（${text}）`),
+		);
+		if (hit) return hit.value;
+	}
+	if (['warehouse', 'zone', 'category'].includes(field.lookup || '') && /^\d+$/.test(String(value))) {
+		return Number(value);
+	}
+	return value;
+}
+
+function makeDetailRow(field: FormFieldDef): Record<string, any> {
+	const row: Record<string, any> = {};
+	for (const sub of field.item_fields || []) {
+		row[sub.key] = sub.default ?? '';
+	}
+	return row;
+}
+
+/** 明细行始终至少保留一行，供表单编辑 */
+function formDetailRows(field: FormFieldDef): Array<Record<string, any>> {
+	const current = formValues[field.key];
+	if (!Array.isArray(current)) {
+		formValues[field.key] = [makeDetailRow(field)];
+		return formValues[field.key];
+	}
+	if (!current.length) current.push(makeDetailRow(field));
+	return current;
+}
+
+function addFormDetail(field: FormFieldDef) {
+	formValues[field.key] = formDetailRows(field).concat(makeDetailRow(field));
+}
+
+function removeFormDetail(field: FormFieldDef, index: number) {
+	const rows = formValues[field.key];
+	if (!Array.isArray(rows)) return;
+	rows.splice(index, 1);
+	if (!rows.length) rows.push(makeDetailRow(field));
+}
+
+/** 把后端草稿灌进可编辑表单；默认值、已收集值、明细都在这里落地 */
+function applyFormState(state: FormState) {
+	formState.value = state;
+	Object.keys(formValues).forEach((k) => delete formValues[k]);
+	for (const field of state.fields || []) {
+		if (field.type === 'detail_list') {
+			const raw = state.values?.[field.key];
+			const rows = Array.isArray(raw) && raw.length
+				? raw.map((r: any) => ({ ...makeDetailRow(field), ...r }))
+				: [makeDetailRow(field)];
+			for (const row of rows) {
+				for (const sub of field.item_fields || []) {
+					if (sub.type === 'lookup' && row[sub.key] !== undefined) {
+						row[sub.key] = normalizeLookupValue(sub, row[sub.key]);
+					}
+				}
+			}
+			formValues[field.key] = rows;
+			continue;
+		}
+		let value = state.values?.[field.key] !== undefined ? state.values[field.key] : field.default;
+		if (field.type === 'lookup') value = normalizeLookupValue(field, value);
+		// LLM 可能抽出"库内移库"这类中文标签，提交前必须还原成后端枚举码
+		if (field.type === 'enum' && field.options && typeof value === 'string' && !(value in field.options)) {
+			const entry = Object.entries(field.options).find(([, label]) => label === value);
+			if (entry) value = /^\d+$/.test(entry[0]) ? Number(entry[0]) : entry[0];
+		}
+		if (field.type === 'bool' && typeof value === 'string') value = value === 'true' || value === '是' || value === '需要';
+		formValues[field.key] = value ?? (field.type === 'number' ? undefined : '');
+	}
+}
+
+/** 推进一轮对话：追问缺失必填项；收齐则弹表单预览 */
+async function sendFormMessage(text: string) {
+	if (FORM_CANCEL_RE.test(text)) {
+		resetFormSession();
+		messages.value.push(
+			{ id: seq++, role: 'user', text, toolCalls: [], time: nowTime() },
+			{ id: seq++, role: 'assistant', text: '好的，已取消本次填表。您也可以直接问我库存或看建议。', toolCalls: [], time: nowTime() },
+		);
+		inputText.value = '';
+		scrollToBottom();
+		return;
+	}
+	messages.value.push({ id: seq++, role: 'user', text, toolCalls: [], time: nowTime() });
+	const aiMsg: ChatMessage = { id: seq++, role: 'assistant', text: '', toolCalls: [], time: nowTime(), pending: true };
+	messages.value.push(aiMsg);
+	inputText.value = '';
+	sending.value = true;
+	scrollToBottom();
+	try {
+		await loadFormLookups();
+		const res = await aiApi.formChat({ message: text, session_id: formSessionId.value });
+		const state = res.data as FormState;
+		formSessionId.value = state?.session_id || formSessionId.value;
+		aiMsg.text = state?.answer || '我已经记下了，请继续补充信息。';
+		aiMsg.pending = false;
+		if (state?.ready) {
+			applyFormState(state);
+			formPreviewVisible.value = true;
+		}
+	} catch (e: any) {
+		aiMsg.pending = false;
+		aiMsg.error = true;
+		aiMsg.text = friendlyError(e, '填表服务暂时不可用，请稍后重试');
+	} finally {
+		sending.value = false;
+		scrollToBottom();
+	}
+}
+
+function cancelFormFromDialog() {
+	resetFormSession();
+	messages.value.push({
+		id: seq++, role: 'assistant',
+		text: '已取消本次填表，之前填写的内容不会提交。需要重新开始的话，直接告诉我「新建入库单」即可。',
+		toolCalls: [], time: nowTime(),
+	});
+	scrollToBottom();
+}
+
+/** 提交前用确定性代码校验必填项，不依赖 LLM */
+function validateFormValues(): string {
+	const state = formState.value;
+	if (!state) return '表单数据未就绪';
+	for (const field of state.fields || []) {
+		const value = formValues[field.key];
+		if (field.type === 'detail_list') {
+			if (field.required && (!Array.isArray(value) || !value.length)) return `请至少填写一条${field.label}`;
+			for (const sub of field.item_fields || []) {
+				if (!sub.required) continue;
+				for (const row of (value || []) as Array<Record<string, any>>) {
+					const v = row[sub.key];
+					if (v === undefined || v === null || String(v).trim() === '') return `请填写${field.label}中的${sub.label}`;
+				}
+			}
+			continue;
+		}
+		if (!field.required) continue;
+		if (value === undefined || value === null || String(value).trim() === '') return `请填写${field.label}`;
+	}
+	return '';
+}
+
+/** 人工点确认后才用已登录 token 调 WMS add 接口；AI 服务全程不写库 */
+async function confirmFormSubmit() {
+	const state = formState.value;
+	if (!state || formSubmitting.value) return;
+	const invalid = validateFormValues();
+	if (invalid) {
+		ElMessage.warning(invalid);
+		return;
+	}
+	const endpoint = (WMS_ENDPOINTS as Record<string, any>)[state.wms_api || ''];
+	if (!endpoint) {
+		ElMessage.error(`接口契约未配置 ${state.wms_api}，请检查 form_definitions.yaml`);
+		return;
+	}
+	formSubmitting.value = true;
+	try {
+		const payload: Record<string, any> = {};
+		for (const field of state.fields || []) {
+			if (field.type === 'detail_list') {
+				payload[field.key] = ((formValues[field.key] || []) as Array<Record<string, any>>).map((row) => {
+					const item: Record<string, any> = {};
+					for (const sub of field.item_fields || []) {
+						const v = row[sub.key];
+						if (v !== undefined && v !== null && String(v).trim() !== '') item[sub.key] = v;
+					}
+					return item;
+				});
+			} else {
+				const v = formValues[field.key];
+				if (v !== undefined && v !== null && String(v).trim() !== '') payload[field.key] = v;
+			}
+		}
+		const result = wmsPayload(await request.post(endpoint.path, payload));
+		// WMS Add 返回可能是单据 ID、单号字符串，或含 id/orderNo 的对象
+		const id = (typeof result === 'string' || typeof result === 'number')
+			? result
+			: (result?.id ?? result?.Id ?? result?.orderId ?? result?.orderNo ?? result?.OrderNo ?? '');
+		messages.value.push({
+			id: seq++, role: 'assistant',
+			text: `${state.title}已提交，业务系统返回${id ? `单据编号 ${id}` : '创建成功'}。如需继续填写下一张，请直接告诉我。`,
+			toolCalls: [], time: nowTime(),
+		});
+		formPreviewVisible.value = false;
+		resetFormSession();
+		scrollToBottom();
+		void loadSuggestions(true);
+	} catch (e: any) {
+		ElMessage.error(wmsErrorText(e) || '提交失败，请核对后重试');
+	} finally {
+		formSubmitting.value = false;
+	}
+}
+
 async function sendMessage(preset?: string) {
 	const text = (preset ?? inputText.value).trim();
 	if (!text || sending.value) return;
 	if (healthState.value === 'offline') {
 		ElMessage.warning('AI 服务当前离线，请确认 8100 服务已启动后再提问');
+		return;
+	}
+	// 对话式填表分流：在填表会话中、或用户明确说要填某张表单时，走 /form/chat
+	const inFormSession = Boolean(formSessionId.value);
+	if (inFormSession || FORM_HINT_RE.test(text)) {
+		await sendFormMessage(text);
 		return;
 	}
 	const userMsg: ChatMessage = { id: seq++, role: 'user', text, toolCalls: [], time: nowTime() };
@@ -641,6 +1030,8 @@ function onEnter(e: KeyboardEvent) {
 function clearChat() {
 	if (sending.value) return;
 	messages.value = [welcome()];
+	// 填表会话属于对话上下文：清空对话必须一起清掉，否则下一句会被误当成续填
+	resetFormSession();
 }
 
 /** 弹窗顶栏的“清空对话”按钮通过 mitt 触发，仅弹窗模式响应 */
@@ -695,7 +1086,9 @@ function humanizeAnswer(text: string, toolCalls: AiToolCall[]): string {
 	// 兜底：仅当后端回答含技术字段堆叠时，才用工具结果生成简洁中文结论
 	const conclusion = conclusionFromTools(toolCalls);
 	if (conclusion) return conclusion;
-	return looksTechnical ? sanitizeText(raw) : raw;
+	// 建议类回答：清洗 LLM 从工具 JSON 搬出的英文状态值/仓库编码，客户只看中文
+	const cleaned = humanizeFreeText(raw, warehouseNamesFromTools(toolCalls));
+	return looksTechnical ? sanitizeText(cleaned) : cleaned;
 }
 
 /**
@@ -3085,6 +3478,75 @@ onBeforeUnmount(() => {
 	font-size: 9.5px;
 	color: var(--text-mute);
 	word-break: break-all;
+}
+
+/* ===== 对话式填表：可编辑预览弹窗 ===== */
+:global(.copilot__form-dialog.el-dialog) {
+	background: #0b1826;
+	border: 1px solid rgba(122, 182, 232, 0.22);
+	border-radius: 12px;
+}
+:global(.copilot__form-dialog .el-dialog__header) {
+	margin-right: 0;
+	padding: 15px 20px 10px;
+	border-bottom: 1px solid rgba(122, 182, 232, 0.14);
+}
+:global(.copilot__form-dialog .el-dialog__title) {
+	color: #d8f2ff;
+	font-size: 15px;
+	font-weight: 600;
+	letter-spacing: 0.4px;
+}
+:global(.copilot__form-dialog .el-dialog__body) {
+	padding: 14px 20px 6px;
+}
+:global(.copilot__form-dialog .el-dialog__footer) {
+	padding: 10px 20px 18px;
+	border-top: 1px solid rgba(122, 182, 232, 0.12);
+}
+.copilot__form-tip {
+	margin-bottom: 14px;
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: rgba(97, 215, 255, 0.07);
+	border: 1px solid rgba(97, 215, 255, 0.18);
+	color: #9fd8f5;
+	font-size: 11.5px;
+	line-height: 1.6;
+}
+.copilot__form-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px 16px;
+	max-height: 52vh;
+	overflow-y: auto;
+	padding: 2px 4px 2px 0;
+}
+.copilot__form-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+	&.is-full { grid-column: 1 / -1; }
+	> label {
+		color: #a8cee8;
+		font-size: 11.5px;
+		font-weight: 500;
+	}
+}
+.copilot__form-req {
+	margin-left: 2px;
+	color: #ff8080;
+}
+.copilot__form-detail-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+.copilot__form-detail-input {
+	flex: 1;
+	min-width: 0;
 }
 
 @media (max-width: 1180px) {

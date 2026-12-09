@@ -470,6 +470,107 @@ def _render_stock_movements(
     return lines
 
 
+# ---- 展示层"值"中文化（config/display_values.yaml 唯一真源）----
+_DISPLAY_VALUES_PATH = _PROJECT_ROOT / "config" / "display_values.yaml"
+_DISPLAY_VALUES_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+
+# 代码不可用时仍能跑的兜底（正常以 YAML 为准）
+_FALLBACK_DISPLAY_VALUES: dict[str, Any] = {
+    "value_labels": {
+        "location_unavailable": "库位坐标不可用", "location_available": "库位坐标可用",
+        "no_location": "无可用库位", "partial_data": "数据不完整", "no_data": "无数据",
+        "available": "可用", "unavailable": "不可用",
+    },
+    "strip_warning_prefix": ["location_unavailable", "location_available", "no_location"],
+    "warehouse_codes": {"ck1": "仓库1", "ck2": "仓库2"},
+}
+
+
+def _load_display_values() -> dict[str, Any]:
+    """按 mtime+size 缓存加载；失败回退常量（配置不可用不影响回答生成）。"""
+    key = str(_DISPLAY_VALUES_PATH)
+    try:
+        stat = _DISPLAY_VALUES_PATH.stat()
+    except OSError:
+        with _LABELS_LOCK:
+            _DISPLAY_VALUES_CACHE.pop(key, None)
+        return _FALLBACK_DISPLAY_VALUES
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    with _LABELS_LOCK:
+        cached = _DISPLAY_VALUES_CACHE.get(key)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+    try:
+        raw = _DISPLAY_VALUES_PATH.read_text(encoding="utf-8")
+        data = yaml.safe_load(raw) if yaml is not None else None
+    except Exception as exc:
+        _logger.warning("展示值配置加载失败，使用兜底: %s (%s)", _DISPLAY_VALUES_PATH, exc)
+        return _FALLBACK_DISPLAY_VALUES
+    if not isinstance(data, dict):
+        return _FALLBACK_DISPLAY_VALUES
+    with _LABELS_LOCK:
+        _DISPLAY_VALUES_CACHE[key] = (stamp, data)
+    return data
+
+
+def _warehouse_names_from_executed(executed: list[dict[str, Any]]) -> dict[str, str]:
+    """从工具结果动态收集 warehouse_code -> warehouse_name，优先于静态映射。"""
+    mapping: dict[str, str] = {}
+    for call in executed:
+        result = call.get("result") if isinstance(call, dict) else None
+        data = result.get("data") if isinstance(result, dict) else None
+        rows = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            code = row.get("warehouse_code")
+            name = row.get("warehouse_name")
+            if code and name and str(code) != str(name):
+                mapping[str(code).strip()] = str(name).strip()
+    return mapping
+
+
+def humanize_technical_values(
+    text: str, executed: list[dict[str, Any]] | None = None
+) -> str:
+    """把 LLM 归纳回答里残留的英文状态值/仓库编码换成中文，数字不动。
+
+    只处理三类：
+    1) 仓库编码 ck1/ck2 -> 仓库名（动态映射优先，静态兜底）；
+    2) warning 前缀 "location_unavailable: 中文解释" -> 只留中文解释；
+    3) 独立的英文枚举状态词 -> 中文（词边界，避免误伤业务单号/编码）。
+    业务单号（AI-ORD-001 等）、数字、库位编码一律不动。
+    """
+    cfg = _load_display_values()
+    value_labels = dict(cfg.get("value_labels") or {})
+    strip_prefixes = list(cfg.get("strip_warning_prefix") or [])
+    wh_map = dict(cfg.get("warehouse_codes") or {})
+    if executed:
+        wh_map = {**wh_map, **_warehouse_names_from_executed(executed)}
+
+    out = str(text or "")
+
+    # 1) 仓库编码：加词边界，只替换独立编码，且后面可跟空格/中文/标点
+    for code, name in wh_map.items():
+        if not code or not name:
+            continue
+        out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(code)}(?![A-Za-z0-9_])", str(name), out)
+
+    # 2) warning 技术前缀：去掉 "xxx: " 只留中文解释
+    for prefix in strip_prefixes:
+        out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(prefix)}\s*[:：]\s*", "", out)
+
+    # 3) 独立英文枚举状态词（词边界，大小写不敏感），业务单号不受影响。
+    #    长的枚举值优先替换（如 location_unavailable 先于 available），避免子串误伤。
+    for en in sorted(value_labels, key=len, reverse=True):
+        zh = value_labels[en]
+        if not en:
+            continue
+        out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(en)}(?![A-Za-z0-9_])", str(zh), out, flags=re.IGNORECASE)
+
+    return out
+
+
 def render_query_answer(
     executed: list[dict[str, Any]], adapter: str | None = None
 ) -> str | None:

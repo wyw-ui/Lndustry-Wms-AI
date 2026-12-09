@@ -12,6 +12,7 @@ from .intent_router import resolve_intent
 from .ollama_client import OllamaClient, message_content
 from .render import (
     has_hallucinated_number,
+    humanize_technical_values,
     render_executed_fallback,
     render_query_answer,
 )
@@ -31,7 +32,7 @@ SYSTEM_PROMPT = (
     "本服务固定使用原生工具调用，不得用文字推测代替工具结果。"
     "回答用中文，简洁列出关键数字与建议；所有算法建议必须注明是只读草稿、需人工确认。"
     "引用订单号、物料编码、库位编码、数字时必须逐字照抄工具返回值，不得改写或缩写。"
-    "若工具结果带 warning（如 location_unavailable、样本不足、锚点假设），必须原样提示用户。"
+    "若工具结果带 warning，必须用中文转述提示用户（如 location_unavailable 说成'库位坐标不可用'），不要输出英文技术值。"
     "工具返回的带 unit 字段必须原样读出单位，不得自行换算或改写。"
     "不要提及数据库、表名、字段名或任何技术细节。"
 )
@@ -196,4 +197,7 @@ class Orchestrator:
         # 发现白名单外数字时不让 LLM 二次修正（会再幻觉），直接返回工具结果原文。
         if has_hallucinated_number(answer, executed):
             answer = render_executed_fallback(executed)
+        # 展示层中文化：把 LLM 从工具 JSON 搬出的英文状态值/仓库编码换成中文。
+        # 放在数字白名单校验之后，确保不引入白名单外的"数字"（如 ck1 -> 仓库1 的 1）。
+        answer = humanize_technical_values(answer, executed)
         return {"answer": answer, "tool_calls": executed, "mode": "native"}

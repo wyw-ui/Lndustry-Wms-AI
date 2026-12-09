@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from .adapters.sql_adapter import SqlAdapter
 from .agent.llm_client import create_llm_client
 from .agent.orchestrator import Orchestrator
+from .agent import form_filler
 from .audit.config import load_audit_schema, load_execution_config
 from .audit.executor import build_executor
 from .audit.state import AuditConflict, AuditNotFound
@@ -61,6 +62,9 @@ async def lifespan(app: FastAPI):
     app.state.client = client
     app.state.orchestrator = Orchestrator(client, registry, settings.agent_mode)
 
+    # 对话式填表会话（内存态，TTl 清理；服务重启即失效，不落库）
+    app.state.form_sessions: dict[str, dict[str, Any]] = {}
+
     # 审计接线失败不应让问答服务整体起不来；端点通过 503 明确暴露。
     app.state.audit_error = None
     try:
@@ -101,6 +105,12 @@ app.add_middleware(
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, description="自然语言问题")
+
+
+class FormChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, description="用户这句话")
+    session_id: str = Field("", description="填表会话ID；空表示新会话")
+    form_key: str = Field("", description="指定表单key；空则由意图识别自动判断")
 
 
 class ApproveRequest(BaseModel):
@@ -312,6 +322,50 @@ async def chat(request: ChatRequest) -> dict[str, Any]:
     if audit_error:
         response["audit_error"] = audit_error
     return response
+
+
+@app.get("/forms")
+async def list_forms() -> dict[str, Any]:
+    """可对话式填写的表单清单。"""
+    forms = form_filler.list_forms()
+    return {"forms": forms, "confirm_mode": "preview_only"}
+
+
+@app.post("/form/chat")
+async def form_chat(request: FormChatRequest) -> dict[str, Any]:
+    """对话式填表：识别意图 -> 抽字段 -> 追问缺失 -> 字段齐了返回预览数据。
+
+    AI 服务只产出表单草稿与预览，不写库；写入由前端用已登录 token 调 WMS add 接口。
+    """
+    client: Any = app.state.client
+    sessions: dict[str, dict[str, Any]] = app.state.form_sessions
+    sid = request.session_id.strip() or f"form-{int(time.time() * 1000)}-{os.getpid()}"
+
+    session = sessions.get(sid)
+    if session is None:
+        form_key = request.form_key.strip()
+        if not form_key:
+            form_key = await form_filler.detect_form(request.message, client) or ""
+        if not form_key:
+            return {
+                "session_id": sid, "form": None,
+                "answer": "我理解您想填一张表单，但没识别到是哪一张。请明确说要填什么，例如【新建入库单】。",
+            }
+        session = {"form_key": form_key, "collected": {}}
+        sessions[sid] = session
+
+    form_key = session["form_key"]
+    # 从用户这句话抽取字段并合并（只抽取用户明确给出的）
+    extracted = await form_filler.extract_fields(form_key, request.message, client)
+    if extracted:
+        session["collected"].update({k: v for k, v in extracted.items() if v not in (None, "")})
+
+    state = form_filler.build_form_state(form_key, session["collected"])
+    state["session_id"] = sid
+    state["answer"] = state.get("question") or (
+        f"{state.get('title', '')}信息已收集齐全，请在表单中核对后点击确认。"
+    )
+    return state
 
 
 @app.get("/tools")

@@ -114,6 +114,28 @@ export function valueText(v: any): string {
 	return VALUE_LABELS[s] || s;
 }
 
+/** 整段自由文本里残留的英文技术值/仓库码 → 中文（数字、业务单号不动） */
+export function humanizeFreeText(text: string, warehouseNames: Record<string, string> = {}): string {
+	let out = String(text ?? '');
+	// 仓库编码：动态映射优先，静态兜底 ck1/ck2
+	const wh = { ck1: '仓库1', ck2: '仓库2', ...warehouseNames };
+	for (const [code, name] of Object.entries(wh)) {
+		if (!code || !name) continue;
+		out = out.replace(new RegExp(`(?<![A-Za-z0-9_])${code}(?![A-Za-z0-9_])`, 'g'), name);
+	}
+	// warning 前缀 "location_unavailable: 中文解释" -> 只留中文解释
+	out = out.replace(/(?<![A-Za-z0-9_])(location_unavailable|location_available|no_location)\s*[:：]\s*/gi, '');
+	// 独立英文枚举值 -> 中文（长的先替换，避免 available 子串误伤 unavailable）
+	const keys = Object.keys(VALUE_LABELS).sort((a, b) => b.length - a.length);
+	for (const k of keys) {
+		out = out.replace(
+			new RegExp(`(?<![A-Za-z0-9_])${k}(?![A-Za-z0-9_])`, 'gi'),
+			VALUE_LABELS[k],
+		);
+	}
+	return out;
+}
+
 /** 值格式化：数组/对象转简洁中文，布尔转是/否，null 转 — */
 export function displayValue(v: any): string {
 	if (v === null || v === undefined || v === '') return '—';

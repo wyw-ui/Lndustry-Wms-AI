@@ -50,6 +50,27 @@
             "3D 立体库 AI 浮窗"
           ]
         },
+        "forms.list": {
+          "path": "/forms",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "对话式可填表单清单"
+        },
+        "form.chat": {
+          "path": "/form/chat",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write-preview",
+          "caller": [
+            "Web/src/api/wms/ai.ts",
+            "Web/src/views/wms/aiCopilot/index.vue"
+          ],
+          "description": "对话式填表：抽字段/追问/预览，不写库"
+        },
         "suggestions.list": {
           "path": "/suggestions",
           "method": "GET",

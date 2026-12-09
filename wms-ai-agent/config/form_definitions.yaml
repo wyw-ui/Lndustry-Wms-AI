@@ -1,0 +1,255 @@
+# 对话式表单定义（唯一真源）
+#
+# 用途：用户说"我要建一张入库单"，Agent 逐字段追问，收齐后返回结构化表单，
+#       前端弹出可编辑预览，用户点确认后才调用 WMS 的 add 接口写入。
+#
+# 设计原则：
+# - AI 服务只负责"收集 + 校验 + 生成预览"，绝不代理写库（写仍走前端已登录 token）；
+# - 每个字段声明 required / 中文 label / 类型 / 校验，LLM 只做抽取，不做算术；
+# - 外键类字段（仓库/物料）用 lookup 声明选项来源，前端下拉展示中文名。
+# - 新增表单：复制一段即可，无需改 Python/前端代码。
+
+settings:
+  # 一次追问最多列几个缺失字段（太多会让用户烦）
+  max_missing_per_turn: 3
+  # 确认方式：preview_only = 只弹预览，人工确认后才提交
+  confirm_mode: preview_only
+
+# 可填写的表单
+forms:
+  inbound_order:
+    title: 入库单
+    intent_hints:
+      - 我要建入库单
+      - 新增入库单
+      - 填一张入库单
+      - 我要入库
+      - 登记一笔入库
+    wms_api: wmsInboundOrder.add
+    fields:
+      - key: WarehouseId
+        label: 收货仓库
+        type: lookup
+        lookup: warehouse
+        required: true
+        prompt: 请告诉我要入库到哪个仓库？
+      - key: Type
+        label: 入库类型
+        type: enum
+        options: { "1": 采购入库, "2": 退货入库, "3": 调拨入库, "4": 归还入库, "5": 生产入库, "6": 其他入库 }
+        default: "1"
+        required: true
+      - key: MerchantName
+        label: 来源方
+        type: text
+        required: false
+        prompt: 来源方/供应商是谁？（可选）
+      - key: NeedQc
+        label: 是否需要质检
+        type: bool
+        default: true
+        required: false
+      - key: Remark
+        label: 备注
+        type: text
+        required: false
+      - key: Details
+        label: 入库明细
+        type: detail_list
+        required: true
+        prompt: 请提供入库物料明细（物料、数量），可以说"物料AI-BATTERY-01 100个"
+        item_fields:
+          # 后端 WmsInboundOrderDetail 存的是 SkuId，不是 SkuCode；
+          # 用户说编码时由前端 lookup 映射成真实物料 ID 再提交。
+          - { key: SkuId, label: 物料, type: lookup, lookup: sku, required: true }
+          - { key: ExpectQty, label: 应收数量, type: number, required: true }
+          - { key: BatchNo, label: 批次号, type: text, required: false }
+
+  outbound_order:
+    title: 出库单
+    intent_hints:
+      - 我要建出库单
+      - 新增出库单
+      - 填一张出库单
+      - 我要出库
+      - 登记一笔出库
+    wms_api: wmsOutboundOrder.add
+    fields:
+      - key: WarehouseId
+        label: 出库仓库
+        type: lookup
+        lookup: warehouse
+        required: true
+        prompt: 请告诉我要从哪个仓库出库？
+      - key: Type
+        label: 出库类型
+        type: enum
+        options: { "1": 销售出库, "2": 退货出库, "3": 调拨出库, "4": 领料出库, "5": 其他出库 }
+        default: "1"
+        required: true
+      - key: MerchantName
+        label: 收货方
+        type: text
+        required: false
+      - key: Address
+        label: 收货地址
+        type: text
+        required: false
+      - key: Priority
+        label: 优先级
+        type: enum
+        options: { "1": 高, "2": 中, "3": 低 }
+        default: "2"
+        required: false
+      - key: PlanTime
+        label: 计划出库时间
+        type: datetime
+        required: false
+      - key: Remark
+        label: 备注
+        type: text
+        required: false
+      - key: Details
+        label: 出库明细
+        type: detail_list
+        required: true
+        prompt: 请提供出库物料明细（物料、数量）
+        item_fields:
+          # 后端 WmsOutboundOrderDetail 同样存 SkuId
+          - { key: SkuId, label: 物料, type: lookup, lookup: sku, required: true }
+          - { key: ExpectQty, label: 应收数量, type: number, required: true }
+
+  stock_transfer:
+    title: 移库订单
+    intent_hints:
+      - 我要移库
+      - 新建移库单
+      - 仓库之间调货
+      - 填移库订单
+    wms_api: wmsMovement.add
+    # 真实后端 wmsMovement.add 只接收 {type, warehouseId, remark, details:[{locationId,targetLocationId}]}
+    # 库位决定物料/托盘，表单不编造 skuId / qty。
+    fields:
+      - key: WarehouseId
+        label: 所在仓库
+        type: lookup
+        lookup: warehouse
+        required: true
+        prompt: 请告诉我是哪个仓库内的移库？
+      - key: Type
+        label: 移库类型
+        type: enum
+        options: { "1": 库内移库 }
+        default: "1"
+        required: true
+      - key: Remark
+        label: 备注
+        type: text
+        required: false
+      - key: Details
+        label: 移库明细
+        type: detail_list
+        required: true
+        prompt: 请提供源库位和目标库位，例如"从AI-LOC-01移到AI-LOC-03"
+        item_fields:
+          - { key: LocationId, label: 源库位, type: lookup, lookup: location, required: true }
+          - { key: TargetLocationId, label: 目标库位, type: lookup, lookup: location, required: true }
+
+  item_sku:
+    title: 物料档案
+    intent_hints:
+      - 我要建物料
+      - 新增物料档案
+      - 填一个物料
+      - 新建物料
+    wms_api: wmsItemSku.add
+    fields:
+      - key: Code
+        label: 物料编码
+        type: text
+        required: true
+        prompt: 请提供物料编码？
+      - key: Name
+        label: 物料名称
+        type: text
+        required: true
+        prompt: 请提供物料名称？
+      - key: CategoryId
+        label: 物料分类
+        type: lookup
+        lookup: category
+        required: true
+        prompt: 请选择物料分类？
+      - key: Unit
+        label: 单位
+        type: text
+        default: 个
+        required: false
+      - key: Spec
+        label: 规格型号
+        type: text
+        required: false
+      - key: Barcode
+        label: 条码
+        type: text
+        required: false
+      - key: Price
+        label: 参考单价
+        type: number
+        required: false
+      - key: Remark
+        label: 备注
+        type: text
+        required: false
+
+  warehouse:
+    title: 仓库档案
+    intent_hints:
+      - 我要建仓库
+      - 新增仓库
+      - 填一个仓库
+    wms_api: wmsWarehouse.add
+    fields:
+      - key: Name
+        label: 仓库名称
+        type: text
+        required: true
+        prompt: 请提供仓库名称？
+      - key: Code
+        label: 仓库编码
+        type: text
+        required: true
+        prompt: 请提供仓库编码？
+      - key: Remark
+        label: 备注
+        type: text
+        required: false
+
+  location:
+    title: 库位档案
+    intent_hints:
+      - 我要建库位
+      - 新增库位
+      - 填一个库位
+    wms_api: wmsLocation.add
+    fields:
+      - key: Code
+        label: 库位编码
+        type: text
+        required: true
+        prompt: 请提供库位编码？
+      - key: WarehouseId
+        label: 所属仓库
+        type: lookup
+        lookup: warehouse
+        required: true
+        prompt: 库位属于哪个仓库？
+      - key: ZoneId
+        label: 所属库区
+        type: lookup
+        lookup: zone
+        required: false
+      - key: Remark
+        label: 备注
+        type: text
+        required: false

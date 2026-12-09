@@ -51,6 +51,34 @@ export interface AiChatResponse {
 	suggestions?: any[];
 }
 
+/** 对话式表单字段定义 */
+export interface FormFieldDef {
+	key: string;
+	label: string;
+	type: 'text' | 'number' | 'bool' | 'enum' | 'lookup' | 'datetime' | 'detail_list';
+	required?: boolean;
+	default?: any;
+	options?: Record<string, string>;
+	lookup?: string;
+	prompt?: string;
+	item_fields?: FormFieldDef[];
+}
+
+/** 对话式表单会话状态 */
+export interface FormState {
+	session_id: string;
+	form_key: string;
+	title: string;
+	wms_api: string;
+	confirm_mode: string;
+	fields: FormFieldDef[];
+	values: Record<string, any>;
+	missing: Array<{ key: string; label: string; prompt: string; type: string }>;
+	ready: boolean;
+	question: string;
+	answer: string;
+}
+
 /** /tools 响应中的单个工具 */
 export interface AiToolMeta {
 	name: string;
@@ -76,6 +104,11 @@ const aiApi = {
 	tools: () => aiHttp.get<{ tools: AiToolMeta[] }>(AI_ENDPOINTS.tools.path),
 	/** 自然语言对话：查库存 / 要建议，核心入口 */
 	chat: (message: string) => aiHttp.post<AiChatResponse>(AI_ENDPOINTS.chat.path, { message }),
+	/** 可对话式填写的表单清单 */
+	forms: () => aiHttp.get<{ forms: Array<{ key: string; title: string; hints: string[] }>; confirm_mode: string }>(AI_ENDPOINTS['forms.list'].path),
+	/** 对话式填表：推进会话（抽字段/追问/预览） */
+	formChat: (payload: { message: string; session_id?: string; form_key?: string }) =>
+		aiHttp.post<FormState>(AI_ENDPOINTS['form.chat'].path, payload),
 	/** 建议列表 */
 	suggestions: (params?: { status?: string; limit?: number }) => aiHttp.get<{ items: AiSuggestion[] }>(AI_ENDPOINTS['suggestions.list'].path, { params }),
 	/** 单条建议详情 */

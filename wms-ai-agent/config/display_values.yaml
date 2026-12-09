@@ -1,0 +1,45 @@
+# 展示层"值"中文映射（与 field_labels.yaml 的"键"映射配套）
+#
+# 背景：14B 在归纳建议类回答时，会把工具 JSON 里的英文状态值/编码原样搬进中文回答，
+# 例如 location_unavailable、available、ck1，客户看不懂。这里集中配置成中文。
+#
+# 原则：
+# - 只映射"枚举状态值/技术代号"，不映射业务单号（订单号、库位编码需逐字保留）；
+# - 映射在 orchestrator 返回前统一执行，不依赖 prompt 自觉；
+# - 改本文件无需重启逻辑（render.py 按 mtime 缓存重载）。
+
+value_labels:
+  # 库位/容量状态
+  location_unavailable: 库位坐标不可用
+  location_available: 库位坐标可用
+  no_location: 无可用库位
+  partial_data: 数据不完整
+  no_data: 无数据
+  available: 可用
+  unavailable: 不可用
+
+  # 风险/严重度（工具内部英文值）
+  high: 高
+  medium: 中
+  low: 低
+
+  # 策略/算法代号（仅当作为独立词出现时替换）
+  nearest: 最近邻
+  s_shape: S形
+  return: 折返
+  coi: 周转率
+  affinity: 关联度
+  savings: 节约法
+  seed: 种子法
+
+# warning 里"技术值: 中文解释"的前缀，去掉技术值只留中文解释
+# 例：location_unavailable: 拣货库位缺失或坐标不可用 → 拣货库位缺失或坐标不可用
+strip_warning_prefix:
+  - location_unavailable
+  - location_available
+  - no_location
+
+# 仓库编码 -> 中文名（兜底；优先从工具结果里的 warehouse_name 动态取）
+warehouse_codes:
+  ck1: 仓库1
+  ck2: 仓库2
