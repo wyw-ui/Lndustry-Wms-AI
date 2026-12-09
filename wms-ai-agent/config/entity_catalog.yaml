@@ -1,0 +1,578 @@
+settings:
+  max_rows_default: 50
+  max_rows_cap: 200
+entities:
+  warehouse:
+    table: wms_warehouse
+    id_field: id
+    search_fields:
+    - code
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: code
+      label: 编码
+    - column: name
+      label: 名称
+    - column: type
+      label: 类型
+    - column: address
+      label: 地址
+    - column: status
+      label: 状态
+  zone:
+    table: wms_zone
+    id_field: id
+    search_fields:
+    - code
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: code
+      label: 编码
+    - column: name
+      label: 名称
+    - column: type
+      label: 类型
+    - column: warehouse_id
+      label: 所属仓库
+  aisle:
+    table: wms_aisle
+    id_field: id
+    search_fields:
+    - code
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: code
+      label: 编码
+    - column: name
+      label: 名称
+    - column: warehouse_id
+      label: 所属仓库
+    - column: row_no
+      label: 排号
+    - column: col_no
+      label: 列号
+    - column: status
+      label: 状态
+  location:
+    table: wms_location
+    id_field: id
+    search_fields:
+    - code
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: code
+      label: 编码
+    - column: name
+      label: 名称
+    - column: warehouse_id
+      label: 所属仓库
+    - column: zone_id
+      label: 库区
+    - column: aisle_id
+      label: 巷道
+    - column: status
+      label: 状态
+  container:
+    table: wms_container
+    id_field: id
+    search_fields:
+    - code
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: code
+      label: 编码
+    - column: name
+      label: 名称
+    - column: container_type
+      label: 容器类型
+    - column: warehouse_id
+      label: 所属仓库
+    - column: status
+      label: 状态
+  container_content:
+    table: wms_container_content
+    id_field: id
+    search_fields:
+    - source_order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: container_id
+      label: 容器
+    - column: sku_id
+      label: 物料
+    - column: batch_id
+      label: 批次
+    - column: quantity
+      label: 数量
+    - column: locked_quantity
+      label: 锁定量
+  item_sku:
+    table: wms_item_sku
+    id_field: id
+    search_fields:
+    - code
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: code
+      label: 编码
+    - column: name
+      label: 名称
+    - column: spec
+      label: 规格
+    - column: unit
+      label: 单位
+    - column: brand_id
+      label: 品牌
+    - column: category_id
+      label: 物料分类
+    - column: status
+      label: 状态
+  item_category:
+    table: wms_item_category
+    title: 物料分类
+    id_field: id
+    search_fields:
+    - code
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: code
+      label: 编码
+    - column: name
+      label: 名称
+    - column: level
+      label: 层级
+    - column: parent_id
+      label: 上级分类
+  brand:
+    table: wms_brand
+    id_field: id
+    search_fields:
+    - code
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: code
+      label: 编码
+    - column: name
+      label: 名称
+    - column: order_no
+      label: 排序
+    - column: status
+      label: 状态
+  merchant:
+    table: wms_merchant
+    id_field: id
+    search_fields:
+    - code
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: code
+      label: 编码
+    - column: name
+      label: 名称
+    - column: type
+      label: 类型
+    - column: contact_name
+      label: 联系人
+    - column: contact_phone
+      label: 联系电话
+  batch:
+    table: wms_batch
+    id_field: id
+    search_fields:
+    - batch_no
+    fields:
+    - column: id
+      label: 编号
+    - column: batch_no
+      label: 批次号
+    - column: sku_id
+      label: 物料
+    - column: warehouse_id
+      label: 仓库
+    - column: inbound_date
+      label: 入库日期
+    - column: expiry_date
+      label: 到期日期
+  device:
+    table: wms_device
+    id_field: id
+    search_fields:
+    - device_code
+    - device_name
+    fields:
+    - column: id
+      label: 编号
+    - column: device_code
+      label: 编码
+    - column: device_name
+      label: 名称
+    - column: device_type
+      label: 类型
+    - column: warehouse_id
+      label: 所属仓库
+    - column: status
+      label: 状态
+    - column: next_maintain_time
+      label: 下次维护
+  strategy:
+    table: wms_strategy
+    id_field: id
+    search_fields:
+    - strategy_code
+    - strategy_name
+    fields:
+    - column: id
+      label: 编号
+    - column: strategy_code
+      label: 编码
+    - column: strategy_name
+      label: 名称
+    - column: strategy_type
+      label: 类型
+    - column: warehouse_id
+      label: 仓库
+    - column: priority
+      label: 优先级
+    - column: status
+      label: 状态
+  encoding_rule:
+    table: wms_encoding_rule
+    id_field: id
+    search_fields:
+    - biz_code
+    - rule_name
+    fields:
+    - column: id
+      label: 编号
+    - column: biz_code
+      label: 业务编码
+    - column: rule_name
+      label: 规则名称
+    - column: scene_type
+      label: 场景
+    - column: status
+      label: 状态
+  item_stock_warning:
+    table: wms_item_stock_warning
+    id_field: id
+    search_fields: []
+    fields:
+    - column: id
+      label: 编号
+    - column: sku_id
+      label: 物料
+    - column: warehouse_id
+      label: 仓库
+    - column: min_stock
+      label: 最低库存
+    - column: max_stock
+      label: 最高库存
+    - column: status
+      label: 状态
+  device_maintenance:
+    table: wms_device_maintenance_record
+    id_field: id
+    search_fields:
+    - record_no
+    - title
+    fields:
+    - column: id
+      label: 编号
+    - column: record_no
+      label: 记录号
+    - column: device_id
+      label: 设备
+    - column: title
+      label: 标题
+    - column: maintenance_type
+      label: 维护类型
+    - column: status
+      label: 状态
+    - column: report_time
+      label: 上报时间
+  wave_strategy_config:
+    table: wms_wave_strategy_config
+    id_field: id
+    search_fields:
+    - strategy_code
+    - strategy_name
+    fields:
+    - column: id
+      label: 编号
+    - column: strategy_code
+      label: 策略编码
+    - column: strategy_name
+      label: 策略名称
+    - column: warehouse_id
+      label: 仓库
+    - column: priority
+      label: 优先级
+    - column: max_order_count
+      label: 最大订单数
+    - column: status
+      label: 状态
+  inbound_order:
+    table: wms_inbound_order
+    id_field: id
+    details:
+      table: wms_inbound_order_detail
+      fk: order_id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: type
+      label: 类型
+    - column: warehouse_id
+      label: 仓库
+    - column: merchant_name
+      label: 来源方
+    - column: status
+      label: 状态
+    - column: create_time
+      label: 创建时间
+  inbound_reserve:
+    table: wms_inbound_reserve
+    id_field: id
+    details:
+      table: wms_inbound_reserve_detail
+      fk: reserve_id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: type
+      label: 类型
+    - column: warehouse_id
+      label: 仓库
+    - column: merchant_name
+      label: 来源方
+    - column: status
+      label: 状态
+    - column: expect_time
+      label: 预计到货
+  qc_order:
+    table: wms_qc_order
+    id_field: id
+    details:
+      table: wms_qc_order_detail
+      fk: qc_order_id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: warehouse_id
+      label: 仓库
+    - column: result
+      label: 结果
+    - column: status
+      label: 状态
+    - column: qc_time
+      label: 质检时间
+  putaway_task:
+    table: wms_putaway_task
+    id_field: id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: inbound_order_no
+      label: 入库单号
+    - column: warehouse_id
+      label: 仓库
+    - column: status
+      label: 状态
+  outbound_order:
+    table: wms_outbound_order
+    id_field: id
+    details:
+      table: wms_outbound_order_detail
+      fk: order_id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: type
+      label: 类型
+    - column: warehouse_id
+      label: 仓库
+    - column: merchant_name
+      label: 客户
+    - column: status
+      label: 状态
+    - column: plan_time
+      label: 计划时间
+  outbound_reserve:
+    table: wms_outbound_reserve
+    id_field: id
+    details:
+      table: wms_outbound_reserve_detail
+      fk: reserve_id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: warehouse_id
+      label: 仓库
+    - column: merchant_name
+      label: 客户
+    - column: status
+      label: 状态
+    - column: plan_time
+      label: 计划时间
+  wave:
+    table: wms_wave
+    id_field: id
+    search_fields:
+    - order_no
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 波次号
+    - column: name
+      label: 名称
+    - column: warehouse_id
+      label: 仓库
+    - column: order_count
+      label: 订单数
+    - column: task_count
+      label: 任务数
+    - column: status
+      label: 状态
+  pick_task:
+    table: wms_pick_task
+    id_field: id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 任务号
+    - column: outbound_order_no
+      label: 出库单号
+    - column: wave_no
+      label: 波次号
+    - column: warehouse_id
+      label: 仓库
+    - column: picker_user_name
+      label: 拣货员
+    - column: status
+      label: 状态
+  recheck_order:
+    table: wms_recheck_order
+    id_field: id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: outbound_order_no
+      label: 出库单号
+    - column: warehouse_id
+      label: 仓库
+    - column: package_count
+      label: 包裹数
+    - column: status
+      label: 状态
+  check_order:
+    table: wms_check_order
+    id_field: id
+    search_fields:
+    - order_no
+    - name
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: name
+      label: 名称
+    - column: warehouse_id
+      label: 仓库
+    - column: scope
+      label: 范围
+    - column: status
+      label: 状态
+    - column: item_count
+      label: 条目数
+  stock_transfer:
+    table: wms_movement_order
+    id_field: id
+    details:
+      table: wms_movement_order_detail
+      fk: order_id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: type
+      label: 类型
+    - column: warehouse_id
+      label: 仓库
+    - column: status
+      label: 状态
+    - column: create_time
+      label: 创建时间
+  inventory_sn:
+    table: wms_inventory_sn
+    id_field: id
+    search_fields:
+    - sn_code
+    fields:
+    - column: id
+      label: 编号
+    - column: sn_code
+      label: 序列号
+    - column: sku_id
+      label: 物料
+    - column: batch_no
+      label: 批次
+    - column: warehouse_id
+      label: 仓库
+    - column: status
+      label: 状态

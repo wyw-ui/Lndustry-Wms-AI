@@ -22,6 +22,8 @@ from .audit.state import AuditConflict, AuditNotFound
 from .audit.store import AuditStore
 from .config import get_settings, load_adapter
 from .tools.algorithm_tools import register_algorithm_tools
+from .tools import entity_tools
+from .tools.entity_tools import register_entity_tools
 from .tools.intelligence_tools import register_intelligence_tools
 from .tools.inventory_tools import build_inventory_tools
 from .tools.registry import WRITE_TOOL_STUBS
@@ -53,6 +55,8 @@ async def lifespan(app: FastAPI):
     registry = register_intelligence_tools(
         register_algorithm_tools(build_inventory_tools(adapter), adapter), adapter
     )
+    # 全菜单只读查询（28 类主数据/单据），由 config/entity_catalog.yaml 驱动
+    registry = register_entity_tools(registry, adapter.connection_kwargs)
     # LLM 后端由 LLM_BACKEND 决定：默认 ollama，真实部署可切 vLLM + 14B。
     # 工厂返回的客户端响应结构统一，orchestrator 与意图识别无需改动。
     client = create_llm_client(settings)
@@ -111,6 +115,8 @@ class FormChatRequest(BaseModel):
     message: str = Field(..., min_length=1, description="用户这句话")
     session_id: str = Field("", description="填表会话ID；空表示新会话")
     form_key: str = Field("", description="指定表单key；空则由意图识别自动判断")
+    mode: str = Field("", description="create=新增；update=修改；空=从话里自动识别")
+    keyword: str = Field("", description="修改模式下用于定位记录的编码/名称；空则从话里抽取")
 
 
 class ApproveRequest(BaseModel):
@@ -352,6 +358,7 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
     sid = request.session_id.strip() or f"form-{int(time.time() * 1000)}-{os.getpid()}"
 
     session = sessions.get(sid)
+    load_note = ""
     if session is None:
         form_key = request.form_key.strip()
         if not form_key:
@@ -361,18 +368,39 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
                 "session_id": sid, "form": None,
                 "answer": "我理解您想填一张表单，但没识别到是哪一张。请明确说要填什么，例如【新建入库单】。",
             }
-        session = {"form_key": form_key, "collected": {}}
+        # 新增/修改模式：前端可显式传入，否则从话里识别修改动词
+        mode = request.mode if request.mode in {"create", "update"} else form_filler.detect_form_mode(request.message)
+        collected: dict[str, Any] = {}
+        if mode == "update":
+            keyword = request.keyword.strip() or form_filler.extract_update_keyword(request.message, client)
+            cfg = form_filler.load_config()
+            form = (cfg.get("forms") or {}).get(form_key) or {}
+            if keyword:
+                adapter: Any = app.state.adapter
+                existing, load_note = entity_tools.load_existing_values(
+                    form_key, keyword, adapter.connection_kwargs, form
+                )
+                collected.update(existing)
+            else:
+                load_note = "请告诉我要修改哪一条（例如编码或名称），我来加载现有信息。"
+        session = {"form_key": form_key, "collected": collected, "mode": mode}
         sessions[sid] = session
 
     form_key = session["form_key"]
-    # 从用户这句话抽取字段并合并（只抽取用户明确给出的）
+    mode = session.get("mode", "create")
+    # 从用户这句话抽取字段并合并（只抽取用户明确给出的）；
+    # 修改模式下已有值作为基底，用户这句话里说要改的字段覆盖它。
     extracted = await form_filler.extract_fields(form_key, request.message, client)
     if extracted:
         session["collected"].update({k: v for k, v in extracted.items() if v not in (None, "")})
 
-    state = form_filler.build_form_state(form_key, session["collected"])
+    state = form_filler.build_form_state(form_key, session["collected"], mode=mode)
     state["session_id"] = sid
+    if state.get("error"):
+        state["answer"] = state["error"]
+        return state
     state["answer"] = state.get("question") or (
+        load_note if load_note else
         f"{state.get('title', '')}信息已收集齐全，请在表单中核对后点击确认。"
     )
     return state

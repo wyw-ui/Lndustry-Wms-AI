@@ -34,6 +34,7 @@ export interface AiToolCall {
 		tool?: string;
 		data?: any;
 		error?: string | null;
+		meta?: Record<string, any>;  // list_records 的列定义/中文标签
 	};
 	// 以下为前端归一化后的展示字段（两个页面把 name/result.ok 归一化到这里）
 	tool?: string;
@@ -69,7 +70,9 @@ export interface FormState {
 	session_id: string;
 	form_key: string;
 	title: string;
+	mode?: 'create' | 'update';
 	wms_api: string;
+	error?: string;
 	confirm_mode: string;
 	fields: FormFieldDef[];
 	values: Record<string, any>;
@@ -107,7 +110,7 @@ const aiApi = {
 	/** 可对话式填写的表单清单 */
 	forms: () => aiHttp.get<{ forms: Array<{ key: string; title: string; hints: string[] }>; confirm_mode: string }>(AI_ENDPOINTS['forms.list'].path),
 	/** 对话式填表：推进会话（抽字段/追问/预览） */
-	formChat: (payload: { message: string; session_id?: string; form_key?: string }) =>
+	formChat: (payload: { message: string; session_id?: string; form_key?: string; mode?: 'create' | 'update'; keyword?: string }) =>
 		aiHttp.post<FormState>(AI_ENDPOINTS['form.chat'].path, payload),
 	/** 所有 AI 操作统一留痕（建表/新增单据也进操作日志） */
 	recordOperationLog: (payload: {

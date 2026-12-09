@@ -365,13 +365,13 @@
 		<!-- 对话式填表：字段收齐后弹出可编辑表单预览，人工点确认才写入 -->
 		<el-dialog
 			v-model="formPreviewVisible"
-			:title="`确认填写 · ${formState?.title ?? ''}`"
+			:title="`${formState?.mode === 'update' ? '确认修改' : '确认填写'} · ${formState?.title ?? ''}`"
 			width="min(640px, 94vw)"
 			append-to-body
 			class="copilot__form-dialog"
 			destroy-on-close
 		>
-			<div class="copilot__form-tip">AI 已根据对话填好以下信息，请核对后再确认。确认前不会写入业务系统。</div>
+			<div class="copilot__form-tip">{{ formState?.mode === 'update' ? 'AI 已加载现有记录，请修改需要变更的字段后确认。确认前不会写入业务系统。' : 'AI 已根据对话填好以下信息，请核对后再确认。确认前不会写入业务系统。' }}</div>
 			<div v-if="!formState" class="copilot__empty">表单数据未就绪</div>
 			<div v-else class="copilot__form-grid">
 				<div v-for="f in formState.fields" :key="f.key" class="copilot__form-field" :class="{ 'is-full': f.type === 'detail_list' }">
@@ -566,7 +566,7 @@ const formLookupsLoaded = ref(false);
  * 加载失败时退回一组通用动作词，保证"新建XX"仍能进入填表分流由后端分类。
  */
 const formHints = ref<Array<{ key: string; title: string; hints: string[] }>>([]);
-const FORM_GENERIC_RE = /(新建|新增|填写|填一[张个]|建一[张个]|我要建|我要填|录入|登记|创建|生成|预约|生成一个)/;
+const FORM_GENERIC_RE = /(新建|新增|填写|填一[张个]|建一[张个]|我要建|我要填|录入|登记|创建|生成|预约|修改|更改|改成|改为|编辑|更新|调整为)/;
 
 function looksLikeFormIntent(text: string): boolean {
 	const t = String(text || '').trim();
@@ -885,6 +885,28 @@ function applyFormState(state: FormState) {
 	}
 }
 
+/** 修改意图 + 定位关键词：新会话首轮传给后端加载现有记录 */
+const FORM_MODIFY_RE = /(修改|更改|改成|改为|编辑|更新|调整为)/;
+
+const MODIFY_STOPWORDS = new Set(['ai', 'id', 'code', 'no', 'name', 'the', 'and', 'for', 'update', 'edit', 'modify', 'change', 'set', 'to']);
+
+function extractModifyKeyword(text: string): string {
+	// 显式「编码=xxx」优先
+	const labelled = text.match(/(?:编码|编号|代码|code)\s*[:：是为]?\s*([A-Za-z0-9][A-Za-z0-9_-]{1,40})/i);
+	if (labelled) return labelled[1];
+	// 强编码 token：A01 / ck1 / AI-AISLE-T
+	const token = text.match(/(?<![A-Za-z0-9])([A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+|[A-Za-z]+\d+)(?![A-Za-z0-9])/);
+	if (token) return token[1];
+	const quoted = text.match(/[「『"']([^」』"']{2,30})[」』"']/);
+	if (quoted) return quoted[1];
+	// 纯字母编码：ximenzi
+	const plain = text.matchAll(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*)(?![A-Za-z0-9])/g);
+	for (const m of plain) {
+		if (!MODIFY_STOPWORDS.has(m[1].toLowerCase())) return m[1];
+	}
+	return '';
+}
+
 /** 推进一轮对话：追问缺失必填项；收齐则弹表单预览 */
 async function sendFormMessage(text: string) {
 	if (FORM_CANCEL_RE.test(text)) {
@@ -905,11 +927,23 @@ async function sendFormMessage(text: string) {
 	scrollToBottom();
 	try {
 		await loadFormLookups();
-		const res = await aiApi.formChat({ message: text, session_id: formSessionId.value });
+		// 新会话首轮：明确传修改模式与定位关键词，避免后端漏判；后续轮次沿用会话模式
+		const isNewSession = !formSessionId.value;
+		const isModify = isNewSession && FORM_MODIFY_RE.test(text);
+		const res = await aiApi.formChat({
+			message: text,
+			session_id: formSessionId.value,
+			...(isModify ? { mode: 'update' as const, keyword: extractModifyKeyword(text) } : {}),
+		});
 		const state = res.data as FormState;
 		formSessionId.value = state?.session_id || formSessionId.value;
 		aiMsg.text = state?.answer || '我已经记下了，请继续补充信息。';
 		aiMsg.pending = false;
+		if (state?.error) {
+			// 服务端拒绝（如序列号不支持修改）：重置会话，不弹预览
+			resetFormSession();
+			return;
+		}
 		if (state?.ready) {
 			applyFormState(state);
 			formPreviewVisible.value = true;
@@ -989,8 +1023,11 @@ async function confirmFormSubmit() {
 				if (v !== undefined && v !== null && String(v).trim() !== '') payload[field.key] = v;
 			}
 		}
+		// 修改模式必须带 Id（后端加载现有值时放入 values，不在字段定义里）
+		if (state.mode === 'update' && state.values?.Id != null) payload.Id = state.values.Id;
+		const isUpdate = state.mode === 'update';
 		const result = wmsPayload(await request.post(endpoint.path, payload));
-		// WMS Add 返回可能是单据 ID、单号字符串，或含 id/orderNo 的对象
+		// WMS Add/Update 返回可能是单据 ID、单号字符串，或含 id/orderNo 的对象
 		const id = (typeof result === 'string' || typeof result === 'number')
 			? result
 			: (result?.id ?? result?.Id ?? result?.orderId ?? result?.orderNo ?? result?.OrderNo ?? '');
@@ -999,11 +1036,11 @@ async function confirmFormSubmit() {
 		try {
 			await aiApi.recordOperationLog({
 				actor: 'AI Copilot 测评台',
-				execution_type: `form_create_${state.form_key}`,
+				execution_type: `${isUpdate ? 'form_update' : 'form_create'}_${state.form_key}`,
 				external_id: id || String(Date.now()),
 				external_no: id ? String(id) : state.title,
 				detail: {
-					message: `${state.title}已通过 AI 对话式填表创建`,
+					message: `${state.title}已通过 AI 对话式填表${isUpdate ? '修改' : '创建'}`,
 					form_key: state.form_key,
 					wms_api: state.wms_api,
 					payload,
@@ -1016,7 +1053,7 @@ async function confirmFormSubmit() {
 
 		messages.value.push({
 			id: seq++, role: 'assistant',
-			text: `${state.title}已提交，业务系统返回${id ? `单据编号 ${id}` : '创建成功'}。如需继续填写下一张，请直接告诉我。`,
+			text: `${state.title}已${isUpdate ? '修改' : '提交'}，业务系统返回${id ? `单据编号 ${id}` : '操作成功'}。如需继续${isUpdate ? '修改' : '填写'}下一张，请直接告诉我。`,
 			toolCalls: [], time: nowTime(),
 		});
 		formPreviewVisible.value = false;
@@ -1136,7 +1173,7 @@ function humanizeAnswer(text: string, toolCalls: AiToolCall[]): string {
 	// 后端对查询类工具已做确定性中文渲染（逐条明细 + 物料编码名称），直接展示原文，
 	// 绝不再用前端"前3条+等"覆盖——那会把用户要的"每种物料"重新变笼统。
 	const allQuery = toolCalls.length > 0 && toolCalls.every(
-		(tc) => tc?.ok && ['query_inventory', 'inventory_summary', 'stock_movements'].includes(String(tc.tool || ''))
+		(tc) => tc?.ok && ['query_inventory', 'inventory_summary', 'stock_movements', 'list_records'].includes(String(tc.tool || ''))
 	);
 	if (allQuery && !looksTechnical) return raw;
 
@@ -1176,7 +1213,7 @@ const QUERY_TABLE_COLUMNS: Record<string, Array<{ keys: string[]; label: string 
 };
 
 function buildAnswerTable(text: string, toolCalls: AiToolCall[]): AnswerTable | null {
-	if (!toolCalls.length || !toolCalls.every((tc) => tc?.ok && QUERY_TABLE_COLUMNS[tc.tool || ''])) return null;
+	if (!toolCalls.length || !toolCalls.every((tc) => tc?.ok && (QUERY_TABLE_COLUMNS[tc.tool || ''] || tc.tool === 'list_records'))) return null;
 	const lines = String(text || '').split('\n').map((s) => s.trim()).filter(Boolean);
 	const title = lines.find((s) => /^查询到的.+如下/.test(s)) || '查询结果：';
 	const footer = lines.filter((s) => /^共\s*\d+\s*条/.test(s) || /^可能仅显示部分数据/.test(s)).join(' ');
@@ -1186,6 +1223,18 @@ function buildAnswerTable(text: string, toolCalls: AiToolCall[]): AnswerTable | 
 	for (const tc of toolCalls) {
 		const tool = String(tc.tool || '');
 		const data: any = tc.result?.data;
+		// 全菜单列表：列定义来自工具 meta.labels（后端 entity_catalog 唯一真源）
+		if (tool === 'list_records') {
+			const meta: any = tc.result?.meta || {};
+			const labels: Record<string, string> = meta.labels || {};
+			const columns: string[] = meta.columns || Object.keys(labels);
+			if (!columns.length || !Array.isArray(data) || !data.length) continue;
+			if (!headers.length) headers.push(...columns.map((c) => labels[c] || c));
+			for (const item of data) {
+				rows.push(columns.map((c) => humanizeDateTime(item?.[c] != null && String(item[c]).trim() !== '' ? String(item[c]) : '—')));
+			}
+			continue;
+		}
 		if (tool === 'inventory_summary' && data && typeof data === 'object' && !Array.isArray(data)) {
 			if (!headers.length) headers.push('指标', '数值');
 			for (const [key, value] of Object.entries(data)) {
@@ -1432,7 +1481,7 @@ const humanTraces = computed(() => {
 		};
 		const et = String(t.execution_type || '');
 		return {
-			title: et.startsWith('form_create_') ? '对话式新增' : (titleMap[et] || '执行操作'),
+			title: et.startsWith('form_update_') ? '对话式修改' : et.startsWith('form_create_') ? '对话式新增' : (titleMap[et] || '执行操作'),
 			no: pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '—'),
 			actor: t.actor || t.approver || '—',
 			time: formatTime(t.recorded_at || t.created_at || t.executed_at),
@@ -1457,7 +1506,7 @@ async function loadOperationLog(silent = false) {
 			};
 			return {
 				log_id: t.log_id,
-				title: et.startsWith('form_create_') ? '对话式新增' : (titleMap[et] || '执行操作'),
+				title: et.startsWith('form_update_') ? '对话式修改' : et.startsWith('form_create_') ? '对话式新增' : (titleMap[et] || '执行操作'),
 				no: pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '—'),
 				suggestionLabel: typeLabel(t.suggestion_type || ''),
 				actor: t.actor || '—',

@@ -1,0 +1,1299 @@
+{
+  "started_at": "2026-12-09 14:26:17",
+  "base": "http://127.0.0.1:8100",
+  "qa": [
+    {
+      "entity": "warehouse",
+      "question": "有哪些仓库档案",
+      "tools": [
+        "list_records"
+      ],
+      "count": 3,
+      "answer_head": "查询到的仓库档案如下：\n编号 870236199186501；编码 ck1；名称 仓库1；类型 1；状态 1\n编号 870272194973765；编码 123；名称 测试一；类型 1；状态 1\n编号 871988214767685；编码 ck2；名称 仓库2；类型 3；地址 中关村b；状态 1\n共 3 条",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "zone",
+      "question": "有哪些库区",
+      "tools": [
+        "list_records"
+      ],
+      "count": 3,
+      "answer_head": "查询到的库区如下：\n编号 870273181069381；编码 A01；名称 AI验证库区2；类型 1；所属仓库 870236199186501\n编号 870287901691973；编码 A05；名称 测试一区；类型 1；所属仓库 870236199186501\n编号 990000000000001；编码 AI-PI",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "aisle",
+      "question": "有哪些巷道",
+      "tools": [
+        "list_records"
+      ],
+      "count": 4,
+      "answer_head": "查询到的巷道如下：\n编号 870236382744645；编码 a01；名称 巷道1；所属仓库 870236199186501；排号 1；状态 1\n编号 870236506947653；编码 a02；名称 巷道2；所属仓库 870236199186501；排号 2；状态 1\n编号 871988313030725；编码 ",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "location",
+      "question": "有哪些库位档案",
+      "tools": [
+        "list_records"
+      ],
+      "count": 50,
+      "answer_head": "查询到的库位档案如下：\n编号 870237539799109；编码 1-1-1-1；名称 1 列1 层1 内侧；所属仓库 870236199186501；巷道 870236382744645；状态 AVAILABLE\n编号 870237539815493；编码 1-1-1-2；名称 1 列1 层1 外侧；所属仓库 87",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "container",
+      "question": "有哪些容器",
+      "tools": [
+        "list_records"
+      ],
+      "count": 50,
+      "answer_head": "查询到的容器如下：\n编号 870237649842245；编码 1-1-1-1；名称 1 列1 层1 内侧；容器类型 1；所属仓库 870236199186501；状态 1\n编号 870237649870917；编码 1-1-1-2；名称 1 列1 层1 外侧；容器类型 1；所属仓库 870236199186501；状",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "container_content",
+      "question": "有哪些容器装载",
+      "tools": [
+        "list_records"
+      ],
+      "count": 8,
+      "answer_head": "查询到的容器装载如下：\n编号 876248093356101；容器 870237649883206；物料 870291861184581；数量 10.0000；锁定量 5.0000\n编号 876248093675589；容器 870237649883206；物料 870291518697541；数量 10.0000；锁",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "item_sku",
+      "question": "有哪些物料档案",
+      "tools": [
+        "list_records"
+      ],
+      "count": 8,
+      "answer_head": "查询到的物料档案如下：\n编号 870237067264069；编码 sku1；名称 电机；规格 100；单位 个；物料分类 870236939767877；状态 1\n编号 870291518697541；编码 dengju；名称 灯具；单位 个；物料分类 870236939767877；状态 1\n编号 87029186",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "item_category",
+      "question": "有哪些物料分类",
+      "tools": [
+        "list_records"
+      ],
+      "count": 4,
+      "answer_head": "查询到的item_category如下：\n编号 870236939767877；编码 dq；名称 电器；层级 1；上级分类 0\n编号 870291609493573；编码 jixie；名称 机械；层级 1；上级分类 0\n编号 870291757121605；编码 cilun；名称 齿轮；层级 2；上级分类 870291",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "brand",
+      "question": "有哪些品牌",
+      "tools": [
+        "list_records"
+      ],
+      "count": 2,
+      "answer_head": "查询到的品牌如下：\n编号 870292139094085；编码 ximenzi；名称 西门子；排序 100；状态 1\n编号 870292191416389；编码 发那科；名称 发那科；排序 100；状态 1\n共 2 条",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "merchant",
+      "question": "有哪些往来单位",
+      "tools": [
+        "list_records"
+      ],
+      "count": 2,
+      "answer_head": "查询到的往来单位如下：\n编号 870292308566085；编码 腾讯；名称 腾讯；类型 1\n编号 870292363206725；编码 alibaba；名称 阿里巴巴；类型 1\n共 2 条",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "batch",
+      "question": "有哪些批次",
+      "tools": [
+        "list_records"
+      ],
+      "count": 4,
+      "answer_head": "查询到的批次如下：\n编号 879095054098501；批次号 B-20261209-0001；物料 990000000000202；仓库 870236199186501\n编号 990000000000401；批次号 AI-BATCH-01；物料 990000000000201；仓库 870236199186501；",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "device",
+      "question": "有哪些设备档案",
+      "tools": [
+        "list_records"
+      ],
+      "count": 3,
+      "answer_head": "查询到的设备档案如下：\n编号 870236843397189；编码 device1；名称 垛机1；类型 1；所属仓库 870236199186501；状态 1\n编号 870292475363397；编码 dev2；名称 堆垛机2；类型 1；所属仓库 870236199186501；状态 1\n编号 87198853425",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "strategy",
+      "question": "有哪些作业策略",
+      "tools": [
+        "list_records"
+      ],
+      "count": 13,
+      "answer_head": "查询到的作业策略如下：\n编号 1300000000871；编码 PUTAWAY_FIXED；名称 入库策略-固定库位；类型 2；仓库 0；优先级 130；状态 1\n编号 1300000000872；编码 PUTAWAY_EMPTY；名称 入库策略-空库位；类型 2；仓库 0；优先级 100；状态 1\n编号 130000",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "encoding_rule",
+      "question": "有哪些编码规则",
+      "tools": [
+        "list_records"
+      ],
+      "count": 15,
+      "answer_head": "查询到的编码规则如下：\n编号 1300000000861；业务编码 BATCH_NO；规则名称 批次号规则-日期流水；场景 9；状态 1\n编号 1300000000862；业务编码 INBOUND_RESERVE；规则名称 入库预约单-日期流水；场景 2；状态 1\n编号 1300000000863；业务编码 INBOU",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "item_stock_warning",
+      "question": "有哪些库存预警",
+      "tools": [
+        "list_records"
+      ],
+      "count": 3,
+      "answer_head": "查询到的库存预警如下：\n编号 876599137058885；物料 870237067264069；仓库 870236199186501；最低库存 0.0000；状态 1\n编号 990000000000881；物料 990000000000201；仓库 870236199186501；最低库存 200.0000；最高库",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "device_maintenance",
+      "question": "有哪些设备维护",
+      "tools": [
+        "list_records"
+      ],
+      "count": 10,
+      "answer_head": "查询到的设备维护如下：\n编号 871735273005125；记录号 SB-20261118-0001；设备 870236843397189；标题 保养设备；维护类型 1；状态 3；上报时间 2026年11月18日 16时38分43秒\n编号 871740240605253；记录号 SB-20261118-0002；设备",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "wave_strategy_config",
+      "question": "有哪些波次配置",
+      "tools": [
+        "list_records"
+      ],
+      "count": 4,
+      "answer_head": "查询到的波次配置如下：\n编号 1300000000891；策略编码 WAVE_FIFO；策略名称 出库波次-先进先出（兜底模板）；仓库 0；优先级 100；最大订单数 50；状态 1\n编号 1300000000892；策略编码 WAVE_CUSTOMER；策略名称 出库波次-客户聚合模板；仓库 0；优先级 50；最大订",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "inbound_order",
+      "question": "有哪些入库单",
+      "tools": [
+        "list_records"
+      ],
+      "count": 8,
+      "answer_head": "查询到的入库单如下：\n编号 876255181213765；单号 RK-20261201-0001；类型 1；仓库 870236199186501；来源方 阿里巴巴；状态 9；创建时间 2026年12月01日 11时11分30秒\n编号 876256749105221；单号 RK-20261201-0002；类型 1；仓",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "inbound_reserve",
+      "question": "有哪些入库预约",
+      "tools": [
+        "list_records"
+      ],
+      "count": 1,
+      "answer_head": "查询到的入库预约如下：\n编号 876252374814789；单号 RKYY-20261201-0001；类型 1；仓库 870236199186501；来源方 阿里巴巴；状态 4\n共 1 条",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "qc_order",
+      "question": "有哪些质检单",
+      "tools": [
+        "list_records"
+      ],
+      "count": 1,
+      "answer_head": "查询到的质检单如下：\n编号 879133828681797；仓库 870236199186501；结果 1；状态 1\n共 1 条",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "putaway_task",
+      "question": "有哪些上架任务",
+      "tools": [
+        "list_records"
+      ],
+      "count": 4,
+      "answer_head": "查询到的上架任务如下：\n编号 876255321292869；单号 SJ-20261201-0001；入库单号 RK-20261201-0001；仓库 870236199186501；状态 9\n编号 876256855121989；单号 SJ-20261201-0002；入库单号 RK-20261201-0003；仓库",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "outbound_order",
+      "question": "有哪些出库单",
+      "tools": [
+        "list_records"
+      ],
+      "count": 16,
+      "answer_head": "查询到的出库单如下：\n编号 876248387973189；单号 CK-20261201-0001；类型 1；仓库 870236199186501；客户 阿里巴巴；状态 9\n编号 876248855318597；单号 CK-20261201-0002；类型 1；仓库 870236199186501；状态 3\n编号 87",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "outbound_reserve",
+      "question": "有哪些出库预约",
+      "tools": [
+        "list_records"
+      ],
+      "count": 1,
+      "answer_head": "查询到的出库预约如下：\n编号 879133854556229；单号 CKYY-20261209-0001；仓库 870236199186501；状态 1\n共 1 条",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "wave",
+      "question": "有哪些波次",
+      "tools": [
+        "list_records"
+      ],
+      "count": 4,
+      "answer_head": "查询到的波次如下：\n编号 876248497561669；波次号 BC-20261201-0001；名称 阿里巴巴；仓库 870236199186501；订单数 1；任务数 1；状态 9\n编号 876248887148613；波次号 BC-20261201-0002；名称 未维护客户；仓库 87023619918650",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "pick_task",
+      "question": "有哪些拣货任务",
+      "tools": [
+        "list_records"
+      ],
+      "count": 10,
+      "answer_head": "查询到的拣货任务如下：\n编号 876248497279045；任务号 JH-20261201-0001；出库单号 CK-20261201-0001；波次号 BC-20261201-0001；仓库 870236199186501；拣货员 超级管理员；状态 9\n编号 876248887070789；任务号 JH-20261",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "recheck_order",
+      "question": "有哪些复核包装",
+      "tools": [
+        "list_records"
+      ],
+      "count": 1,
+      "answer_head": "查询到的复核包装如下：\n编号 876260630048837；单号 FH-20261201-0001；出库单号 CK-20261201-0001；仓库 870236199186501；包裹数 1；状态 9\n共 1 条",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "check_order",
+      "question": "有哪些盘点单",
+      "tools": [
+        "list_records"
+      ],
+      "count": 6,
+      "answer_head": "查询到的盘点单如下：\n编号 876248092799045；单号 PD-20261201-0001；名称 库位盘点-1-2-4-1；仓库 870236199186501；范围 3；状态 9；条目数 2\n编号 876248136396869；单号 PD-20261201-0002；名称 库位盘点-1-2-1-2；仓库 8",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "stock_transfer",
+      "question": "有哪些移库订单",
+      "tools": [
+        "list_records"
+      ],
+      "count": 1,
+      "answer_head": "查询到的移库订单如下：\n编号 876673712242757；单号 KZ-20261202-0001；类型 3；仓库 870236199186501；状态 9；创建时间 2026年12月02日 15时34分30秒\n共 1 条",
+      "note": "",
+      "ok": true
+    },
+    {
+      "entity": "inventory_sn",
+      "question": "有哪些序列号",
+      "tools": [
+        "list_records"
+      ],
+      "count": 0,
+      "answer_head": "查询到的序列号如下：\n共 0 条",
+      "note": "空表，返回共0条（正确结果）",
+      "ok": true
+    }
+  ],
+  "create": [
+    {
+      "form_key": "inbound_order",
+      "message": "新建入库单，仓库1，入库类型为采购入库，物料sku1 100个。",
+      "wms_api": "wmsInboundOrder.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "仓库1",
+        "Type": "采购入库",
+        "NeedQc": true,
+        "Details": [
+          {
+            "SkuId": "sku1",
+            "ExpectQty": 100,
+            "BatchNo": ""
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "form_key": "outbound_order",
+      "message": "新建出库单，仓库1，出库类型为销售出库，物料sku1 100个。",
+      "wms_api": "wmsOutboundOrder.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "仓库1",
+        "Type": "销售出库",
+        "Priority": "2",
+        "Details": [
+          {
+            "SkuId": "sku1",
+            "ExpectQty": 100
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "form_key": "stock_transfer",
+      "message": "新建移库订单，仓库1，移库类型为库内移库，物料sku1 100个。",
+      "wms_api": "wmsMovement.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "仓库1",
+        "Type": "库内移库",
+        "Details": "物料sku1 100个"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "item_sku",
+      "message": "新建物料档案，物料编码AI-T-04，物料名称AI测试04，物料分类电器。",
+      "wms_api": "wmsItemSku.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Code": "AI-T-04",
+        "Name": "AI测试04",
+        "CategoryId": "电器",
+        "Unit": "个"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "warehouse",
+      "message": "新建仓库档案，仓库名称AI测试05，仓库编码AI-T-05。",
+      "wms_api": "wmsWarehouse.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Name": "AI测试05",
+        "Code": "AI-T-05"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "location",
+      "message": "新建库位档案，库位编码AI-T-06，仓库1。",
+      "wms_api": "wmsLocation.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Code": "AI-T-06",
+        "WarehouseId": "1"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "zone",
+      "message": "新建库区，仓库1，库区名称AI测试07，库区编码AI-T-07。",
+      "wms_api": "wmsZone.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "仓库1",
+        "Name": "AI测试07",
+        "Code": "AI-T-07"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "aisle",
+      "message": "新建巷道，仓库1，巷道编码AI-T-08，巷道名称AI测试08。",
+      "wms_api": "wmsAisle.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "仓库1",
+        "Code": "AI-T-08",
+        "Name": "AI测试08"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "container",
+      "message": "新建容器，容器编码AI-T-09，容器类型AI测试09，仓库1。",
+      "wms_api": "wmsContainer.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Code": "AI-T-09",
+        "ContainerType": "AI测试09",
+        "WarehouseId": "1"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "container_content",
+      "message": "新建容器装载，容器1-1-1-1，库位1-1-1-1，物料sku1，数量100。",
+      "wms_api": "wmsContainerContent.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "ContainerId": "容器1-1-1-1",
+        "LocationId": "库位1-1-1-1",
+        "SkuId": "sku1",
+        "Quantity": 100,
+        "Unit": "个"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "brand",
+      "message": "新建品牌，品牌名称AI测试11，品牌编码AI-T-11。",
+      "wms_api": "wmsBrand.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Name": "AI测试11",
+        "Code": "AI-T-11"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "merchant",
+      "message": "新建往来单位，单位名称AI测试12，单位编码AI-T-12。",
+      "wms_api": "wmsMerchant.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Name": "AI测试12",
+        "Code": "AI-T-12"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "batch",
+      "message": "新建批次，仓库1，物料sku1，批次号AI-T-13。",
+      "wms_api": "wmsBatch.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "仓库1",
+        "SkuId": "sku1",
+        "BatchNo": "AI-T-13"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "device",
+      "message": "新建设备档案，设备编码AI-T-14，设备名称AI测试14，设备类型AI测试14，仓库1。",
+      "wms_api": "wmsDevice.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "DeviceCode": "AI-T-14",
+        "DeviceName": "AI测试14",
+        "DeviceType": "AI测试14",
+        "WarehouseId": "仓库1"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "strategy",
+      "message": "新建作业策略，仓库1，策略编码AI-T-15，策略名称AI测试15，策略类型为出库。",
+      "wms_api": "wmsStrategy.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "仓库1",
+        "StrategyCode": "AI-T-15",
+        "StrategyName": "AI测试15",
+        "StrategyType": "出库",
+        "Priority": 1
+      },
+      "ok": true
+    },
+    {
+      "form_key": "encoding_rule",
+      "message": "新建编码规则，业务编码AI-T-16，规则名称AI测试16。",
+      "wms_api": "wmsEncodingRule.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "BizCode": "AI-T-16",
+        "RuleName": "AI测试16",
+        "SeqLength": 6
+      },
+      "ok": true
+    },
+    {
+      "form_key": "item_stock_warning",
+      "message": "新建库存预警，仓库1，物料sku1，最低库存100。",
+      "wms_api": "wmsItemStockWarning.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "1",
+        "SkuId": "sku1",
+        "MinStock": 100
+      },
+      "ok": true
+    },
+    {
+      "form_key": "device_maintenance",
+      "message": "新建设备维护，设备device1，维护类型AI测试18，维护标题AI测试18。",
+      "wms_api": "wmsDeviceMaintenance.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "DeviceId": "device1",
+        "MaintenanceType": "AI测试18",
+        "Title": "AI测试18"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "wave_strategy_config",
+      "message": "新建波次配置，仓库1，策略编码AI-T-19，策略名称AI测试19。",
+      "wms_api": "wmsWaveStrategyConfig.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "仓库1",
+        "StrategyCode": "AI-T-19",
+        "StrategyName": "AI测试19",
+        "Priority": 1
+      },
+      "ok": true
+    },
+    {
+      "form_key": "inbound_reserve",
+      "message": "新建入库预约，预约类型为采购入库，仓库1，物料sku1 100个。",
+      "wms_api": "wmsInboundReserve.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Type": "采购入库",
+        "WarehouseId": "仓库1",
+        "Priority": "2",
+        "NeedQc": true,
+        "Details": [
+          {
+            "SkuId": "sku1",
+            "ExpectQty": 100
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "form_key": "qc_order",
+      "message": "新建质检单，入库单IDAI测试21，仓库1。",
+      "wms_api": "wmsQcOrder.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "InboundOrderId": "AI测试21",
+        "WarehouseId": "1",
+        "Result": "1"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "putaway_task",
+      "message": "新建上架任务，入库单IDAI测试22，仓库1。",
+      "wms_api": "wmsPutawayTask.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "InboundOrderId": "AI测试22",
+        "WarehouseId": "1"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "outbound_reserve",
+      "message": "新建出库预约，预约类型为销售出库，仓库1，物料sku1 100个。",
+      "wms_api": "wmsOutboundReserve.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Type": "销售出库",
+        "WarehouseId": "仓库1",
+        "Priority": "2",
+        "Details": [
+          {
+            "SkuId": "sku1",
+            "ExpectQty": 100,
+            "BatchNo": ""
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "form_key": "wave",
+      "message": "新建波次，波次名称AI测试24，仓库1。",
+      "wms_api": "wmsWave.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Name": "AI测试24",
+        "WarehouseId": "1",
+        "AutoFlag": false
+      },
+      "ok": true
+    },
+    {
+      "form_key": "pick_task",
+      "message": "新建拣货任务，出库订单IDAI测试25，仓库1。",
+      "wms_api": "wmsPickTask.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "OutboundOrderId": "AI测试25",
+        "WarehouseId": "1"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "recheck_order",
+      "message": "新建复核包装，出库订单IDAI测试26，仓库1。",
+      "wms_api": "wmsRecheckOrder.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "OutboundOrderId": "AI测试26",
+        "WarehouseId": "1"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "check_order",
+      "message": "新建盘点单，盘点名称AI测试27，仓库1。",
+      "wms_api": "wmsCheckOrder.add",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "Name": "AI测试27",
+        "WarehouseId": "1"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "inventory_sn",
+      "message": "新建序列号，仓库1，物料sku1，生成数量100。",
+      "wms_api": "wmsInventorySn.generateCodes",
+      "ready": true,
+      "missing": [],
+      "values": {
+        "WarehouseId": "仓库1",
+        "SkuId": "sku1",
+        "Count": 100
+      },
+      "ok": true
+    }
+  ],
+  "update": [
+    {
+      "form_key": "inbound_order",
+      "keyword": "RK-20261201-0001",
+      "message": "修改入库单RK-20261201-0001，备注改成AI测试修改。",
+      "wms_api": "wmsInboundOrder.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876255181213765,
+        "WarehouseId": 870236199186501,
+        "Type": 1,
+        "MerchantName": "阿里巴巴",
+        "NeedQc": 0,
+        "Remark": "AI测试修改",
+        "Details": [
+          {
+            "SkuId": 870300412358725,
+            "ExpectQty": "10.0000",
+            "BatchNo": ""
+          },
+          {
+            "SkuId": 870291861184581,
+            "ExpectQty": "10.0000",
+            "BatchNo": ""
+          },
+          {
+            "SkuId": 870291518697541,
+            "ExpectQty": "10.0000",
+            "BatchNo": ""
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "form_key": "outbound_order",
+      "keyword": "CK-20261201-0001",
+      "message": "修改出库单CK-20261201-0001，备注改成AI测试修改。",
+      "wms_api": "wmsOutboundOrder.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876248387973189,
+        "WarehouseId": 870236199186501,
+        "Type": 1,
+        "MerchantName": "阿里巴巴",
+        "Address": "杭州",
+        "Priority": 2,
+        "Remark": "AI测试修改",
+        "Details": [
+          {
+            "SkuId": 870237067264069,
+            "ExpectQty": "10.0000"
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "form_key": "stock_transfer",
+      "keyword": "KZ-20261202-0001",
+      "message": "修改移库订单KZ-20261202-0001，备注改成AI测试修改。",
+      "wms_api": "wmsMovement.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876673712242757,
+        "WarehouseId": 870236199186501,
+        "Type": 3,
+        "Remark": "AI测试修改",
+        "Details": [
+          {
+            "LocationId": 0
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "form_key": "item_sku",
+      "keyword": "sku1",
+      "message": "修改物料档案sku1，物料名称改成AI测试修改。",
+      "wms_api": "wmsItemSku.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 870237067264069,
+        "Code": "sku1",
+        "Name": "AI测试修改",
+        "CategoryId": 870236939767877,
+        "Unit": "个",
+        "Spec": "100",
+        "Barcode": "1",
+        "Price": "0.0000"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "warehouse",
+      "keyword": "ck1",
+      "message": "修改仓库档案ck1，仓库名称改成AI测试修改。",
+      "wms_api": "wmsWarehouse.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 870236199186501,
+        "Name": "AI测试修改",
+        "Code": "ck1"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "location",
+      "keyword": "1-1-1-1",
+      "message": "修改库位档案1-1-1-1，备注改成AI测试修改。",
+      "wms_api": "wmsLocation.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 870237539799109,
+        "Code": "1-1-1-1",
+        "WarehouseId": 870236199186501,
+        "Remark": "AI测试修改"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "zone",
+      "keyword": "A01",
+      "message": "修改库区A01，库区名称改成AI测试修改。",
+      "wms_api": "wmsZone.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 870273181069381,
+        "WarehouseId": 870236199186501,
+        "Name": "AI测试修改",
+        "Code": "A01",
+        "Type": 1
+      },
+      "ok": true
+    },
+    {
+      "form_key": "aisle",
+      "keyword": "a01",
+      "message": "修改巷道a01，巷道名称改成AI测试修改。",
+      "wms_api": "wmsAisle.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 870236382744645,
+        "WarehouseId": 870236199186501,
+        "Code": "a01",
+        "Name": "AI测试修改",
+        "RowNo": 1,
+        "Length": "10.000",
+        "Width": "3.000"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "container",
+      "keyword": "1-1-1-1",
+      "message": "修改容器1-1-1-1，容器名称改成AI测试修改。",
+      "wms_api": "wmsContainer.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 870237649842245,
+        "Code": "1-1-1-1",
+        "Name": "AI测试修改",
+        "ContainerType": 1,
+        "WarehouseId": 870236199186501
+      },
+      "ok": true
+    },
+    {
+      "form_key": "container_content",
+      "keyword": "876248093356101",
+      "message": "修改容器装载876248093356101，质量状态改成AI测试修改。",
+      "wms_api": "wmsContainerContent.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876248093356101,
+        "ContainerId": "876248093356101",
+        "LocationId": 870237539823690,
+        "SkuId": 870291861184581,
+        "Quantity": "10.0000",
+        "QualityStatus": "AI测试修改",
+        "Unit": "个"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "brand",
+      "keyword": "ximenzi",
+      "message": "修改品牌ximenzi，品牌名称改成AI测试修改。",
+      "wms_api": "wmsBrand.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 870292139094085,
+        "Name": "AI测试修改",
+        "Code": "ximenzi",
+        "OrderNo": 100
+      },
+      "ok": true
+    },
+    {
+      "form_key": "merchant",
+      "keyword": "腾讯",
+      "message": "修改往来单位腾讯，单位名称改成AI测试修改。",
+      "wms_api": "wmsMerchant.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 870292308566085,
+        "Name": "AI测试修改",
+        "Code": "腾讯",
+        "Type": 1,
+        "Address": "深圳"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "batch",
+      "keyword": "B-20261209-0001",
+      "message": "修改批次B-20261209-0001，备注改成AI测试修改。",
+      "wms_api": "wmsBatch.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 879095054098501,
+        "WarehouseId": 870236199186501,
+        "SkuId": 990000000000202,
+        "BatchNo": "B-20261209-0001",
+        "Remark": "AI测试修改"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "device",
+      "keyword": "device1",
+      "message": "修改设备档案device1，设备IP改成AI测试修改。",
+      "wms_api": "wmsDevice.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 870236843397189,
+        "DeviceCode": "device1",
+        "DeviceName": "device1",
+        "DeviceType": 1,
+        "WarehouseId": 870236199186501,
+        "MaintainCycle": 180,
+        "DeviceIp": "AI测试修改",
+        "Priority": 100
+      },
+      "ok": true
+    },
+    {
+      "form_key": "strategy",
+      "keyword": "PUTAWAY_FIXED",
+      "message": "修改作业策略PUTAWAY_FIXED，策略名称改成AI测试修改。",
+      "wms_api": "wmsStrategy.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 1300000000871,
+        "WarehouseId": 0,
+        "StrategyCode": "PUTAWAY_FIXED",
+        "StrategyName": "AI测试修改",
+        "StrategyType": 2,
+        "Priority": 130,
+        "AllocationRule": "FIXED_LOCATION",
+        "Remark": "① 可选库位；② 不叠加额外规则键，直接按基础序「可用状态→排→列→层→编码→Id」确定性落位；③ 同一物料恒定命中同一库位。将来接 SKU↔库位绑定表只需改本类"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "encoding_rule",
+      "keyword": "BATCH_NO",
+      "message": "修改编码规则BATCH_NO，规则名称改成AI测试修改。",
+      "wms_api": "wmsEncodingRule.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 1300000000861,
+        "BizCode": "BATCH_NO",
+        "RuleName": "AI测试修改",
+        "SceneType": 9,
+        "SectionSymbol": "-",
+        "SeqLength": 4,
+        "Remark": "批次号默认生成规则（批次档案留空时自动生成）"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "item_stock_warning",
+      "keyword": "876599137058885",
+      "message": "修改库存预警876599137058885，最高库存改成50。",
+      "wms_api": "wmsItemStockWarning.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876599137058885,
+        "WarehouseId": 870236199186501,
+        "SkuId": "876599137058885",
+        "MinStock": "0.0000",
+        "MaxStock": 50
+      },
+      "ok": true
+    },
+    {
+      "form_key": "device_maintenance",
+      "keyword": "保养设备",
+      "message": "修改设备维护保养设备，维护标题改成AI测试修改。",
+      "wms_api": "wmsDeviceMaintenance.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 871735273005125,
+        "DeviceId": 870236843397189,
+        "MaintenanceType": "修改设备维护保养设备",
+        "Title": "AI测试修改",
+        "Description": "设备定期保养",
+        "ReportTime": "2026-11-18 16:38:43",
+        "AssigneeId": 1300000000111
+      },
+      "ok": true
+    },
+    {
+      "form_key": "wave_strategy_config",
+      "keyword": "WAVE_FIFO",
+      "message": "修改波次配置WAVE_FIFO，策略名称改成AI测试修改。",
+      "wms_api": "wmsWaveStrategyConfig.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 1300000000891,
+        "WarehouseId": 0,
+        "StrategyCode": "WAVE_FIFO",
+        "StrategyName": "AI测试修改",
+        "Priority": 100,
+        "MaxOrderCount": 50,
+        "MaxQty": "0.0000",
+        "Remark": "① 分组：已审核未入波出库单按计划出库时间升序，先到先成波；② 容量：单波最多50单、数量不限；③ 成波后按人工同口径推荐库位、创建出库设备任务。"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "inbound_reserve",
+      "keyword": "RKYY-20261201-0001",
+      "message": "修改入库预约RKYY-20261201-0001，备注改成AI测试修改。",
+      "wms_api": "wmsInboundReserve.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876252374814789,
+        "Type": 1,
+        "WarehouseId": 870236199186501,
+        "MerchantId": 870292363206725,
+        "MerchantName": "阿里巴巴",
+        "Priority": 2,
+        "NeedQc": 0,
+        "Remark": "AI测试修改",
+        "Details": [
+          {
+            "SkuId": 870300412358725,
+            "ExpectQty": "10.0000"
+          },
+          {
+            "SkuId": 870291861184581,
+            "ExpectQty": "10.0000"
+          },
+          {
+            "SkuId": 870291518697541,
+            "ExpectQty": "10.0000"
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "form_key": "qc_order",
+      "keyword": "879133828681797",
+      "message": "修改质检单879133828681797，备注改成AI测试修改。",
+      "wms_api": "wmsQcOrder.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 879133828681797,
+        "InboundOrderId": 876255181213765,
+        "WarehouseId": 870236199186501,
+        "Result": 1,
+        "Remark": "AI测试修改"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "putaway_task",
+      "keyword": "SJ-20261201-0001",
+      "message": "修改上架任务SJ-20261201-0001，备注改成AI测试修改。",
+      "wms_api": "wmsPutawayTask.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876255321292869,
+        "InboundOrderId": 876255181213765,
+        "WarehouseId": 870236199186501,
+        "OperatorUserId": 1300000000101,
+        "Remark": "AI测试修改"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "outbound_reserve",
+      "keyword": "CKYY-20261209-0001",
+      "message": "修改出库预约CKYY-20261209-0001，收货方改成AI测试修改。",
+      "wms_api": "wmsOutboundReserve.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 879133854556229,
+        "Type": 1,
+        "WarehouseId": 870236199186501,
+        "MerchantName": "AI测试修改",
+        "Priority": 2,
+        "Details": [
+          {
+            "SkuId": 870237067264069,
+            "ExpectQty": "10.0000",
+            "BatchNo": ""
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "form_key": "wave",
+      "keyword": "阿里巴巴",
+      "message": "修改波次阿里巴巴，波次名称改成AI测试修改。",
+      "wms_api": "wmsWave.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876248497561669,
+        "Name": "AI测试修改",
+        "WarehouseId": 870236199186501,
+        "StrategyCode": "WAVE_CUSTOMER",
+        "StrategyName": "出库波次-客户聚合模板",
+        "AutoFlag": 1,
+        "MaxOrderCount": 50,
+        "MaxQty": "0.0000"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "pick_task",
+      "keyword": "JH-20261201-0001",
+      "message": "修改拣货任务JH-20261201-0001，备注改成AI测试修改。",
+      "wms_api": "wmsPickTask.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876248497279045,
+        "OutboundOrderId": 876248387973189,
+        "WarehouseId": 870236199186501,
+        "PickerUserId": "JH-20261201-0001",
+        "Remark": "AI测试修改"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "recheck_order",
+      "keyword": "FH-20261201-0001",
+      "message": "修改复核包装FH-20261201-0001，备注改成AI测试修改。",
+      "wms_api": "wmsRecheckOrder.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876260630048837,
+        "OutboundOrderId": 876248387973189,
+        "WarehouseId": 870236199186501,
+        "CheckerUserId": "FH-20261201-0001",
+        "PackageCount": 1,
+        "TotalWeight": "1000.0000",
+        "ExpressType": "顺丰",
+        "Remark": "AI测试修改"
+      },
+      "ok": true
+    },
+    {
+      "form_key": "check_order",
+      "keyword": "库位盘点-1-2-4-1",
+      "message": "修改盘点单库位盘点-1-2-4-1，盘点名称改成AI测试修改。",
+      "wms_api": "wmsCheckOrder.update",
+      "mode": "update",
+      "ready": true,
+      "has_id": true,
+      "missing": [],
+      "values": {
+        "Id": 876248092799045,
+        "Name": "AI测试修改",
+        "WarehouseId": 870236199186501,
+        "Scope": 3,
+        "Remark": "库位看板盘点"
+      },
+      "ok": true
+    }
+  ],
+  "finished_at": "2026-12-09 14:27:09",
+  "summary": {
+    "qa": {
+      "total": 29,
+      "passed": 29,
+      "failed": []
+    },
+    "create": {
+      "total": 28,
+      "passed": 28,
+      "failed": []
+    },
+    "update": {
+      "total": 27,
+      "passed": 27,
+      "failed": []
+    }
+  }
+}

@@ -21,7 +21,7 @@ except ImportError:  # 配置不可用时必须仍能确定性渲染
     yaml = None
 
 # 只有这三类工具的结果可以确定性渲染，其余（建议类/算法类）保持 LLM 归纳。
-QUERY_TOOLS = {"query_inventory", "inventory_summary", "stock_movements"}
+QUERY_TOOLS = {"query_inventory", "inventory_summary", "stock_movements", "list_records"}
 DEFAULT_QUERY_LIMIT = 50
 
 # 边界感知：不匹配被字母/数字/下划线包裹的数字（如 SKU-01 中的 01），
@@ -613,6 +613,38 @@ def humanize_technical_values(
     return out
 
 
+def _render_list_records(result: dict[str, Any]) -> list[str]:
+    """全菜单列表的确定性中文渲染：用工具 meta.labels 映射列名，数字逐字照抄。"""
+    meta = result.get("meta") or {}
+    title = str(meta.get("title") or "记录")
+    rows = result.get("data")
+    if not isinstance(rows, list):
+        rows = []
+    labels: dict[str, str] = {}
+    raw_labels = meta.get("labels") or {}
+    if isinstance(raw_labels, dict):
+        labels = {str(k): str(v) for k, v in raw_labels.items()}
+    columns = [str(c) for c in (meta.get("columns") or labels.keys())]
+
+    lines = [f"查询到的{title}如下："]
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        parts = []
+        for col in columns:
+            value = item.get(col)
+            if value is None or str(value).strip() == "":
+                continue
+            parts.append(f"{labels.get(col, col)} {value}")
+        lines.append("；".join(parts) if parts else "（该条无可展示字段）")
+    count = result.get("count")
+    total = count if isinstance(count, int) else len(rows)
+    lines.append(f"共 {total} 条")
+    if total >= int((meta.get("limit") or 200)):
+        lines.append("可能仅显示部分数据（已达到查询返回上限）。")
+    return lines
+
+
 def render_query_answer(
     executed: list[dict[str, Any]], adapter: str | None = None
 ) -> str | None:
@@ -638,4 +670,6 @@ def render_query_answer(
             lines.extend(_render_inventory_summary(result, adapter))
         elif name == "stock_movements":
             lines.extend(_render_stock_movements(result, arguments, adapter))
+        elif name == "list_records":
+            lines.extend(_render_list_records(result))
     return "\n".join(lines)

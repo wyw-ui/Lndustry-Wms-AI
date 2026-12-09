@@ -96,12 +96,14 @@ def _build_prompt(config: dict[str, Any], question: str, available_tools: list[s
         limit = max(1, int(settings.get("max_examples_per_tool", 20)))
     except (TypeError, ValueError):
         limit = 20
-    lines = ["工具清单（工具名：典型问法）："]
+    descriptions = config.get("tool_descriptions") or {}
+    lines = ["工具清单（工具名：职责说明；典型问法）："]
     for tool_name, examples in config.get("tools", {}).items():
         if tool_name not in available_tools or not isinstance(examples, list):
             continue
         samples = "、".join(str(e).strip() for e in examples[:limit] if str(e).strip())
-        lines.append(f"- {tool_name}: {samples}")
+        desc = str(descriptions.get(tool_name) or "").strip()
+        lines.append(f"- {tool_name}" + (f"（{desc}）" if desc else "") + f": {samples}")
     lines.append(f"\n用户问题：{question}")
     lines.append("最匹配的工具名（只输出工具名）：")
     return "\n".join(lines)

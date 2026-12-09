@@ -69,7 +69,7 @@ def _normalize(value: Any) -> str:
 
 
 async def detect_form(question: str, client: Any) -> str | None:
-    """判断用户是否想填表单，返回 form key；否则 None。用 LLM 分类，受控输出。"""
+    """判断用户是否想填/改表单，返回 form key；否则 None。用 LLM 分类，受控输出。"""
     cfg = load_config()
     forms = cfg.get("forms") or {}
     if not forms:
@@ -79,9 +79,9 @@ async def detect_form(question: str, client: Any) -> str | None:
         hints = "、".join(str(h) for h in (form.get("intent_hints") or [])[:6])
         lines.append(f"- {key}（{form.get('title', key)}）：{hints}")
     prompt = (
-        "你是意图分类器。判断用户是否想「新建/填写一张业务表单」（如入库单、出库单、移库单、物料档案等）。\n"
+        "你是意图分类器。判断用户是否想「新建/填写/修改一张业务表单」（如入库单、出库单、移库单、物料档案等）。\n"
         "可选表单：\n" + "\n".join(lines) + "\n"
-        "规则：只有用户明确表达要新建/录入/填写某张单据时才归类；单纯查询（查库存、看建议、问预测）一律输出 none。\n"
+        "规则：只有用户明确表达要新建/录入/填写/修改某张单据时才归类；单纯查询（查库存、看建议、问预测、问有哪些）一律输出 none。\n"
         "只输出表单 key 或 none，不要解释。\n"
         f"用户说：{question}\n输出："
     )
@@ -103,6 +103,72 @@ async def detect_form(question: str, client: Any) -> str | None:
     return None
 
 
+# 修改意图：用户明确说要改/编辑某张已存在的记录。
+_UPDATE_RE = re.compile(r"(修改|更改|改一下|改下|编辑|更新|调整|变更为|改成|改为)")
+
+
+def detect_form_mode(question: str) -> str:
+    """返回 create 或 update。只识别明确修改动词，避免把"新建"误判为修改。"""
+    text = str(question or "")
+    if _UPDATE_RE.search(text) and not re.search(r"(新建|新增|填一|我要建|创建)", text):
+        return "update"
+    return "create"
+
+
+# 不用 \b：中文也是 \w，"库区A01"里 区/A 之间没有边界，\b 会漏掉。
+_CODE_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+|[A-Za-z]+\d+)(?![A-Za-z0-9])"
+)
+# 纯字母编码，如 ximenzi /西门子拼音编码；排除字段名等常见词。
+_PLAIN_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*)(?![A-Za-z0-9])"
+)
+_LABEL_TOKEN_RE = re.compile(
+    r"(?:编码|编号|代码|code)\s*[:：是为]?\s*([A-Za-z0-9][A-Za-z0-9_-]{1,40})",
+    re.IGNORECASE,
+)
+_KEYWORD_STOPWORDS = {
+    "ai", "id", "code", "no", "name", "the", "and", "for",
+    "update", "edit", "modify", "change", "set", "to",
+}
+
+
+def extract_update_keyword(question: str, client: Any) -> str:
+    """从"修改库区A01，名称改成XX"里抽取用于定位记录的关键词（编码/名称）。
+
+    优先级：显式「编码=xxx」→ 强编码 token → 引号名称 → 纯字母编码 → LLM 兜底。
+    """
+    text = str(question or "")
+    # 1) 用户明说编码/编号时，后面那个 token 就是定位词
+    labelled = _LABEL_TOKEN_RE.search(text)
+    if labelled:
+        return labelled.group(1)
+    # 2) 含连字符的大写 token，或 字母+数字 混合 token（A01 / ck1 / AI-AISLE-T）
+    token = _CODE_TOKEN_RE.search(text)
+    if token:
+        return token.group(1)
+    # 3) 中文引号内的名称
+    quoted = re.search(r"[「『\"']([^」』\"']{2,30})[」』\"']", text)
+    if quoted:
+        return quoted.group(1)
+    # 4) 纯字母编码，如 ximenzi（排除字段名等通用词）
+    for candidate in _PLAIN_TOKEN_RE.findall(text):
+        if candidate.lower() not in _KEYWORD_STOPWORDS:
+            return candidate
+    # 5) 兜底：LLM 抽取一个定位词
+    prompt = (
+        "从用户这句话里找出要修改的那条记录的编码或名称，只输出这个关键词本身，不要解释。\n"
+        f"用户说：{text}\n关键词："
+    )
+    try:
+        response = client.chat(
+            [{"role": "user", "content": prompt}], options={"temperature": 0}
+        )
+        return _normalize(message_content(response)).strip('`"\'。，,')[:50]
+    except Exception:
+        return ""
+
+
 def _field_value_present(value: Any) -> bool:
     if value is None:
         return False
@@ -117,8 +183,12 @@ def build_form_state(
     form_key: str,
     collected: dict[str, Any],
     message: str | None = None,
+    mode: str = "create",
 ) -> dict[str, Any]:
-    """确定性合并字段、算缺失、决定是否可预览。不调用 LLM。"""
+    """确定性合并字段、算缺失、决定是否可预览。不调用 LLM。
+
+    mode=update 时 wms_api 自动切换为对应的 .update 端点（配置缺失则报错提示）。
+    """
     cfg = load_config()
     form = (cfg.get("forms") or {}).get(form_key)
     if not form:
@@ -133,6 +203,10 @@ def build_form_state(
     fields = form.get("fields") or []
     values: dict[str, Any] = {}
     missing: list[dict[str, str]] = []
+
+    # 修改模式：Id 不在表单字段定义里，但 update 接口必须带上，显式透传。
+    if mode == "update" and collected.get("Id") not in (None, ""):
+        values["Id"] = collected["Id"]
 
     for field in fields:
         key = field.get("key")
@@ -155,19 +229,31 @@ def build_form_state(
 
     ready = len(missing) == 0
     question = ""
+    action = "修改" if mode == "update" else "填写"
     if not ready:
         # 只问前 N 个缺失必填项，避免一次问太多
         ask = missing[:max_missing]
-        question = "好的，我来帮您填写" + str(form.get("title", form_key)) + "。还差这些信息：\n" + "\n".join(
+        question = "好的，我来帮您" + action + str(form.get("title", form_key)) + "。还差这些信息：\n" + "\n".join(
             f"{i + 1}. {item['prompt']}" for i, item in enumerate(ask)
         )
         if len(missing) > max_missing:
             question += f"\n（还有 {len(missing) - max_missing} 项稍后再问）"
 
+    # 更新模式：把 wms_api 从 .add 切到 .update
+    wms_api = form.get("wms_api")
+    if mode == "update":
+        add_api = str(wms_api or "")
+        if add_api.endswith(".add"):
+            wms_api = add_api[:-4] + ".update"
+        elif add_api.endswith(".generateCodes"):
+            # 序列号是系统生成，不支持修改
+            return {"error": f"{form.get('title', form_key)}由系统生成，不支持修改。"}
+
     return {
         "form_key": form_key,
         "title": form.get("title", form_key),
-        "wms_api": form.get("wms_api"),
+        "mode": mode,
+        "wms_api": wms_api,
         "confirm_mode": settings.get("confirm_mode", "preview_only"),
         "fields": fields,          # 前端据此渲染可编辑表单
         "values": values,          # 已收集的值
