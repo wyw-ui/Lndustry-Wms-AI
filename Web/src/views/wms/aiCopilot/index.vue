@@ -454,8 +454,9 @@ import { WMS_ENDPOINTS } from '/@/api/wms/contract.generated';
 import {
 	wmsWaveApi, wmsOutboundOrderApi, wmsRack3DApi, wmsLocationApi, wmsAiExecutionApi,
 	wmsWarehouseApi, wmsZoneApi, wmsItemSkuApi, wmsItemCategoryApi,
+	wmsAisleApi, wmsContainerApi, wmsBrandApi, wmsMerchantApi, wmsBatchApi, wmsDeviceApi,
 } from '/@/api/wms';
-import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText } from './fieldLabels';
+import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText, humanizeDateTime } from './fieldLabels';
 
 /** 从工具结果收集仓库编码→名称映射，用于回答文本中文化 */
 function warehouseNamesFromTools(toolCalls: AiToolCall[]): Record<string, string> {
@@ -559,8 +560,37 @@ const formValues = reactive<Record<string, any>>({});
 const formLookups = reactive<Record<string, Array<{ value: any; label: string; code?: string }>>>({});
 const formLookupsLoaded = ref(false);
 
-/** 轻量关键词：命中才走 /form/chat（避免每条消息都多调一次 LLM 分类） */
-const FORM_HINT_RE = /(新建|新增|填写|填一张|建一张|我要建|我要填|录入|登记|创建).{0,8}(入库单|出库单|出库订单|移库|调拨单|物料|仓库|库位|订单)|(入库单|出库单|出库订单|移库单|物料档案|仓库档案|库位档案).{0,6}(填写|新增|新建|录入)|我要(入库|出库|移库)/;
+/**
+ * 对话式填表触发词：来自后端 /forms 的 hints + title（28 类全菜单唯一真源）。
+ * 不再硬编码具体单据名——菜单扩展后前端零改动即可识别。
+ * 加载失败时退回一组通用动作词，保证"新建XX"仍能进入填表分流由后端分类。
+ */
+const formHints = ref<Array<{ key: string; title: string; hints: string[] }>>([]);
+const FORM_GENERIC_RE = /(新建|新增|填写|填一[张个]|建一[张个]|我要建|我要填|录入|登记|创建|生成|预约|生成一个)/;
+
+function looksLikeFormIntent(text: string): boolean {
+	const t = String(text || '').trim();
+	if (!t) return false;
+	// 后端配置的精确问法优先（含"我要建库区""新增供应商"等 28 类全部菜单）
+	for (const form of formHints.value) {
+		for (const hint of form.hints || []) {
+			if (hint && t.includes(hint)) return true;
+		}
+		// 标题本身出现且带动作词，如"新建一个品牌"
+		if (form.title && t.includes(form.title) && FORM_GENERIC_RE.test(t)) return true;
+	}
+	// 配置未加载时的兜底：有明确新增动作词即进入填表分流（后端 detect_form 会二次判定）
+	return FORM_GENERIC_RE.test(t);
+}
+
+async function loadFormHints(silent = true) {
+	try {
+		const res: any = await aiApi.forms();
+		formHints.value = Array.isArray(res?.data?.forms) ? res.data.forms : [];
+	} catch {
+		if (!silent) ElMessage.warning('表单目录加载失败，已改用通用关键词识别');
+	}
+}
 
 
 const suggestions = ref<AiSuggestion[]>([]);
@@ -754,6 +784,12 @@ async function loadFormLookups() {
 		['category', () => wmsItemCategoryApi.getList(), 'id', ['name', 'code'], ''],
 		// 移库单按库位编码选源/目标库位，提交值是库位 ID
 		['location', () => wmsLocationApi.getList(), 'id', ['code', 'name'], 'code'],
+		['aisle', () => wmsAisleApi.getList(), 'id', ['code', 'name'], 'code'],
+		['container', () => wmsContainerApi.getList(), 'id', ['code', 'name'], 'code'],
+		['brand', () => wmsBrandApi.getList(), 'id', ['name', 'code'], 'code'],
+		['merchant', () => wmsMerchantApi.getList(), 'id', ['name', 'code'], 'code'],
+		['batch', () => wmsBatchApi.getList(), 'id', ['batchNo'], 'batchNo'],
+		['device', () => wmsDeviceApi.getList(), 'id', ['deviceName', 'deviceCode'], 'deviceCode'],
 	];
 	for (const [key, loader, valueKey, labelKeys, codeKey] of tasks) {
 		try {
@@ -958,6 +994,26 @@ async function confirmFormSubmit() {
 		const id = (typeof result === 'string' || typeof result === 'number')
 			? result
 			: (result?.id ?? result?.Id ?? result?.orderId ?? result?.orderNo ?? result?.OrderNo ?? '');
+
+		// 所有通过 AI 完成的写入都要进顶部操作日志。留痕失败不阻断业务成功提示。
+		try {
+			await aiApi.recordOperationLog({
+				actor: 'AI Copilot 测评台',
+				execution_type: `form_create_${state.form_key}`,
+				external_id: id || String(Date.now()),
+				external_no: id ? String(id) : state.title,
+				detail: {
+					message: `${state.title}已通过 AI 对话式填表创建`,
+					form_key: state.form_key,
+					wms_api: state.wms_api,
+					payload,
+				},
+			});
+		} catch (logError) {
+			// 审计库不可达时仅记录控制台，不影响刚完成的真实业务写入
+			console.warn('[AI Copilot] 操作日志留痕失败', logError);
+		}
+
 		messages.value.push({
 			id: seq++, role: 'assistant',
 			text: `${state.title}已提交，业务系统返回${id ? `单据编号 ${id}` : '创建成功'}。如需继续填写下一张，请直接告诉我。`,
@@ -983,7 +1039,7 @@ async function sendMessage(preset?: string) {
 	}
 	// 对话式填表分流：在填表会话中、或用户明确说要填某张表单时，走 /form/chat
 	const inFormSession = Boolean(formSessionId.value);
-	if (inFormSession || FORM_HINT_RE.test(text)) {
+	if (inFormSession || looksLikeFormIntent(text)) {
 		await sendFormMessage(text);
 		return;
 	}
@@ -1070,7 +1126,8 @@ function skuLabel(item: any): string {
  * 3) 其余含技术字段名/JSON 的兜底文本：抹掉字段名与代码块，保留中文叙述。
  */
 function humanizeAnswer(text: string, toolCalls: AiToolCall[]): string {
-	const raw = String(text || '').trim();
+	// 日期时间统一中文格式，必须在所有早退分支之前做（查询类直接 return raw）
+	let raw = humanizeDateTime(String(text || '').trim());
 	if (!raw) return '（AI 未返回正文，请换个问法重试）';
 
 	// 检测技术字段堆叠 / JSON 原文 / 工具兜底文本
@@ -1085,7 +1142,7 @@ function humanizeAnswer(text: string, toolCalls: AiToolCall[]): string {
 
 	// 兜底：仅当后端回答含技术字段堆叠时，才用工具结果生成简洁中文结论
 	const conclusion = conclusionFromTools(toolCalls);
-	if (conclusion) return conclusion;
+	if (conclusion) return humanizeDateTime(conclusion);
 	// 建议类回答：清洗 LLM 从工具 JSON 搬出的英文状态值/仓库编码，客户只看中文
 	const cleaned = humanizeFreeText(raw, warehouseNamesFromTools(toolCalls));
 	return looksTechnical ? sanitizeText(cleaned) : cleaned;
@@ -1112,7 +1169,7 @@ const QUERY_TABLE_COLUMNS: Record<string, Array<{ keys: string[]; label: string 
 		{ keys: ['sku_code', 'code'], label: '物料编码' },
 		{ keys: ['sku_name', 'name'], label: '物料名称' },
 		{ keys: ['biz_no'], label: '业务单号' },
-		{ keys: ['movement_type'], label: '流水类型' },
+		{ keys: ['direction', 'movement_type'], label: '流水类型' },
 		{ keys: ['quantity'], label: '数量' },
 		{ keys: ['occurred_at'], label: '发生时间' },
 	],
@@ -1133,7 +1190,7 @@ function buildAnswerTable(text: string, toolCalls: AiToolCall[]): AnswerTable | 
 			if (!headers.length) headers.push('指标', '数值');
 			for (const [key, value] of Object.entries(data)) {
 				if (value === null || value === undefined || String(value) === '') continue;
-				rows.push([labelOf(key), String(value)]);
+				rows.push([labelOf(key), humanizeDateTime(String(value))]);
 			}
 			continue;
 		}
@@ -1141,7 +1198,12 @@ function buildAnswerTable(text: string, toolCalls: AiToolCall[]): AnswerTable | 
 		if (!columns || !Array.isArray(data) || !data.length) continue;
 		if (!headers.length) headers.push(...columns.map((c) => c.label));
 		for (const item of data) {
-			rows.push(columns.map((c) => pickField(item, ...c.keys) || '—'));
+			// 单元格数字仍逐字照抄工具结果，仅做两类展示层转换：ISO 日期时间、direction 码值
+			rows.push(columns.map((c) => {
+				const raw = pickField(item, ...c.keys) || '—';
+				if (c.label === '流水类型' && (raw === '1' || raw === '2')) return raw === '1' ? '入库' : '出库';
+				return humanizeDateTime(raw);
+			}));
 		}
 	}
 	return rows.length ? { title, headers, rows, footer } : null;
@@ -1370,7 +1432,7 @@ const humanTraces = computed(() => {
 		};
 		const et = String(t.execution_type || '');
 		return {
-			title: titleMap[et] || '执行操作',
+			title: et.startsWith('form_create_') ? '对话式新增' : (titleMap[et] || '执行操作'),
 			no: pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '—'),
 			actor: t.actor || t.approver || '—',
 			time: formatTime(t.recorded_at || t.created_at || t.executed_at),
@@ -1395,7 +1457,7 @@ async function loadOperationLog(silent = false) {
 			};
 			return {
 				log_id: t.log_id,
-				title: titleMap[et] || '执行操作',
+				title: et.startsWith('form_create_') ? '对话式新增' : (titleMap[et] || '执行操作'),
 				no: pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '—'),
 				suggestionLabel: typeLabel(t.suggestion_type || ''),
 				actor: t.actor || '—',
@@ -1419,7 +1481,9 @@ function switchToOperations() {
 function formatTime(v: any): string {
 	if (!v) return '—';
 	const d = new Date(v);
-	return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString('zh-CN', { hour12: false });
+	if (Number.isNaN(d.getTime())) return humanizeDateTime(String(v));
+	const p = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}年${p(d.getMonth() + 1)}月${p(d.getDate())}日 ${p(d.getHours())}时${p(d.getMinutes())}分${p(d.getSeconds())}秒`;
 }
 
 function statusLabel(s: string): string {
@@ -2234,6 +2298,7 @@ onMounted(() => {
 	void loadSuggestions(true);
 	void loadTools(true);
 	void loadOperationLog(true);
+	void loadFormHints(true); // 28 类全菜单填表触发词（/forms 唯一真源）
 	healthTimer = window.setInterval(() => void loadHealth(true), 60000);
 	void scrollToBottom();
 	mittBus.on('clearWmsAiConversation', handleClearFromDialog);

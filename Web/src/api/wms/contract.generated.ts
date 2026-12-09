@@ -13,6 +13,7 @@ export const AI_ENDPOINTS = {
   "chat": { path: "/chat", method: "POST", auth: "none", risk: "read" } as const,
   "forms.list": { path: "/forms", method: "GET", auth: "none", risk: "read" } as const,
   "form.chat": { path: "/form/chat", method: "POST", auth: "none", risk: "write-preview" } as const,
+  "operation-logs.create": { path: "/operation-logs", method: "POST", auth: "none", risk: "write" } as const,
   "suggestions.list": { path: "/suggestions", method: "GET", auth: "none", risk: "read" } as const,
   "suggestions.create": { path: "/suggestions", method: "POST", auth: "none", risk: "write" } as const,
   "suggestions.get": { path: "/suggestions/{suggestion_id}", method: "GET", auth: "none", risk: "read" } as const,

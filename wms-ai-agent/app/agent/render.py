@@ -454,11 +454,18 @@ def _render_stock_movements(
         if biz_no:
             label_parts.append(f"单号 {biz_no}")
         label = " / ".join(label_parts) if label_parts else "流水标识未提供"
-        segments = [
-            f"{_label(key, adapter)} {item[key]}"
-            for key in fields
-            if key in item and item[key] is not None
-        ]
+        field_values = _load_display_values().get("field_value_maps") or {}
+        segments = []
+        for key in fields:
+            if key not in item or item[key] is None:
+                continue
+            raw_value = item[key]
+            # 方向 1/2 这类码值按配置转成中文（入库/出库），客户不需要看数字
+            mapped = (field_values.get(key) or {}).get(str(raw_value))
+            display = str(mapped) if mapped else str(raw_value)
+            field_label = "流水类型" if (key == "direction" and mapped) else _label(key, adapter)
+            sep = "：" if (key == "direction" and mapped) else " "
+            segments.append(f"{field_label}{sep}{display}")
         lines.append(
             f"{label}：{'，'.join(segments)}"
             if segments
@@ -528,6 +535,41 @@ def _warehouse_names_from_executed(executed: list[dict[str, Any]]) -> dict[str, 
             if code and name and str(code) != str(name):
                 mapping[str(code).strip()] = str(name).strip()
     return mapping
+
+
+# ---- 回答中的日期时间统一转成中文"年月日时分秒" ----
+# 覆盖 ISO8601（含毫秒/时区）、SQL datetime、斜杠日期、纯日期四种写法。
+# 注意：单纯日期不补 00 时 00 分 00 秒，避免编造工具结果里不存在的时间。
+_DATETIME_RE = re.compile(
+    r"(?<!\d)"
+    r"(?P<year>\d{4})[-/](?P<month>\d{1,2})[-/](?P<day>\d{1,2})"
+    r"(?:[T ](?P<hour>\d{1,2}):(?P<minute>\d{1,2})"
+    r"(?::(?P<second>\d{1,2}))?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?"
+    r"(?!\d)"
+)
+
+
+def humanize_datetime(text: str) -> str:
+    """把回答文本里残留的 ISO/SQL 日期时间换成中文"年月日时分秒"。
+
+    - `2026-12-09T05:01:28` -> `2026年12月09日 05时01分28秒`
+    - `2026-12-09 05:01:28` -> `2026年12月09日 05时01分28秒`
+    - `2026-12-09`          -> `2026年12月09日`
+    数字本身不变（只是换了分隔符），不影响数字白名单校验结果。
+    """
+    def _replace(match: re.Match[str]) -> str:
+        year = match.group("year")
+        month = int(match.group("month"))
+        day = int(match.group("day"))
+        date_part = f"{year}年{month:02d}月{day:02d}日"
+        hour = match.group("hour")
+        if hour is None:
+            return date_part
+        minute = int(match.group("minute"))
+        second = int(match.group("second") or 0)
+        return f"{date_part} {int(hour):02d}时{minute:02d}分{second:02d}秒"
+
+    return _DATETIME_RE.sub(_replace, str(text or ""))
 
 
 def humanize_technical_values(

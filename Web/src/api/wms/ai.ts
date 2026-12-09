@@ -109,6 +109,14 @@ const aiApi = {
 	/** 对话式填表：推进会话（抽字段/追问/预览） */
 	formChat: (payload: { message: string; session_id?: string; form_key?: string }) =>
 		aiHttp.post<FormState>(AI_ENDPOINTS['form.chat'].path, payload),
+	/** 所有 AI 操作统一留痕（建表/新增单据也进操作日志） */
+	recordOperationLog: (payload: {
+		actor: string;
+		execution_type: string;
+		external_id: string | number;
+		external_no: string;
+		detail?: Record<string, any>;
+	}) => aiHttp.post<{ recorded: boolean; trace: Record<string, any> }>(AI_ENDPOINTS['operation-logs.create'].path, payload),
 	/** 建议列表 */
 	suggestions: (params?: { status?: string; limit?: number }) => aiHttp.get<{ items: AiSuggestion[] }>(AI_ENDPOINTS['suggestions.list'].path, { params }),
 	/** 单条建议详情 */

@@ -114,9 +114,26 @@ export function valueText(v: any): string {
 	return VALUE_LABELS[s] || s;
 }
 
+/**
+ * 回答中的日期时间统一转成中文"年月日时分秒"。
+ * 覆盖 ISO8601（含毫秒/时区）、SQL datetime、斜杠日期、纯日期四种写法。
+ * 纯日期不补 00 时 00 分 00 秒，避免编造工具结果里不存在的时间。
+ */
+export function humanizeDateTime(text: string): string {
+	return String(text ?? '').replace(
+		/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?(?!\d)/g,
+		(_all, y: string, mo: string, d: string, h?: string, mi?: string, s?: string) => {
+			const p = (n: number) => String(n).padStart(2, '0');
+			const datePart = `${y}年${p(Number(mo))}月${p(Number(d))}日`;
+			if (!h) return datePart;
+			return `${datePart} ${p(Number(h))}时${p(Number(mi))}分${p(Number(s ?? 0))}秒`;
+		},
+	);
+}
+
 /** 整段自由文本里残留的英文技术值/仓库码 → 中文（数字、业务单号不动） */
 export function humanizeFreeText(text: string, warehouseNames: Record<string, string> = {}): string {
-	let out = String(text ?? '');
+	let out = humanizeDateTime(String(text ?? ''));
 	// 仓库编码：动态映射优先，静态兜底 ck1/ck2
 	const wh = { ck1: '仓库1', ck2: '仓库2', ...warehouseNames };
 	for (const [code, name] of Object.entries(wh)) {

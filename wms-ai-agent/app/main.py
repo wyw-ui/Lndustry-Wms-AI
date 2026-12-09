@@ -138,6 +138,16 @@ class ExecutionTraceRequest(BaseModel):
     detail: dict[str, Any] = Field(default_factory=dict, description="结构化执行补充信息")
 
 
+class OperationLogRequest(BaseModel):
+    """对话式填表等不关联建议的 AI 操作留痕载荷。"""
+
+    actor: str = Field(..., min_length=1, description="操作人，必填")
+    execution_type: str = Field(..., min_length=1, description="form_create_<form_key> 等操作类型")
+    external_id: str | int = Field(..., description="真实单据ID，用于展示")
+    external_no: str = Field(..., min_length=1, description="真实单据号/名称")
+    detail: dict[str, Any] = Field(default_factory=dict, description="结构化补充信息")
+
+
 class CreateSuggestionRequest(BaseModel):
     suggestion_type: str = Field(..., min_length=1)
     content: dict[str, Any] = Field(..., description="AI 建议内容 JSON，只读草稿")
@@ -429,6 +439,26 @@ async def get_approval_log(suggestion_id: int) -> dict[str, Any]:
     except Exception as exc:
         raise _audit_http_error(exc) from exc
     return {"suggestion_id": suggestion_id, "items": items, "count": len(items)}
+
+
+@app.post("/operation-logs")
+async def record_operation_log(payload: OperationLogRequest) -> dict[str, Any]:
+    """登记所有通过 AI 完成但不关联建议的操作（如对话式填表新增单据）。
+
+    只写审计留痕，不碰业务库；与建议执行留痕共用全局操作日志展示。
+    """
+    _audit_guard()
+    try:
+        return await asyncio.to_thread(
+            app.state.store.record_operation_log,
+            payload.actor,
+            payload.execution_type,
+            str(payload.external_id),
+            payload.external_no,
+            payload.detail,
+        )
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
 
 
 @app.get("/execution-traces")

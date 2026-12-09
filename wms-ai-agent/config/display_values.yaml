@@ -32,6 +32,12 @@ value_labels:
   savings: 节约法
   seed: 种子法
 
+# 按字段做值映射（用于工具结果里"方向=1/2"这类客户看不懂的码值）
+field_value_maps:
+  direction:
+    "1": 入库
+    "2": 出库
+
 # warning 里"技术值: 中文解释"的前缀，去掉技术值只留中文解释
 # 例：location_unavailable: 拣货库位缺失或坐标不可用 → 拣货库位缺失或坐标不可用
 strip_warning_prefix:

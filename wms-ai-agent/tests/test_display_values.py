@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.agent.render import humanize_technical_values  # noqa: E402
+from app.agent.render import humanize_datetime, humanize_technical_values, _render_stock_movements  # noqa: E402
 
 
 def test_warehouse_code_to_name():
@@ -42,6 +42,47 @@ def test_business_codes_untouched():
     text = "库位 1-1-2-1，单号 INV-REFRESH-20261207193221，物料 AI-BATTERY-01"
     out = humanize_technical_values(text, [])
     assert out == text
+
+
+def test_datetime_iso_with_seconds():
+    text = "发生时间 2026-12-09T05:01:28，记录时间 2026-12-09 06:07:08"
+    out = humanize_datetime(text)
+    assert "2026年12月09日 05时01分28秒" in out
+    assert "2026年12月09日 06时07分08秒" in out
+    assert "T05" not in out
+
+
+def test_datetime_iso_millis_and_timezone():
+    text = "时间 2026-12-09T05:01:28.123456+08:00 与 2026/12/9T5:1:2Z"
+    out = humanize_datetime(text)
+    assert "2026年12月09日 05时01分28秒" in out
+    assert "2026年12月09日 05时01分02秒" in out
+    assert ".123456" not in out
+    assert "+08:00" not in out
+
+
+def test_datetime_date_only_no_fake_time():
+    text = "窗口 2026-12-09，已完成"
+    out = humanize_datetime(text)
+    assert out == "窗口 2026年12月09日，已完成"
+
+
+def test_direction_code_mapped_to_chinese():
+    result = {"data": [{
+        "sku_code": "AI-BATTERY-01", "sku_name": "AI模拟电池",
+        "direction": 2, "quantity": "-20.0000",
+        "biz_no": "INV-REFRESH-1", "occurred_at": "2026-12-07T19:32:22",
+    }]}
+    lines = _render_stock_movements(result, None)
+    joined = "\n".join(lines)
+    assert "流水类型：出库" in joined
+    assert "方向 2" not in joined
+    assert "2026年12月07日 19时32分22秒" in humanize_datetime(joined)
+
+
+def test_datetime_business_codes_untouched():
+    text = "单号 INV-REFRESH-20261207193221，物料 AI-BATTERY-01"
+    assert humanize_datetime(text) == text
 
 
 if __name__ == "__main__":

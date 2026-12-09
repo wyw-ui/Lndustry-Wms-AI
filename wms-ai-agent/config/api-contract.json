@@ -71,6 +71,17 @@
           ],
           "description": "对话式填表：抽字段/追问/预览，不写库"
         },
+        "operation-logs.create": {
+          "path": "/operation-logs",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/ai.ts",
+            "Web/src/views/wms/aiCopilot/index.vue"
+          ],
+          "description": "所有 AI 操作的统一留痕（含对话式填表新增单据）"
+        },
         "suggestions.list": {
           "path": "/suggestions",
           "method": "GET",

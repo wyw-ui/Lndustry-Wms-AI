@@ -12,6 +12,7 @@ from .intent_router import resolve_intent
 from .ollama_client import OllamaClient, message_content
 from .render import (
     has_hallucinated_number,
+    humanize_datetime,
     humanize_technical_values,
     render_executed_fallback,
     render_query_answer,
@@ -181,7 +182,12 @@ class Orchestrator:
         # 查询类工具：确定性渲染，不让 LLM 对明细做算术（SYSTEM_PROMPT 的约束对 3B 不可靠）。
         deterministic = render_query_answer(executed)
         if deterministic is not None:
-            return {"answer": deterministic, "tool_calls": executed, "mode": "native"}
+            # 查询类的发生时间/记录时间也统一成中文"年月日时分秒"
+            return {
+                "answer": humanize_datetime(deterministic),
+                "tool_calls": executed,
+                "mode": "native",
+            }
 
         follow_up = await self.client.chat(
             [
@@ -200,4 +206,6 @@ class Orchestrator:
         # 展示层中文化：把 LLM 从工具 JSON 搬出的英文状态值/仓库编码换成中文。
         # 放在数字白名单校验之后，确保不引入白名单外的"数字"（如 ck1 -> 仓库1 的 1）。
         answer = humanize_technical_values(answer, executed)
+        # 日期时间统一中文格式（放在数字白名单校验之后，不引入新数字）
+        answer = humanize_datetime(answer)
         return {"answer": answer, "tool_calls": executed, "mode": "native"}

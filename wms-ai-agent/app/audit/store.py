@@ -471,6 +471,42 @@ class AuditStore:
         finally:
             connection.close()
 
+    def record_operation_log(
+        self,
+        actor: str,
+        execution_type: str,
+        external_id: str,
+        external_no: str,
+        detail: Mapping[str, Any],
+    ) -> dict:
+        """登记不关联建议的 AI 操作（如对话式填表新增单据）。
+
+        复用审批日志表与 execution_trace action，suggestion_id 用 0 表示无建议来源，
+        这样全局操作日志无需另建表即可统一展示所有 AI 操作。
+        """
+        trace = {
+            "execution_type": execution_type,
+            "external_id": str(external_id),
+            "external_no": external_no,
+            "actor": actor,
+            "detail": dict(detail),
+            "recorded_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        connection = pymysql.connect(
+            **{**self._root_kwargs(self.schema.database), "autocommit": False}
+        )
+        try:
+            with connection.cursor() as cursor:
+                log_id = self._log(cursor, 0, EXECUTION_TRACE_ACTION, actor, trace)
+            connection.commit()
+            trace["log_id"] = log_id
+            return {"recorded": True, "message": "AI 操作已留痕", "trace": trace}
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def all_execution_traces(self, limit: int = 200) -> list[dict]:
         """全局操作日志：所有建议的真实执行留痕，按时间倒序。
 
