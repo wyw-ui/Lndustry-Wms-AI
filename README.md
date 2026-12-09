@@ -11,6 +11,8 @@
 1.  支持各种数据库，后台配置文件自行修改（自动生成数据库及种子数据）
 2.  前端运行步骤：
 3. 1、安装依赖pnpm install 
+本地启动：cd "d:\WMS（对接AI）\Lndustry-Wms\Web"
+      pnpm run dev
 4. 2、运行pnpm run dev 
 5. 3、打包pnpm run build
 4.  演示环境1：https://demo.adminnet.top 

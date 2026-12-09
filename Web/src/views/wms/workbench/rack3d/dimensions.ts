@@ -37,9 +37,10 @@ const RATIO = {
 	cellW: 0.86, // 格子宽 / 列间距（原 CELL_W * 0.86）
 	cellH: 0.72, // 格子高 / 层高（原 CELL_H * 0.72）
 	cellD: 1.7 / 2.2, // 格子深 / 深位间距（原硬编码 1.7）
-	palletW: 1.78 / (2.4 * 0.86), // 默认托盘宽 / 格子宽
-	palletD: 1.52 / 1.7, // 默认托盘深 / 格子深
-	maxW: 1.92 / (2.4 * 0.86), // 容器宽上限 / 格子宽
+	palletW: 1.78 / (2.4 * 0.86), // 默认托盘宽 / 格子宽：塞满格子最贴合现场观感（≈0.86）
+	palletD: 1.52 / 1.7, // 默认托盘深 / 格子深：同上（≈0.89）
+	maxW: 1.92 / (2.4 * 0.86), // 容器宽上限 / 格子宽（真实尺寸货箱不受默认托盘缩小影响）
+	maxD: 1.52 / 1.7, // 容器深上限 / 格子深：与 palletD 解耦，避免缩小默认托盘时压缩真实尺寸货箱
 	palletDrop: 0.36, // 托盘落位下沉 / 层高
 	topMargin: 0.7, // 货架顶部余量 / 层高
 } as const;
@@ -59,7 +60,7 @@ export const TOP_MARGIN = CELL_H * RATIO.topMargin;
 
 export const ZERO_X = -4; // 零点/出入库口 X（缓存位/站台）
 export const HOME_X = ZERO_X - 2.05; // 堆垛机默认待机位
-export const COL_BLOCK_GAP = 4; // 不同 ColNo 区块沿货架长度方向的间距
+export const COL_BLOCK_GAP = 1.2; // 不同 ColNo 区块沿货架长度方向的间距（原 4，区块断开太远；收紧到 1.2 更接近连续排布）
 export const CACHE_ID = -999999; // 缓存位托盘在实例层的固定槽位 Id
 export const LABEL_LIMIT = 300; // 超过该库位数只给有托盘/有任务的库位挂名称牌
 
@@ -73,14 +74,16 @@ export const CELL_BOX: CellBoxSize = {
 // ===== 容器外观（instanceLayers.ts 使用） =====
 
 /**
- * 真实 mm → 局部世界单位。与 PALLET_W 的 0.02 差异是刻意保留的既有口径：
- * 前者来自容器主数据的真实尺寸换算，后者是无尺寸时的视觉默认托盘，
- * 两者都随 root 统一缩放，不要单方面改动其一。
+ * 真实 mm → 局部世界单位。容器主数据的真实尺寸走 MM_SCALE 换算，
+ * 缺尺寸时才回退到下面的默认托盘；两者都随 root 统一缩放。
  */
 export const MM_SCALE = 0.0015;
-/** 缺尺寸时的默认托盘 footprint，由格子尺寸派生，保证放得进库位 */
+/**
+ * 缺尺寸时的默认托盘 footprint：贴近格子尺寸、塞满库位（现场观感最真实，用户确认口径）。
+ * 真实尺寸容器不受此值影响（见 lookOf 的 MM_SCALE 分支）。
+ */
 export const PALLET_W = CELL_BOX.w * RATIO.palletW;
 export const PALLET_D = CELL_BOX.d * RATIO.palletD;
-/** 容器尺寸上限：由格子尺寸派生（原注释即要求「不超过库位格子，避免穿模」） */
+/** 容器尺寸上限：由格子尺寸派生（「不超过库位格子，避免穿模」），保持既有口径不变 */
 export const MAX_W = CELL_BOX.w * RATIO.maxW;
-export const MAX_D = CELL_BOX.d * RATIO.palletD;
+export const MAX_D = CELL_BOX.d * RATIO.maxD;

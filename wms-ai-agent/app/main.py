@@ -1,0 +1,482 @@
+"""FastAPI 入口：/health、/chat、/tools 与人工审批 HTTP 端点。"""
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from .adapters.sql_adapter import SqlAdapter
+from .agent.llm_client import create_llm_client
+from .agent.orchestrator import Orchestrator
+from .audit.config import load_audit_schema, load_execution_config
+from .audit.executor import build_executor
+from .audit.state import AuditConflict, AuditNotFound
+from .audit.store import AuditStore
+from .config import get_settings, load_adapter
+from .tools.algorithm_tools import register_algorithm_tools
+from .tools.intelligence_tools import register_intelligence_tools
+from .tools.inventory_tools import build_inventory_tools
+from .tools.registry import WRITE_TOOL_STUBS
+
+# 只有建议类工具会落痕；库存查询类不落痕。写能力绝不注册进 ToolRegistry。
+SUGGESTION_TOOLS = {
+    "suggest_waves",
+    "suggest_locations",
+    "suggest_reslot",
+    "forecast_demand",
+    "predict_stockout",
+    "suggest_replenishment",
+    "suggest_transfer",
+    "forecast_labor",
+    "detect_anomalies",
+    "predict_fulfillment_risk",
+    "predict_maintenance",
+    "suggest_pick_path",
+}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()  # 先加载 .env，DB_ROOT_* 在此时注入
+    # /health 探活缓存：TTL 读 .env 的 HEALTH_CACHE_TTL，0 表示禁用。
+    app.state.health_cache = _get_health_cache()
+    adapter_config = load_adapter()
+    adapter = SqlAdapter(adapter_config)
+    registry = register_intelligence_tools(
+        register_algorithm_tools(build_inventory_tools(adapter), adapter), adapter
+    )
+    # LLM 后端由 LLM_BACKEND 决定：默认 ollama，真实部署可切 vLLM + 14B。
+    # 工厂返回的客户端响应结构统一，orchestrator 与意图识别无需改动。
+    client = create_llm_client(settings)
+    app.state.settings = settings
+    app.state.adapter = adapter
+    app.state.registry = registry
+    app.state.client = client
+    app.state.orchestrator = Orchestrator(client, registry, settings.agent_mode)
+
+    # 审计接线失败不应让问答服务整体起不来；端点通过 503 明确暴露。
+    app.state.audit_error = None
+    try:
+        schema = load_audit_schema()
+        execution_config = load_execution_config()
+        app.state.execution_mode = execution_config.mode
+        app.state.execution_config = execution_config
+        store = AuditStore(schema)
+        store.initialize()
+        app.state.store = store
+        app.state.executor = build_executor(execution_config, store)
+        app.state.audit_schema = schema
+    except Exception as exc:
+        app.state.store = None
+        app.state.executor = None
+        app.state.audit_schema = None
+        app.state.audit_error = str(exc)
+    yield
+
+
+app = FastAPI(title="通用 WMS AI 接入服务", version="0.1.0", lifespan=lifespan)
+
+# 浏览器前端（默认 localhost 开发态）直连本服务的跨域支持。
+# AI 服务无鉴权，生产部署务必用 AI_CORS_ORIGINS 收紧为明确的前端域名，
+# 不要用 '*'（凭据/内网暴露风险）。逗号分隔多个来源。
+_cors_raw = os.environ.get(
+    "AI_CORS_ORIGINS",
+    "http://localhost:8888,http://127.0.0.1:8888,http://localhost:5173,http://127.0.0.1:5173",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in _cors_raw.split(",") if o.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
+)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, description="自然语言问题")
+
+
+class ApproveRequest(BaseModel):
+    approver: str = Field(..., min_length=1, description="审批人，必填")
+    note: str = ""
+
+
+class RejectRequest(BaseModel):
+    approver: str = Field(..., min_length=1, description="审批人，必填")
+    reason: str = Field(..., min_length=1, description="拒绝原因，必填")
+
+
+class RollbackRequest(BaseModel):
+    actor: str = Field(..., min_length=1, description="回滚操作人，必填")
+    note: str = ""
+
+
+class ExecutionTraceRequest(BaseModel):
+    """前端用登录 token 直接调 WMS API 成功后的回调载荷；AI 服务不写业务库。"""
+
+    actor: str = Field(..., min_length=1, description="确认执行的操作人，必填")
+    execution_type: str = Field(..., min_length=1, description="wave_created / wave_issued / putaway_issued 等")
+    external_id: str | int = Field(..., description="真实波次/任务ID，用于幂等键")
+    external_no: str = Field(..., min_length=1, description="波次号/单号，供前端展示")
+    detail: dict[str, Any] = Field(default_factory=dict, description="结构化执行补充信息")
+
+
+class CreateSuggestionRequest(BaseModel):
+    suggestion_type: str = Field(..., min_length=1)
+    content: dict[str, Any] = Field(..., description="AI 建议内容 JSON，只读草稿")
+    input_params: dict[str, Any] = Field(default_factory=dict)
+    adapter: str = ""
+    agent_mode: str = "native"
+
+
+def _audit_guard() -> None:
+    if getattr(app.state, "store", None) is None:
+        raise HTTPException(
+            status_code=503,
+            detail=f"审计存储不可用: {getattr(app.state, 'audit_error', '未知错误')}",
+        )
+
+
+def _audit_http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, AuditNotFound):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, AuditConflict):
+        return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=400, detail=str(exc))
+    return HTTPException(status_code=500, detail=str(exc))
+
+
+async def _record_suggestion_calls(
+    result: dict[str, Any],
+) -> tuple[list[dict[str, Any]], str | None]:
+    """把 /chat 中成功的建议类工具结果落为 pending 草稿；失败不影响问答。"""
+    store = app.state.store
+    audit_error: str | None = getattr(app.state, "audit_error", None)
+    recorded: list[dict[str, Any]] = []
+    if store is None:
+        return recorded, audit_error
+    adapter = app.state.adapter.config.name
+    agent_mode = app.state.settings.agent_mode
+    execution_mode = getattr(app.state, "execution_mode", None) or "audit_only"
+    for call in result.get("tool_calls") or []:
+        if not isinstance(call, dict):
+            continue
+        name = str(call.get("name") or "")
+        if name not in SUGGESTION_TOOLS:
+            continue
+        tool_result = call.get("result")
+        if not isinstance(tool_result, dict) or not tool_result.get("ok"):
+            continue
+        arguments = call.get("arguments")
+        if not isinstance(arguments, dict):
+            arguments = {}
+        try:
+            row = await asyncio.to_thread(
+                store.create,
+                name,
+                adapter,
+                agent_mode,
+                execution_mode,
+                arguments,
+                tool_result,
+            )
+        except Exception as exc:
+            audit_error = str(exc)
+            continue
+        recorded.append(
+            {
+                "id": row.get("id"),
+                "status": "pending",
+                "suggestion_type": name,
+            }
+        )
+    return recorded, audit_error
+
+
+DEFAULT_HEALTH_CACHE_TTL = 5.0
+HealthProbe = tuple[bool, str | None, dict[str, Any]]
+
+
+def _health_cache_ttl() -> float:
+    """HEALTH_CACHE_TTL（秒）：非法值回退 5，0 表示禁用缓存。"""
+    raw = os.environ.get("HEALTH_CACHE_TTL")
+    if raw is None or not str(raw).strip():
+        return DEFAULT_HEALTH_CACHE_TTL
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except (TypeError, ValueError):
+        return DEFAULT_HEALTH_CACHE_TTL
+
+
+class HealthProbeCache:
+    """进程内 TTL 探活缓存；asyncio.Lock 防止并发请求惊群重复打 DB/Ollama。"""
+
+    def __init__(self, ttl: float) -> None:
+        self.ttl = max(0.0, float(ttl))
+        self._lock = asyncio.Lock()
+        self._expires_at = 0.0
+        self._value: HealthProbe | None = None
+
+    async def get_or_probe(
+        self, probe: Callable[[], Awaitable[HealthProbe]]
+    ) -> HealthProbe:
+        if self.ttl <= 0:
+            return await probe()
+        now = time.monotonic()
+        if self._value is not None and now < self._expires_at:
+            return self._value
+        async with self._lock:
+            now = time.monotonic()
+            if self._value is not None and now < self._expires_at:
+                return self._value
+            value = await probe()
+            self._value = value
+            self._expires_at = time.monotonic() + self.ttl
+            return value
+
+
+def _get_health_cache() -> HealthProbeCache:
+    ttl = _health_cache_ttl()
+    cache = getattr(app.state, "health_cache", None)
+    if not isinstance(cache, HealthProbeCache) or cache.ttl != ttl:
+        cache = HealthProbeCache(ttl)
+        app.state.health_cache = cache
+    return cache
+
+
+@app.get("/health")
+async def health() -> dict[str, Any]:
+    adapter: SqlAdapter = app.state.adapter
+    client: Any = app.state.client
+    settings = app.state.settings
+
+    async def probe() -> HealthProbe:
+        try:
+            db_ok = bool(adapter.health_check())
+            db_error = None
+        except Exception as exc:
+            db_ok, db_error = False, str(exc)
+        return db_ok, db_error, await client.health()
+
+    db_ok, db_error, llm_health = await _get_health_cache().get_or_probe(probe)
+    audit_error = getattr(app.state, "audit_error", None)
+    backend = str(getattr(settings, "llm_backend", "ollama") or "ollama")
+    llm = {
+        "backend": backend,
+        "model": getattr(settings, "llm_model", "") or getattr(settings, "ollama_model", ""),
+        "base_url": getattr(settings, "llm_base_url", "") or getattr(settings, "ollama_base_url", ""),
+        "health": llm_health,
+    }
+    return {
+        "status": "ok" if db_ok and llm_health.get("ok") else "degraded",
+        "adapter": adapter.config.name,
+        "dialect": adapter.config.dialect,
+        "database": adapter.config.database,
+        "db": {"ok": db_ok, "error": db_error},
+        "llm": llm,
+        # 保留旧字段，避免已有前端/探活脚本因切换字段而中断。
+        "ollama": llm_health,
+        "tools": app.state.registry.names(),
+        "audit": {
+            "ok": audit_error is None and getattr(app.state, "store", None) is not None,
+            "error": audit_error,
+            "mode": getattr(app.state, "execution_mode", None),
+        },
+    }
+
+
+@app.post("/chat")
+async def chat(request: ChatRequest) -> dict[str, Any]:
+    orchestrator: Orchestrator = app.state.orchestrator
+    try:
+        result = await orchestrator.answer(request.message)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Agent 执行失败 [{type(exc).__name__}]: {exc or '无错误详情'}") from exc
+    suggestions, audit_error = await _record_suggestion_calls(result)
+    response: dict[str, Any] = {
+        "question": request.message,
+        "answer": result["answer"],
+        "mode": result["mode"],
+        "tool_calls": result["tool_calls"],
+        "adapter": app.state.adapter.config.name,
+        "suggestions": suggestions,
+    }
+    if audit_error:
+        response["audit_error"] = audit_error
+    return response
+
+
+@app.get("/tools")
+async def tools() -> dict[str, Any]:
+    registry = app.state.registry
+    return {
+        "tools": registry.describe(),
+        "ollama_tools": registry.ollama_tools(),
+        "write_tools": WRITE_TOOL_STUBS,
+    }
+
+
+@app.get("/suggestions")
+async def list_suggestions(status: str | None = None, limit: int = 50) -> dict[str, Any]:
+    _audit_guard()
+    try:
+        items = await asyncio.to_thread(app.state.store.list, status, limit)
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {"items": items, "count": len(items)}
+
+
+@app.post("/suggestions", status_code=201)
+async def create_suggestion(payload: CreateSuggestionRequest) -> dict[str, Any]:
+    _audit_guard()
+    adapter = payload.adapter or app.state.adapter.config.name
+    agent_mode = payload.agent_mode or app.state.settings.agent_mode
+    execution_mode = getattr(app.state, "execution_mode", None) or "audit_only"
+    try:
+        row = await asyncio.to_thread(
+            app.state.store.create,
+            payload.suggestion_type,
+            adapter,
+            agent_mode,
+            execution_mode,
+            payload.input_params,
+            payload.content,
+        )
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {"suggestion": row}
+
+
+@app.get("/suggestions/{suggestion_id}")
+async def get_suggestion(suggestion_id: int) -> dict[str, Any]:
+    _audit_guard()
+    try:
+        row = await asyncio.to_thread(app.state.store.get, suggestion_id)
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"建议不存在: {suggestion_id}")
+    return {"suggestion": row}
+
+
+@app.get("/suggestions/{suggestion_id}/log")
+async def get_approval_log(suggestion_id: int) -> dict[str, Any]:
+    _audit_guard()
+    try:
+        items = await asyncio.to_thread(app.state.store.approval_log, suggestion_id)
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {"suggestion_id": suggestion_id, "items": items, "count": len(items)}
+
+
+@app.get("/execution-traces")
+async def get_all_execution_traces() -> dict[str, Any]:
+    """全局操作日志：返回所有通过 AI 执行过的任务留痕（按时间倒序）。"""
+    _audit_guard()
+    try:
+        items = await asyncio.to_thread(app.state.store.all_execution_traces)
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/suggestions/{suggestion_id}/execution-trace")
+async def get_execution_trace(suggestion_id: int) -> dict[str, Any]:
+    """返回该建议触发的全部真实波次/任务留痕，供前端展示。"""
+    _audit_guard()
+    try:
+        items = await asyncio.to_thread(app.state.store.execution_traces, suggestion_id)
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {"suggestion_id": suggestion_id, "items": items, "count": len(items)}
+
+
+@app.post("/suggestions/{suggestion_id}/execution-trace")
+async def record_execution_trace(
+    suggestion_id: int, payload: ExecutionTraceRequest
+) -> dict[str, Any]:
+    """前端执行成功后的回调登记：只写审计留痕，不推进建议状态。"""
+    _audit_guard()
+    try:
+        return await asyncio.to_thread(
+            app.state.store.record_execution_trace,
+            suggestion_id,
+            payload.actor,
+            payload.execution_type,
+            str(payload.external_id),
+            payload.external_no,
+            payload.detail,
+        )
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+
+
+@app.post("/suggestions/{suggestion_id}/approve")
+async def approve_suggestion(
+    suggestion_id: int, payload: ApproveRequest
+) -> dict[str, Any]:
+    _audit_guard()
+    try:
+        approved = await asyncio.to_thread(
+            app.state.store.approve, suggestion_id, payload.approver, payload.note
+        )
+        outcome = await asyncio.to_thread(app.state.executor.execute, approved)
+        final = await asyncio.to_thread(
+            app.state.store.mark_execution,
+            suggestion_id,
+            outcome.status,
+            outcome.as_dict(),
+        )
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {"suggestion": final, "execution": outcome.as_dict()}
+
+
+@app.post("/suggestions/{suggestion_id}/reject")
+async def reject_suggestion(
+    suggestion_id: int, payload: RejectRequest
+) -> dict[str, Any]:
+    _audit_guard()
+    try:
+        row = await asyncio.to_thread(
+            app.state.store.reject, suggestion_id, payload.approver, payload.reason
+        )
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {"suggestion": row}
+
+
+@app.post("/suggestions/{suggestion_id}/rollback")
+async def rollback_suggestion(
+    suggestion_id: int, payload: RollbackRequest
+) -> dict[str, Any]:
+    """按执行前快照反向写回业务库；仅 executed/failed 可回滚，重复回滚 409。"""
+    _audit_guard()
+    execution_config = getattr(app.state, "execution_config", None) or load_execution_config()
+    try:
+        row = await asyncio.to_thread(
+            app.state.store.rollback,
+            suggestion_id,
+            payload.actor,
+            execution_config,
+            payload.note,
+        )
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {
+        "suggestion": row,
+        "rollback": {
+            "suggestion_id": suggestion_id,
+            "actor": payload.actor,
+            "status": row.get("status"),
+            "note": payload.note,
+        },
+    }

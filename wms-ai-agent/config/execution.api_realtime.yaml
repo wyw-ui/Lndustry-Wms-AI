@@ -1,0 +1,24 @@
+# 方案 A 真实 API 回写联调专用配置（不是默认配置）。
+# 用法：脚本中 ExecutionConfig.from_yaml(本文件) + 环境变量 WMS_API_TOKEN。
+# 默认 config/execution.yaml 仍为 audit_only，不受本文件影响。
+mode: api
+
+audit_only:
+  result_message: "审计闭环完成，未对业务库写入"
+
+api:
+  base_url: "http://127.0.0.1:5005"
+  timeout_seconds: 30
+  endpoints:
+    # 幂等重算 wms_inventory.qty；路径来自统一契约，无 body，query 传 warehouseId。
+    suggest_replenishment:
+      contract_ref: wmsInventory.refreshTotal
+      http_method: "POST"
+      query_params:
+        warehouseId: 0
+      body_template: null
+
+sql:
+  connection_env: {}
+  whitelist: {}
+  mappings: {}

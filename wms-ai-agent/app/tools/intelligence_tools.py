@@ -1,0 +1,351 @@
+"""9 个预测/预警/异常/路径类只读工具。数据走适配器，计算走纯函数引擎。"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+from ..adapters.sql_adapter import SqlAdapter
+from ..algorithms.params import section as algorithm_section
+from ..algorithms.intelligence import (
+    detect_anomalies,
+    forecast_demand,
+    forecast_labor,
+    predict_fulfillment_risk,
+    predict_maintenance,
+    predict_stockout,
+    suggest_pick_path,
+    suggest_replenishment,
+    suggest_transfer,
+)
+from ..domain.models import ToolResult
+from .registry import ToolDefinition, ToolRegistry
+
+
+def _movements(adapter: SqlAdapter, weeks: int = 8) -> list[Any]:
+    return adapter.analysis_movements(since=datetime.now() - timedelta(weeks=weeks))
+
+
+def _pick_sku(adapter: SqlAdapter, sku_code: str | None, movements: list[Any]) -> str | None:
+    if sku_code:
+        return sku_code
+    counts: dict[str, int] = {}
+    for movement in movements:
+        code = movement.sku_code or movement.sku_name
+        if code:
+            counts[code] = counts.get(code, 0) + 1
+    return max(counts, key=counts.get) if counts else None
+
+
+def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> ToolRegistry:
+    def forecast_demand_tool(sku_code: str | None = None, days: int = 7) -> dict[str, Any]:
+        try:
+            movements = _movements(adapter)
+            selected = _pick_sku(adapter, sku_code, movements)
+            result = forecast_demand(
+                movements, selected, days=int(days or 7),
+                params=algorithm_section("forecast"),
+            )
+            return ToolResult(
+                ok=True,
+                tool="forecast_demand",
+                data=result[:10],
+                count=len(result),
+                meta={"sku_filter": selected, "requires_confirmation": True},
+            ).model_dump()
+        except Exception as exc:
+            return ToolResult(ok=False, tool="forecast_demand", error=str(exc)).model_dump()
+
+    def predict_stockout_tool(
+        sku_code: str | None = None, horizon_days: int = 14
+    ) -> dict[str, Any]:
+        try:
+            movements = _movements(adapter)
+            selected = _pick_sku(adapter, sku_code, movements)
+            forecasts = forecast_demand(
+                movements, selected, days=horizon_days,
+                params=algorithm_section("forecast"),
+            )
+            result = predict_stockout(
+                forecasts,
+                adapter.query_inventory(limit=200),
+                adapter.stock_warnings(),
+                horizon_days=int(horizon_days or 14),
+            )
+            return ToolResult(
+                ok=True,
+                tool="predict_stockout",
+                data=result[:10],
+                count=len(result),
+                meta={"sku_filter": selected, "requires_confirmation": True},
+            ).model_dump()
+        except Exception as exc:
+            return ToolResult(ok=False, tool="predict_stockout", error=str(exc)).model_dump()
+
+    def suggest_replenishment_tool(
+        sku_code: str | None = None, warehouse_code: str | None = None
+    ) -> dict[str, Any]:
+        try:
+            movements = _movements(adapter)
+            selected = _pick_sku(adapter, sku_code, movements)
+            forecasts = forecast_demand(
+                movements, selected, days=14,
+                params=algorithm_section("forecast"),
+            )
+            inventory = adapter.query_inventory(
+                warehouse_code=warehouse_code or None, limit=200
+            )
+            result = suggest_replenishment(
+                forecasts, inventory, adapter.stock_warnings(), lead_time_days=3
+            )
+            return ToolResult(
+                ok=True,
+                tool="suggest_replenishment",
+                data=result[:10],
+                count=len(result),
+                meta={"sku_filter": selected, "warehouse_filter": warehouse_code, "requires_confirmation": True},
+            ).model_dump()
+        except Exception as exc:
+            return ToolResult(ok=False, tool="suggest_replenishment", error=str(exc)).model_dump()
+
+    def suggest_transfer_tool(sku_code: str | None = None) -> dict[str, Any]:
+        try:
+            # 第二级评审修复：先算预测，按"预测缺口"口径给调拨量
+            movements = _movements(adapter)
+            selected = _pick_sku(adapter, sku_code, movements)
+            forecasts = forecast_demand(
+                movements, selected, days=14, params=algorithm_section("forecast")
+            )
+            result = suggest_transfer(
+                adapter.query_inventory(limit=200),
+                adapter.task_records(),
+                adapter.stock_warnings(),
+                sku_code=sku_code or None,
+                forecasts=forecasts,
+                params=algorithm_section("transfer"),
+            )
+            return ToolResult(
+                ok=True,
+                tool="suggest_transfer",
+                data=result[:10],
+                count=len(result),
+                meta={"requires_confirmation": True, "basis": "库存快照 + 未完成任务近似在途"},
+            ).model_dump()
+        except Exception as exc:
+            return ToolResult(ok=False, tool="suggest_transfer", error=str(exc)).model_dump()
+
+    def forecast_labor_tool(warehouse_code: str | None = None, days: int = 7) -> dict[str, Any]:
+        try:
+            result = forecast_labor(
+                adapter.fulfillment_orders(warehouse_code or None),
+                adapter.task_records(warehouse_code or None),
+                warehouse_code=warehouse_code or None,
+                days=int(days or 7),
+                params=algorithm_section("labor"),
+            )
+            return ToolResult(
+                ok=True,
+                tool="forecast_labor",
+                data=result,
+                meta={"requires_confirmation": True},
+            ).model_dump()
+        except Exception as exc:
+            return ToolResult(ok=False, tool="forecast_labor", error=str(exc)).model_dump()
+
+    def detect_anomalies_tool(warehouse_code: str | None = None) -> dict[str, Any]:
+        try:
+            receipts = adapter.inbound_receipts()
+            checks = adapter.check_results()
+            tasks = adapter.task_records(warehouse_code or None)
+            if warehouse_code:
+                receipts = [r for r in receipts if r.warehouse_code == warehouse_code]
+                checks = [c for c in checks if c.warehouse_code == warehouse_code]
+            result = detect_anomalies(receipts, checks, tasks)
+            return ToolResult(
+                ok=True,
+                tool="detect_anomalies",
+                data=result[:30],
+                count=len(result),
+                meta={"warehouse_filter": warehouse_code, "requires_confirmation": True},
+            ).model_dump()
+        except Exception as exc:
+            return ToolResult(ok=False, tool="detect_anomalies", error=str(exc)).model_dump()
+
+    def predict_fulfillment_risk_tool(
+        order_no: str | None = None, warehouse_code: str | None = None
+    ) -> dict[str, Any]:
+        try:
+            orders = adapter.fulfillment_orders(warehouse_code or None)
+            if order_no:
+                matched = [order for order in orders if order.order_no == order_no]
+                warnings: list[str] = []
+                if not matched:
+                    warnings.append(f"未找到订单 {order_no}，已按全部订单评估")
+                    matched = orders
+            else:
+                matched = orders
+                warnings = []
+            result = predict_fulfillment_risk(matched)
+            return ToolResult(
+                ok=True,
+                tool="predict_fulfillment_risk",
+                data=result[:20],
+                count=len(result),
+                meta={"warnings": warnings, "requires_confirmation": True},
+            ).model_dump()
+        except Exception as exc:
+            return ToolResult(ok=False, tool="predict_fulfillment_risk", error=str(exc)).model_dump()
+
+    def predict_maintenance_tool(device_id: str | None = None) -> dict[str, Any]:
+        try:
+            devices = adapter.device_records()
+            records = adapter.maintenance_records()
+            if device_id:
+                filtered = [
+                    device
+                    for device in devices
+                    if str(device.id) == str(device_id) or device.code == device_id
+                ]
+                warnings: list[str] = []
+                if not filtered:
+                    warnings.append(f"未找到设备 {device_id}，已按全部设备评估")
+                    filtered = devices
+                devices = filtered
+            else:
+                warnings = []
+            result = predict_maintenance(devices, records)
+            return ToolResult(
+                ok=True,
+                tool="predict_maintenance",
+                data=result[:10],
+                count=len(result),
+                meta={"warnings": warnings, "requires_confirmation": True},
+            ).model_dump()
+        except Exception as exc:
+            return ToolResult(ok=False, tool="predict_maintenance", error=str(exc)).model_dump()
+
+    def suggest_pick_path_tool(
+        wave_no: str | None = None,
+        warehouse_code: str | None = None,
+        routing_strategy: str = "NEAREST",
+    ) -> dict[str, Any]:
+        try:
+            locations = adapter.list_locations(warehouse_code or None)
+            location_codes = {location.id: location.code for location in locations}
+            occupancy = adapter.location_occupancy()
+            pick_codes = [
+                location_codes[item.location_id]
+                for item in occupancy
+                if item.location_id in location_codes
+            ]
+            result = suggest_pick_path(
+                wave_no,
+                locations,
+                pick_codes,
+                adapter.task_records(warehouse_code or None),
+                adapter.device_records(),
+                routing_strategy=str(routing_strategy or "NEAREST").upper(),
+            )
+            return ToolResult(
+                ok=True,
+                tool="suggest_pick_path",
+                data=result,
+                meta={
+                    "requires_confirmation": True,
+                    "basis": "库位坐标 + 历史任务密度 + 设备状态",
+                    "routing_strategy": result.get("routing_strategy"),
+                },
+            ).model_dump()
+        except Exception as exc:
+            return ToolResult(ok=False, tool="suggest_pick_path", error=str(exc)).model_dump()
+
+    definitions = [
+        (
+            "forecast_demand",
+            "基于近8周出库流水预测未来N天物料需求量、趋势与置信区间；返回具体数字。",
+            {"sku_code": "物料编码或名称，可选，不填则自动取流水最活跃的物料", "days": "预测天数，默认7"},
+            ["forecast_demand_tool", ("days", int)],
+        ),
+        (
+            "predict_stockout",
+            "结合预测需求、当前可用库存与预警阈值计算预计缺货天数和高中低风险等级。",
+            {"sku_code": "物料编码或名称，可选", "horizon_days": "预测窗口天数，默认14"},
+            ["predict_stockout_tool", ("horizon_days", int)],
+        ),
+        (
+            "suggest_replenishment",
+            "按预测需求×补货周期减可用库存计算动态补货量与触发原因，替代固定阈值。",
+            {"sku_code": "物料编码或名称，可选", "warehouse_code": "真实仓库编码，可选，禁止编造"},
+            ["suggest_replenishment_tool", None],
+        ),
+        (
+            "suggest_transfer",
+            "跨仓调拨建议：从有货仓调到缺货仓，数量、源/目标仓与在途口径说明。",
+            {"sku_code": "物料编码或名称，可选"},
+            ["suggest_transfer_tool", None],
+        ),
+        (
+            "forecast_labor",
+            "按历史订单、任务、拣选行预测未来N天人力需求（人时/人数 KPI 卡）。",
+            {"warehouse_code": "真实仓库编码，可选，禁止编造", "days": "预测天数，默认7"},
+            ["forecast_labor_tool", ("days", int)],
+        ),
+        (
+            "detect_anomalies",
+            "聚合入库短收、盘点差异、盘点录入缺失、任务异常，输出异常清单与根因线索。",
+            {"warehouse_code": "真实仓库编码，可选，禁止编造"},
+            ["detect_anomalies_tool", None],
+        ),
+        (
+            "predict_fulfillment_risk",
+            "按计划时间、任务进度与历史履约率识别延迟风险订单并给出升级建议。",
+            {"order_no": "订单号，可选", "warehouse_code": "真实仓库编码，可选，禁止编造"},
+            ["predict_fulfillment_risk_tool", None],
+        ),
+        (
+            "predict_maintenance",
+            "基于维护记录间隔、耗时与成本预测设备下次维护窗口和故障风险。",
+            {"device_id": "设备ID或编码，可选"},
+            ["predict_maintenance_tool", None],
+        ),
+        (
+            "suggest_pick_path",
+            "拣货路径规划，支持NEAREST最近邻/S_SHAPE蛇形/RETURN返回型巷道策略，含距离、耗时与拥堵/设备因子；只读建议。",
+            {
+                "wave_no": "波次号，可选",
+                "warehouse_code": "真实仓库编码，可选，禁止编造",
+                "routing_strategy": "路径策略：NEAREST/S_SHAPE/RETURN，默认NEAREST",
+            },
+            ["suggest_pick_path_tool", None],
+        ),
+    ]
+    handlers = {
+        "forecast_demand_tool": forecast_demand_tool,
+        "predict_stockout_tool": predict_stockout_tool,
+        "suggest_replenishment_tool": suggest_replenishment_tool,
+        "suggest_transfer_tool": suggest_transfer_tool,
+        "forecast_labor_tool": forecast_labor_tool,
+        "detect_anomalies_tool": detect_anomalies_tool,
+        "predict_fulfillment_risk_tool": predict_fulfillment_risk_tool,
+        "predict_maintenance_tool": predict_maintenance_tool,
+        "suggest_pick_path_tool": suggest_pick_path_tool,
+    }
+    for name, description, properties, handler_spec in definitions:
+        required: list[str] = []
+        if name == "suggest_locations":
+            required = ["sku_code"]
+        registry.register(
+            ToolDefinition(
+                name=name,
+                description=description,
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        key: {"type": "string" if key in {"sku_code", "warehouse_code", "order_no", "device_id", "wave_no"} else "integer", "description": value}
+                        for key, value in properties.items()
+                    },
+                    "required": required,
+                },
+            ),
+            handlers[handler_spec[0]],
+        )
+    return registry

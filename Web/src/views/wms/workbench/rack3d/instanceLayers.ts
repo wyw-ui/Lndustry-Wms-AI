@@ -35,6 +35,391 @@ export interface PalletStyle {
 /** 货箱颜色板：按库位 Id 取色，保证同一库位每次加载颜色稳定 */
 const CARGO_COLORS = [0xd8b56a, 0x6fbf8f, 0xd8895a, 0x5aa5c9, 0xc9ced6, 0xb0885a];
 
+// ===== 程序化纹理：全部 CanvasTexture，零外部资源；按 sRGB 解释颜色，统一 RepeatWrapping =====
+/** 固定种子随机，保证每次构建/截图纹理一致 */
+function seededRandom(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state * 1664525 + 1013904223) >>> 0;
+		return state / 4294967296;
+	};
+}
+
+function makeCanvasTexture(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+	const canvas = document.createElement('canvas');
+	canvas.width = width;
+	canvas.height = height;
+	const ctx = canvas.getContext('2d');
+	if (ctx) draw(ctx);
+	const texture = new THREE.CanvasTexture(canvas);
+	texture.colorSpace = THREE.SRGBColorSpace;
+	texture.wrapS = THREE.RepeatWrapping;
+	texture.wrapT = THREE.RepeatWrapping;
+	texture.anisotropy = 4;
+	return texture;
+}
+
+/** 镀锌板：冷灰底 + 细密锌花，给立柱金属反射加微观层次 */
+export function createGalvanizedTexture(): THREE.CanvasTexture {
+	return makeCanvasTexture(256, 256, (ctx) => {
+		const rnd = seededRandom(1042);
+		ctx.fillStyle = '#bac6d2';
+		ctx.fillRect(0, 0, 256, 256);
+		for (let i = 0; i < 5200; i++) {
+			const v = Math.floor(165 + rnd() * 80);
+			ctx.fillStyle = `rgba(${v},${v + 4},${v + 10},${0.05 + rnd() * 0.16})`;
+			ctx.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 1 + rnd() * 2);
+		}
+		ctx.strokeStyle = 'rgba(90,110,132,0.14)';
+		ctx.lineWidth = 1;
+		for (let i = -256; i < 512; i += 26) {
+			ctx.beginPath();
+			ctx.moveTo(i, 0);
+			ctx.lineTo(i + 256, 256);
+			ctx.stroke();
+		}
+		// 立柱安装孔：货架立柱上的长条冲压孔，深色孔身 + 下沿高光模拟凹陷
+		for (let y = 14; y < 256; y += 24) {
+			ctx.fillStyle = 'rgba(22,32,44,0.58)';
+			ctx.fillRect(121, y, 13, 7);
+			ctx.fillStyle = 'rgba(255,255,255,0.2)';
+			ctx.fillRect(121, y + 7, 13, 1);
+		}
+	});
+}
+
+/** 拉丝钢：水平细纹 + 高光带，横梁/导轨/货叉共用 */
+export function createBrushedMetalTexture(): THREE.CanvasTexture {
+	return makeCanvasTexture(256, 256, (ctx) => {
+		const rnd = seededRandom(7319);
+		ctx.fillStyle = '#cbd5df';
+		ctx.fillRect(0, 0, 256, 256);
+		for (let y = 0; y < 256; y++) {
+			const v = Math.floor(185 + rnd() * 58);
+			ctx.fillStyle = `rgba(${v},${v + 4},${v + 8},${0.05 + rnd() * 0.11})`;
+			ctx.fillRect(0, y, 256, 1);
+		}
+		const glow = ctx.createLinearGradient(0, 0, 0, 256);
+		glow.addColorStop(0, 'rgba(255,255,255,0.22)');
+		glow.addColorStop(0.45, 'rgba(255,255,255,0)');
+		glow.addColorStop(1, 'rgba(30,50,70,0.16)');
+		ctx.fillStyle = glow;
+		ctx.fillRect(0, 0, 256, 256);
+	});
+}
+
+/**
+ * 划痕法线贴图：先画高度图（细密拉丝 + 随机斜划痕），再用 Sobel 算子转成切线空间法线。
+ * 法线贴图必须保持 NoColorSpace——不能走 makeCanvasTexture 的 sRGB 口径，否则凹凸方向会反。
+ */
+export function createScratchNormalTexture(): THREE.CanvasTexture {
+	const size = 256;
+	const hCanvas = document.createElement('canvas');
+	hCanvas.width = hCanvas.height = size;
+	const hctx = hCanvas.getContext('2d');
+	if (!hctx) return new THREE.CanvasTexture(hCanvas);
+	const rnd = seededRandom(3317);
+	hctx.fillStyle = '#808080';
+	hctx.fillRect(0, 0, size, size);
+	for (let y = 0; y < size; y++) {
+		const v = Math.round(128 + (rnd() - 0.5) * 26);
+		hctx.fillStyle = `rgb(${v},${v},${v})`;
+		hctx.fillRect(0, y, size, 1);
+	}
+	hctx.lineCap = 'round';
+	for (let i = 0; i < 110; i++) {
+		const x = rnd() * size;
+		const y = rnd() * size;
+		const len = 8 + rnd() * 46;
+		hctx.strokeStyle = rnd() > 0.5 ? 'rgba(236,236,236,0.55)' : 'rgba(28,28,28,0.55)';
+		hctx.lineWidth = 0.6 + rnd() * 1.1;
+		hctx.beginPath();
+		hctx.moveTo(x, y);
+		hctx.lineTo(x + (rnd() > 0.5 ? len : -len), y + (rnd() - 0.5) * 5);
+		hctx.stroke();
+	}
+	const src = hctx.getImageData(0, 0, size, size).data;
+	const nCanvas = document.createElement('canvas');
+	nCanvas.width = nCanvas.height = size;
+	const nctx = nCanvas.getContext('2d');
+	if (!nctx) return new THREE.CanvasTexture(nCanvas);
+	const img = nctx.createImageData(size, size);
+	const height = (x: number, y: number): number =>
+		src[(((y + size) % size) * size + (x + size) % size) * 4] / 255;
+	for (let y = 0; y < size; y++) {
+		for (let x = 0; x < size; x++) {
+			const nx = -(height(x + 1, y) - height(x - 1, y)) * 2.4;
+			const ny = -(height(x, y + 1) - height(x, y - 1)) * 2.4;
+			const len = Math.hypot(nx, ny, 1);
+			const i = (y * size + x) * 4;
+			img.data[i] = Math.round((nx / len * 0.5 + 0.5) * 255);
+			img.data[i + 1] = Math.round((ny / len * 0.5 + 0.5) * 255);
+			img.data[i + 2] = Math.round((1 / len * 0.5 + 0.5) * 255);
+			img.data[i + 3] = 255;
+		}
+	}
+	nctx.putImageData(img, 0, 0);
+	const tex = new THREE.CanvasTexture(nCanvas);
+	tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+	tex.anisotropy = 4;
+	return tex;
+}
+
+/** 黄黑警示斜纹：45°条纹 + 擦痕脏污，用于贴地警示带与安全柱反光膜 */
+export function createHazardStripeTexture(): THREE.CanvasTexture {
+	return makeCanvasTexture(256, 256, (ctx) => {
+		const rnd = seededRandom(6601);
+		ctx.fillStyle = '#1b1b18';
+		ctx.fillRect(0, 0, 256, 256);
+		ctx.save();
+		ctx.translate(128, 128);
+		ctx.rotate(-Math.PI / 4);
+		for (let i = -300; i < 512; i += 38) {
+			ctx.fillStyle = '#e3b324';
+			ctx.fillRect(i, -300, 19, 600);
+		}
+		ctx.restore();
+		// 磨损：脏污 + 擦亮斑，避免刚喷漆的塑料感
+		for (let i = 0; i < 1100; i++) {
+			const a = 0.03 + rnd() * 0.2;
+			ctx.fillStyle = rnd() > 0.5 ? `rgba(24,22,18,${a})` : `rgba(238,231,208,${a * 0.75})`;
+			ctx.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 5, 1 + rnd() * 2);
+		}
+	});
+}
+
+/**
+ * 粗糙度噪点图：斑驳灰度，让黄色地台的反光"脏"起来。
+ * roughnessMap 读的是灰度数据，必须 NoColorSpace，不能走 sRGB 口径。
+ */
+export function createRoughnessNoiseTexture(): THREE.CanvasTexture {
+	const canvas = document.createElement('canvas');
+	canvas.width = canvas.height = 256;
+	const ctx = canvas.getContext('2d');
+	if (!ctx) return new THREE.CanvasTexture(canvas);
+	const rnd = seededRandom(4891);
+	const img = ctx.createImageData(256, 256);
+	for (let y = 0; y < 256; y++) {
+		for (let x = 0; x < 256; x++) {
+			// 低频斑块 + 高频颗粒
+			const patch = Math.sin(x * 0.045) * Math.cos(y * 0.037) * 26;
+			const grain = (rnd() - 0.5) * 44;
+			const v = Math.max(40, Math.min(225, 138 + patch + grain));
+			const i = (y * 256 + x) * 4;
+			img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+			img.data[i + 3] = 255;
+		}
+	}
+	ctx.putImageData(img, 0, 0);
+	const tex = new THREE.CanvasTexture(canvas);
+	tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+	tex.anisotropy = 4;
+	return tex;
+}
+
+/** 工业标识牌：底色 + 内嵌阴影 + 白色描边 + 文字投影，替代纯色文字块 */
+export function createIndustrialSignTexture(text: string, bg: string, fg: string): THREE.CanvasTexture {
+	return makeCanvasTexture(512, 160, (ctx) => {
+		const rnd = seededRandom(1207);
+		ctx.fillStyle = bg;
+		ctx.fillRect(0, 0, 512, 160);
+		// 内嵌面板：先画一层深色阴影再缩回底色，形成冲压面板的厚度感
+		ctx.fillStyle = 'rgba(0,0,0,0.38)';
+		ctx.fillRect(10, 10, 492, 140);
+		ctx.fillStyle = bg;
+		ctx.fillRect(14, 14, 484, 132);
+		ctx.strokeStyle = fg;
+		ctx.lineWidth = 5;
+		ctx.strokeRect(23, 23, 466, 114);
+		ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+		ctx.lineWidth = 1.5;
+		ctx.strokeRect(31, 31, 450, 98);
+		ctx.font = 'bold 70px "Microsoft YaHei", sans-serif';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		ctx.fillStyle = 'rgba(0,0,0,0.5)';
+		ctx.fillText(text, 259, 85);
+		ctx.fillStyle = fg;
+		ctx.fillText(text, 256, 81);
+		// 轻微户外磨损
+		for (let i = 0; i < 260; i++) {
+			ctx.fillStyle = `rgba(255,255,255,${rnd() * 0.08})`;
+			ctx.fillRect(rnd() * 512, rnd() * 160, 1 + rnd() * 3, 1);
+		}
+	});
+}
+
+/** 木纹：托盘面板/支脚专用，柔和年轮线 + 节点 */
+export function createWoodTexture(): THREE.CanvasTexture {
+	return makeCanvasTexture(256, 256, (ctx) => {
+		const rnd = seededRandom(2177);
+		ctx.fillStyle = '#c69a63';
+		ctx.fillRect(0, 0, 256, 256);
+		for (let y = 0; y < 256; y += 2) {
+			const wave = Math.sin(y * 0.06) * 7 + Math.sin(y * 0.017) * 12;
+			const v = Math.floor(150 + rnd() * 45);
+			ctx.strokeStyle = `rgba(${v - 40},${v - 62},${v - 84},${0.12 + rnd() * 0.16})`;
+			ctx.lineWidth = 0.8 + rnd() * 1.2;
+			ctx.beginPath();
+			ctx.moveTo(0, y + wave * 0.3);
+			ctx.bezierCurveTo(80, y + wave, 170, y - wave * 0.5, 256, y + wave * 0.2);
+			ctx.stroke();
+		}
+		for (let i = 0; i < 4; i++) {
+			const x = 30 + rnd() * 196;
+			const y = 30 + rnd() * 196;
+			ctx.strokeStyle = 'rgba(92,58,28,0.22)';
+			ctx.lineWidth = 2;
+			ctx.beginPath();
+			ctx.ellipse(x, y, 9 + rnd() * 8, 4 + rnd() * 4, 0, 0, Math.PI * 2);
+			ctx.stroke();
+		}
+		// 板条拼缝：托盘面板近看是几块木板拼起来，不是一整块同色板
+		for (let y = 64; y < 256; y += 64) {
+			ctx.fillStyle = 'rgba(70,42,18,0.40)';
+			ctx.fillRect(0, y - 2, 256, 4);
+			ctx.fillStyle = 'rgba(255,226,180,0.13)';
+			ctx.fillRect(0, y + 2, 256, 2);
+		}
+	});
+}
+
+/** 瓦楞纸 + 标签面：货箱六面贴图，近看能读出「纸箱」而不是纯色块 */
+export function createCorrugatedTexture(): THREE.CanvasTexture {
+	return makeCanvasTexture(256, 256, (ctx) => {
+		const rnd = seededRandom(951);
+		ctx.fillStyle = '#d0b184';
+		ctx.fillRect(0, 0, 256, 256);
+		ctx.fillStyle = 'rgba(112,78,40,0.12)';
+		for (let x = 0; x < 256; x += 8) ctx.fillRect(x, 0, 2, 256);
+		for (let y = 0; y < 256; y += 3) {
+			ctx.fillStyle = `rgba(255,245,220,${0.02 + rnd() * 0.05})`;
+			ctx.fillRect(0, y, 256, 1);
+		}
+		// 封箱胶带：中缝一条半透明棕色胶带，纸箱从"彩色块"变成真实包装
+		ctx.fillStyle = 'rgba(178,142,94,0.46)';
+		ctx.fillRect(116, 0, 26, 138);
+		ctx.fillStyle = 'rgba(255,240,205,0.18)';
+		ctx.fillRect(118, 0, 3, 138);
+		// 箱体棱边压痕：顶面与侧面的折线，近景更像折叠纸箱
+		ctx.strokeStyle = 'rgba(96,66,34,0.28)';
+		ctx.lineWidth = 2;
+		ctx.beginPath();
+		ctx.moveTo(0, 3);
+		ctx.lineTo(256, 3);
+		ctx.moveTo(3, 0);
+		ctx.lineTo(3, 256);
+		ctx.stroke();
+		// 标签：浅底 + 深色表头 + 条码，尺寸控制在箱面中部偏下
+		ctx.fillStyle = 'rgba(250,248,240,0.92)';
+		ctx.fillRect(34, 138, 188, 92);
+		ctx.strokeStyle = 'rgba(60,58,52,0.6)';
+		ctx.lineWidth = 2;
+		ctx.strokeRect(34, 138, 188, 92);
+		ctx.fillStyle = '#2b4d74';
+		ctx.fillRect(34, 138, 188, 20);
+		ctx.fillStyle = '#ffffff';
+		ctx.font = 'bold 13px Arial, sans-serif';
+		ctx.fillText('WMS  LABEL', 44, 153);
+		ctx.fillStyle = '#222a33';
+		ctx.font = '10px Arial, sans-serif';
+		ctx.fillText('LOT / SKU / QTY', 44, 174);
+		for (let x = 44; x < 210; x += 5 + Math.floor(rnd() * 4)) {
+			ctx.fillRect(x, 184, 1 + Math.floor(rnd() * 2), 34);
+		}
+	});
+}
+
+/** 环氧地坪：细噪点 + 分区接缝 + 柔和光带，铺地后不再有「网格纸」观感 */
+export function createEpoxyTexture(): THREE.CanvasTexture {
+	return makeCanvasTexture(512, 512, (ctx) => {
+		const rnd = seededRandom(3391);
+		ctx.fillStyle = '#18293b';
+		ctx.fillRect(0, 0, 512, 512);
+		for (let i = 0; i < 24000; i++) {
+			const v = Math.floor(38 + rnd() * 60);
+			ctx.fillStyle = `rgba(${v},${v + 10},${v + 20},${0.02 + rnd() * 0.05})`;
+			ctx.fillRect(rnd() * 512, rnd() * 512, 1 + rnd() * 2, 1 + rnd() * 2);
+		}
+		// 地坪分区缝：淡色双线，避免规则黑网格
+		ctx.strokeStyle = 'rgba(145,170,195,0.08)';
+		ctx.lineWidth = 3;
+		for (const p of [0, 256, 512]) {
+			ctx.beginPath();
+			ctx.moveTo(p, 0);
+			ctx.lineTo(p, 512);
+			ctx.moveTo(0, p);
+			ctx.lineTo(512, p);
+			ctx.stroke();
+		}
+		const glow = ctx.createLinearGradient(0, 0, 512, 512);
+		glow.addColorStop(0, 'rgba(255,255,255,0.06)');
+		glow.addColorStop(0.5, 'rgba(255,255,255,0)');
+		glow.addColorStop(1, 'rgba(10,24,42,0.14)');
+		ctx.fillStyle = glow;
+		ctx.fillRect(0, 0, 512, 512);
+	});
+}
+
+/** 厂房彩钢压型板：竖向肋条 + 铆钉 + 轻微污渍，替代空旷场景里的纯色背景墙 */
+export function createWallPanelTexture(): THREE.CanvasTexture {
+	return makeCanvasTexture(256, 256, (ctx) => {
+		const rnd = seededRandom(6607);
+		ctx.fillStyle = '#8d9aa8';
+		ctx.fillRect(0, 0, 256, 256);
+		for (let x = 0; x < 256; x += 32) {
+			const shine = ctx.createLinearGradient(x, 0, x + 32, 0);
+			shine.addColorStop(0, 'rgba(24,38,54,0.38)');
+			shine.addColorStop(0.35, 'rgba(255,255,255,0.14)');
+			shine.addColorStop(0.72, 'rgba(255,255,255,0.03)');
+			shine.addColorStop(1, 'rgba(24,38,54,0.34)');
+			ctx.fillStyle = shine;
+			ctx.fillRect(x, 0, 32, 256);
+			ctx.fillStyle = 'rgba(36,52,68,0.35)';
+			ctx.fillRect(x, 0, 2, 256);
+		}
+		for (let i = 0; i < 1500; i++) {
+			ctx.fillStyle = `rgba(48,62,78,${0.02 + rnd() * 0.07})`;
+			ctx.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 3, 1 + rnd() * 5);
+		}
+		ctx.fillStyle = 'rgba(30,45,60,0.45)';
+		for (let y = 16; y < 256; y += 64) {
+			for (let x = 8; x < 256; x += 32) ctx.fillRect(x, y, 3, 3);
+		}
+	});
+}
+
+/** 电动卷帘门：横向帘片 + 警示斜纹，给厂房端墙一个明确的物流出入口 */
+export function createRollerDoorTexture(): THREE.CanvasTexture {
+	return makeCanvasTexture(256, 256, (ctx) => {
+		ctx.fillStyle = '#b9c3cb';
+		ctx.fillRect(0, 0, 256, 256);
+		for (let y = 0; y < 256; y += 14) {
+			ctx.fillStyle = 'rgba(40,54,68,0.30)';
+			ctx.fillRect(0, y, 256, 3);
+			ctx.fillStyle = 'rgba(255,255,255,0.30)';
+			ctx.fillRect(0, y + 4, 256, 2);
+		}
+		ctx.fillStyle = 'rgba(232,178,32,0.55)';
+		for (let x = -256; x < 512; x += 30) {
+			ctx.beginPath();
+			ctx.moveTo(x, 0);
+			ctx.lineTo(x + 9, 0);
+			ctx.lineTo(x + 9 + 40, 40);
+			ctx.lineTo(x + 40, 40);
+			ctx.closePath();
+			ctx.fill();
+			ctx.beginPath();
+			ctx.moveTo(x + 40, 216);
+			ctx.lineTo(x + 49, 216);
+			ctx.lineTo(x + 89, 256);
+			ctx.lineTo(x + 80, 256);
+			ctx.closePath();
+			ctx.fill();
+		}
+	});
+}
+
 // MM_SCALE / PALLET_W / PALLET_D / MAX_W / MAX_D 统一从 dimensions.ts 导入：
 // 容器 footprint 由库位格子尺寸派生，场景整体放大时随 root 等比缩放。
 
@@ -130,10 +515,22 @@ export class PalletInstances {
 		)!;
 		const cargoGeo = unit();
 
-		const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.05 });
-		const feetMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
-		const deckMat = new THREE.MeshStandardMaterial({ roughness: 0.72 });
-		const cargoMat = new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0.05 });
+		// 贴图负责微观质感，instanceColor 继续负责容器/货箱配色，draw call 不变
+		const wood = createWoodTexture();
+		const bodyMat = new THREE.MeshStandardMaterial({
+			map: createBrushedMetalTexture(),
+			roughness: 0.62,
+			metalness: 0.18,
+			envMapIntensity: 0.9,
+		});
+		const feetMat = new THREE.MeshStandardMaterial({ map: wood, roughness: 0.88, metalness: 0.02 });
+		const deckMat = new THREE.MeshStandardMaterial({ map: wood, roughness: 0.76, metalness: 0.03 });
+		const cargoMat = new THREE.MeshStandardMaterial({
+			map: createCorrugatedTexture(),
+			roughness: 0.82,
+			metalness: 0.04,
+			envMapIntensity: 0.7,
+		});
 
 		this.palletMesh = new THREE.InstancedMesh(bodyGeo, bodyMat, this.capacity);
 		this.feetMesh = new THREE.InstancedMesh(feetGeo, feetMat, this.capacity);
@@ -146,6 +543,9 @@ export class PalletInstances {
 			mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 			// 实例会跟随货叉移动，禁用视锥剔除，避免包围球未更新时整层闪没
 			mesh.frustumCulled = false;
+			// 托盘/货箱参与柔和阴影，实例网格仍是各 1 个 Draw Call
+			mesh.castShadow = true;
+			mesh.receiveShadow = true;
 			mesh.userData.cellIds = new Array<number>(this.capacity).fill(0);
 			mesh.userData.cellCodes = new Array<string>(this.capacity).fill('');
 			for (let i = 0; i < this.capacity; i++) mesh.setMatrixAt(i, hidden);
@@ -217,7 +617,9 @@ export class PalletInstances {
 	dispose(): void {
 		for (const mesh of [this.palletMesh, this.feetMesh, this.deckMesh, this.cargoMesh]) {
 			mesh.geometry.dispose();
-			(mesh.material as THREE.Material).dispose();
+			const material = mesh.material as THREE.MeshStandardMaterial;
+			material.map?.dispose();
+			material.dispose();
 			mesh.instanceColor?.dispose();
 		}
 		this.group.clear();
@@ -296,11 +698,13 @@ export class CellInstances {
 
 	constructor(cells: CellInstance[], box: CellBoxSize) {
 		const geo = new THREE.BoxGeometry(box.w, box.h, box.d);
+		// 拾取面片只承担点选命中，不做「彩色玻璃盒」：真实立库看不到半透明货位，
+		// 状态改由前沿 LED + 低亮边框表达，纸箱/托盘才能露出来。
 		const mat = new THREE.MeshStandardMaterial({
 			transparent: true,
-			opacity: 0.16,
+			opacity: 0.02,
 			depthWrite: false,
-			roughness: 0.6,
+			roughness: 0.9,
 		});
 		this.hitMesh = new THREE.InstancedMesh(geo, mat, Math.max(1, cells.length));
 		this.hitMesh.count = cells.length;
@@ -334,8 +738,8 @@ export class CellInstances {
 		this.group.add(this.hitMesh, this.ledMesh);
 
 		// 边框按「普通 / 任务」分组一次性合并，避免每个库位一条 LineSegments
-		const normal = buildBoxEdges(cells.filter((c) => !c.hasTask), box, 0x3f6ea8, 0.55);
-		const task = buildBoxEdges(cells.filter((c) => c.hasTask), box, 0xffc53d, 0.9);
+		const normal = buildBoxEdges(cells.filter((c) => !c.hasTask), box, 0x3f6ea8, 0.18);
+		const task = buildBoxEdges(cells.filter((c) => c.hasTask), box, 0xffc53d, 0.88);
 		if (normal) this.group.add(normal);
 		if (task) this.group.add(task);
 	}

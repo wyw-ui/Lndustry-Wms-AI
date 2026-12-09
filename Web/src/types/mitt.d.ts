@@ -23,6 +23,10 @@ declare type MittType<T = any> = {
 	openShareTagsView?: string;
 	onTagsViewRefreshRouterView?: T;
 	onCurrentContextmenuClick?: T;
+	/** 打开 AI Copilot 科技感弹窗（顶栏机器人入口触发） */
+	openAiCopilotDialog?: string;
+	/** 在 AI Copilot 弹窗顶栏点击“清空对话” */
+	clearWmsAiConversation?: string;
 };
 
 // mitt 参数类型定义

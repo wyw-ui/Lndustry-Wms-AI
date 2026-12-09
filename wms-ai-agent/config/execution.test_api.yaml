@@ -1,0 +1,74 @@
+# 仅用于 C 项“假后端真链路”验证，不替代 config/execution.yaml。
+mode: api
+
+audit_only:
+  result_message: "测试配置不应进入 audit_only 分支"
+
+api:
+  base_url: "http://127.0.0.1:5599"
+  timeout_seconds: 5
+  endpoints:
+    # 每个端点显式给出路径、方法与 body 模板；模板语法与 executor._resolve_template 一致：
+    # ${字段路径} 从已审批建议记录取值，其余字面量原样发送。
+    suggest_waves:
+      path: "/api/wms/waves"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    suggest_locations:
+      path: "/api/wms/slotting"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    suggest_reslot:
+      path: "/api/wms/reslot"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    forecast_demand:
+      path: "/api/wms/demand-forecast"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    predict_stockout:
+      path: "/api/wms/stockout"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    suggest_replenishment:
+      path: "/api/wms/replenishment"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    suggest_transfer:
+      path: "/api/wms/transfer"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    forecast_labor:
+      path: "/api/wms/labor"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    detect_anomalies:
+      path: "/api/wms/anomalies"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    predict_fulfillment_risk:
+      path: "/api/wms/fulfillment-risk"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    predict_maintenance:
+      path: "/api/wms/maintenance"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    suggest_pick_path:
+      path: "/api/wms/pick-path"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+    default:
+      path: "/api/wms/suggestions"
+      http_method: "POST"
+      body_template: {suggestion_id: "${id}", suggestion_type: "${suggestion_type}", content: "${content}", approved_by: "${approved_by}", remark: "mock-verify"}
+
+sql:
+  connection_env:
+    host: DB_HOST
+    port: DB_PORT
+    user: DB_ROOT_USER
+    password: DB_ROOT_PASSWORD
+    database: DB_NAME
+  whitelist: {}
+  mappings: {}

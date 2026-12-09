@@ -10,6 +10,8 @@
 	"scripts": {
 		"dev": "vite",
 		"build": "node --max-old-space-size=8192 ./node_modules/vite/bin/vite build",
+		"sync-api-contract": "python ../wms-ai-agent/scripts/generate_contract_clients.py",
+		"prebuild": "pnpm run sync-api-contract",
 		"lint-fix": "eslint --fix src/",
 		"format": "prettier --write .",
 		"build-api": "cd api_build/ && build.bat",

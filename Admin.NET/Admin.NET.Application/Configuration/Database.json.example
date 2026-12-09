@@ -1,3 +1,5 @@
+// 脱敏模板：本地开发请复制本文件为 Database.json 并填入真实密码；
+// 生产环境请使用环境变量/密钥管理注入凭据，不要把真实密码提交到 git。
 {
   "$schema": "https://gitee.com/dotnetchina/Furion/raw/v4/schemas/v4/furion-schema.json",
 
@@ -18,20 +20,20 @@
         "DbNickName": "WMS系统库（框架表）",
         // MySQL 连接串：本机 MySQL 9.7，root/root，库名 admin_wms
         // 职责：只存框架系统表（Sys*：用户/角色/菜单/字典/日志配置等），不含任何业务表
-        "ConnectionString": "Server=localhost;Port=3306;Database=admin_wms;Uid=root;Pwd=root;SslMode=None;AllowLoadLocalInfile=true;AllowUserVariables=true;Connection Timeout=30;CharSet=utf8mb4;AllowPublicKeyRetrieval=true;TreatTinyAsBoolean=false;",
+        "ConnectionString": "Server=localhost;Port=3306;Database=admin_wms;Uid=root;Pwd=<SET_FROM_ENV_OR_LOCAL>;SslMode=None;AllowLoadLocalInfile=true;AllowUserVariables=true;Connection Timeout=30;CharSet=utf8mb4;AllowPublicKeyRetrieval=true;TreatTinyAsBoolean=false;",
         "DbSettings": {
-          "EnableInitDb": true, // 启用库初始化（首次启动自动创建 admin_wms 库）
+          "EnableInitDb": false, // 启用库初始化（首次启动自动创建 admin_wms 库）
           "EnableInitView": false, // 本项目暂无数据库视图
           "EnableDiffLog": false, // 启用库表差异日志
           "EnableUnderLine": true, // 系统库保持框架默认的 PascalCase 字段，不做转换
           "EnableConnEncrypt": false // 启用数据库连接串加密（国密SM2加解密）
         },
         "TableSettings": {
-          "EnableInitTable": true, // 启用表初始化：实体新增/变更后启动即自动建表
+          "EnableInitTable": false, // 启用表初始化：实体新增/变更后启动即自动建表
           "EnableIncreTable": false // 启用表增量更新（只更新贴了 [IncreTable] 的实体表）
         },
         "SeedSettings": {
-          "EnableInitSeed": true, // 启用种子初始化：框架基础数据 + WMS 菜单自动写入
+          "EnableInitSeed": false, // 启用种子初始化：框架基础数据 + WMS 菜单自动写入
           "EnableIncreSeed": false // 启用种子增量更新（只更新贴了 [IncreSeed] 的种子表）
         }
       },
@@ -44,20 +46,20 @@
         // MySQL 连接串：本机 MySQL 9.7，root/root，库名 admin_wms_biz
         // TreatTinyAsBoolean=false：wms_device 的 device_type/status 是库内 tinyint(1)（带显示宽度），
         // MySqlConnector 默认把 tinyint(1) 读成 bool（2→true→枚举变1），必须关掉才按整数读
-        "ConnectionString": "Server=localhost;Port=3306;Database=admin_wms_biz;Uid=root;Pwd=root;SslMode=None;AllowLoadLocalInfile=true;AllowUserVariables=true;Connection Timeout=30;CharSet=utf8mb4;AllowPublicKeyRetrieval=true;TreatTinyAsBoolean=false;",
+        "ConnectionString": "Server=localhost;Port=3306;Database=admin_wms_biz;Uid=root;Pwd=<SET_FROM_ENV_OR_LOCAL>;SslMode=None;AllowLoadLocalInfile=true;AllowUserVariables=true;Connection Timeout=30;CharSet=utf8mb4;AllowPublicKeyRetrieval=true;TreatTinyAsBoolean=false;",
         "DbSettings": {
-          "EnableInitDb": true, // 首次启动自动创建 admin_wms_biz 库
+          "EnableInitDb": false, // 首次启动自动创建 admin_wms_biz 库
           "EnableInitView": false,
           "EnableDiffLog": false,
           "EnableUnderLine": true, // 开启驼峰转下划线：表名/字段名自动生成 snake_case（如 WmsInboundOrder → wms_inbound_order、CreateTime → create_time），符合 MySQL 通用设计规范
           "EnableConnEncrypt": false
         },
         "TableSettings": {
-          "EnableInitTable": true, // 业务表由框架按实体自动建表
+          "EnableInitTable": false, // 业务表由框架按实体自动建表
           "EnableIncreTable": false
         },
         "SeedSettings": {
-          "EnableInitSeed": true, // 启用种子初始化：业务库([Tenant] 1300000000003)的种子当前有
+          "EnableInitSeed": false, // 启用种子初始化：业务库([Tenant] 1300000000003)的种子当前有
                                   // WmsWaveOrderSeedData（波次-订单关联演示数据）与 WmsEncodingRuleSeedData（批次号编码规则）；
                                   // 安全性：InitSeedData 对非默认库按 [Tenant] 配置Id 严格过滤（IsEntityForConfig），
                                   // 只会执行 Wms* 实体的种子；菜单/字典等无 [Tenant] 的种子仍只走默认库，互不影响。

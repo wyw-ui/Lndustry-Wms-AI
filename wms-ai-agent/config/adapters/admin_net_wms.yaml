@@ -1,0 +1,572 @@
+# Admin.NET WMS 的 MySQL 适配器映射。
+# 这是唯一允许出现具体表名/列名的地方；Python 代码只认识下面的逻辑实体名。
+name: admin_net_wms
+description: Admin.NET WMS（MySQL 8.4）标准语义映射
+dialect: mysql
+database: admin_wms_biz
+
+# 连接信息只引用环境变量名，绝不写死密码
+connection:
+  env:
+    host: DB_HOST
+    port: DB_PORT
+    user: DB_USER
+    password: DB_PASSWORD
+    database: DB_NAME
+
+tables:
+  warehouse: wms_warehouse
+  zone: wms_zone
+  location: wms_location
+  sku: wms_item_sku
+  inventory: wms_inventory
+  inventory_history: wms_inventory_history
+  outbound_order: wms_outbound_order
+  batch: wms_batch
+  aisle: wms_aisle
+  outbound_order_detail: wms_outbound_order_detail
+  pick_task_detail: wms_pick_task_detail
+  container_content: wms_container_content
+  stock_warning: wms_item_stock_warning
+  task: wms_task
+  device: wms_device
+  maintenance_record: wms_device_maintenance_record
+  check_order: wms_check_order
+  check_order_detail: wms_check_order_detail
+  inbound_order: wms_inbound_order
+  inbound_order_detail: wms_inbound_order_detail
+
+columns:
+  warehouse:
+    id: id
+    code: code
+    name: name
+    type: type
+  zone:
+    id: id
+    code: code
+    name: name
+    type: type
+    warehouse_id: warehouse_id
+  location:
+    id: id
+    code: code
+    name: name
+    warehouse_id: warehouse_id
+    zone_id: zone_id
+    row_no: row_no
+    col_no: col_no
+    layer_no: layer_no
+    location_type: location_type
+    max_weight: max_weight
+    max_volume: max_volume
+    status: status
+  sku:
+    id: id
+    code: code
+    name: name
+    category_id: category_id
+    unit: unit
+    weight: weight
+    length: length
+    width: width
+    height: height
+    shelf_life_days: shelf_life_days
+  inventory:
+    id: id
+    sku_id: sku_id
+    warehouse_id: warehouse_id
+    batch_no: batch_no
+    qty: qty
+    frozen_qty: frozen_qty
+    locked_qty: locked_qty
+    last_in_time: last_in_time
+    last_out_time: last_out_time
+  inventory_history:
+    id: id
+    sku_id: sku_id
+    warehouse_id: warehouse_id
+    location_id: location_id
+    location_code: location_code
+    oper_type: oper_type
+    direction: direction
+    change_qty: change_qty
+    create_time: create_time
+    biz_no: biz_no
+  outbound_order:
+    id: id
+    order_no: order_no
+    warehouse_id: warehouse_id
+    status: status
+    wave_id: wave_id
+    priority: priority
+    plan_time: plan_time
+    carrier_code: ai_carrier_code
+    create_time: create_time
+    ship_time: ship_time
+  outbound_order_detail:
+    id: id
+    order_id: order_id
+    sku_id: sku_id
+    expect_qty: expect_qty
+    batch_no: batch_no
+  pick_task_detail:
+    id: id
+    outbound_order_id: outbound_order_id
+    sku_id: sku_id
+    location_id: location_id
+    location_code: location_code
+  container_content:
+    id: id
+    location_id: location_id
+    sku_id: sku_id
+    quantity: quantity
+    locked_quantity: locked_quantity
+  batch:
+    id: id
+    sku_id: sku_id
+    batch_no: batch_no
+  stock_warning:
+    id: id
+    sku_id: sku_id
+    warehouse_id: warehouse_id
+    min_stock: min_stock
+    max_stock: max_stock
+    status: status
+  task:
+    id: id
+    task_no: task_no
+    warehouse_id: warehouse_id
+    order_id: order_id
+    status: status
+    abnormal_reason: abnormal_reason
+    executor_name: executor_user_name
+    finish_time: finish_time
+    source_warehouse_id: source_warehouse_id
+    target_warehouse_id: target_warehouse_id
+    target_location_id: target_location_id
+    target_row_no: target_row_no
+    target_col_no: target_col_no
+    target_layer_no: target_layer_no
+    sort_order: sort_order
+    create_time: create_time
+  device:
+    id: id
+    code: device_code
+    name: device_name
+    device_type: device_type
+    warehouse_id: warehouse_id
+    status: status
+    maintain_cycle: maintain_cycle
+    last_maintain_time: last_maintain_time
+  maintenance_record:
+    id: id
+    record_no: record_no
+    device_id: device_id
+    maintenance_type: maintenance_type
+    title: title
+    report_time: report_time
+    start_time: start_time
+    end_time: end_time
+    labor_minutes: labor_minutes
+    total_cost: total_cost
+    status: status
+  check_order:
+    id: id
+    order_no: order_no
+    warehouse_id: warehouse_id
+    item_count: item_count
+    input_count: input_count
+    status: status
+    finish_time: finish_time
+  check_order_detail:
+    id: id
+    check_order_id: check_order_id
+    sku_id: sku_id
+    book_qty: book_qty
+    real_qty: real_qty
+    location_code: location_code
+  inbound_order:
+    id: id
+    order_no: order_no
+    warehouse_id: warehouse_id
+    status: status
+  inbound_order_detail:
+    id: id
+    order_id: order_id
+    sku_id: sku_id
+    expect_qty: expect_qty
+    recv_qty: recv_qty
+
+joins:
+  inventory_sku:
+    left: inventory
+    left_column: sku_id
+    right: sku
+    right_column: id
+  inventory_warehouse:
+    left: inventory
+    left_column: warehouse_id
+    right: warehouse
+    right_column: id
+  history_sku:
+    left: inventory_history
+    left_column: sku_id
+    right: sku
+    right_column: id
+  history_warehouse:
+    left: inventory_history
+    left_column: warehouse_id
+    right: warehouse
+    right_column: id
+  order_warehouse:
+    left: outbound_order
+    left_column: warehouse_id
+    right: warehouse
+    right_column: id
+  order_detail:
+    left: outbound_order
+    left_column: id
+    right: outbound_order_detail
+    right_column: order_id
+  order_detail_sku:
+    left: outbound_order_detail
+    left_column: sku_id
+    right: sku
+    right_column: id
+  order_pick_location:
+    left: outbound_order
+    left_column: id
+    right: pick_task_detail
+    right_column: outbound_order_id
+  location_zone:
+    left: location
+    left_column: zone_id
+    right: zone
+    right_column: id
+  location_warehouse:
+    left: location
+    left_column: warehouse_id
+    right: warehouse
+    right_column: id
+  content_location:
+    left: container_content
+    left_column: location_id
+    right: location
+    right_column: id
+  batch_sku:
+    left: batch
+    left_column: sku_id
+    right: sku
+    right_column: id
+  warning_sku:
+    left: stock_warning
+    left_column: sku_id
+    right: sku
+    right_column: id
+  warning_warehouse:
+    left: stock_warning
+    left_column: warehouse_id
+    right: warehouse
+    right_column: id
+  task_warehouse:
+    left: task
+    left_column: warehouse_id
+    right: warehouse
+    right_column: id
+  task_order:
+    left: task
+    left_column: order_id
+    right: outbound_order
+    right_column: id
+  order_task:
+    left: outbound_order
+    left_column: id
+    right: task
+    right_column: order_id
+  maintenance_device:
+    left: maintenance_record
+    left_column: device_id
+    right: device
+    right_column: id
+  device_warehouse:
+    left: device
+    left_column: warehouse_id
+    right: warehouse
+    right_column: id
+  check_detail_order:
+    left: check_order_detail
+    left_column: check_order_id
+    right: check_order
+    right_column: id
+  check_detail_sku:
+    left: check_order_detail
+    left_column: sku_id
+    right: sku
+    right_column: id
+  check_order_warehouse:
+    left: check_order
+    left_column: warehouse_id
+    right: warehouse
+    right_column: id
+  inbound_detail_order:
+    left: inbound_order_detail
+    left_column: order_id
+    right: inbound_order
+    right_column: id
+  inbound_detail_sku:
+    left: inbound_order_detail
+    left_column: sku_id
+    right: sku
+    right_column: id
+  inbound_order_warehouse:
+    left: inbound_order
+    left_column: warehouse_id
+    right: warehouse
+    right_column: id
+
+# 标准口径：可用量 = 账面 - 冻结 - 锁定；不同 WMS 可在此改表达式
+derived:
+  available_qty: "GREATEST(COALESCE({inventory.qty}, 0) - COALESCE({inventory.frozen_qty}, 0) - COALESCE({inventory.locked_qty}, 0), 0)"
+
+enums:
+  movement_type:
+    field: oper_type
+    values:
+      1: PURCHASE_IN
+      2: PURCHASE_RETURN
+      3: TRANSFER_IN
+      4: TRANSFER_OUT
+      5: SALES_OUT
+      6: SALES_RETURN
+      9: TRANSFER
+
+queries:
+  query_inventory:
+    select:
+      inventory: [sku_id, warehouse_id, qty, frozen_qty, locked_qty]
+      sku: [code, name, unit]
+      warehouse: [code, name]
+      derived: [available_qty]
+    joins: [inventory_sku, inventory_warehouse]
+    where:
+      - template: "({sku.code} = %s OR {sku.name} LIKE CONCAT('%%', %s, '%%'))"
+        params: [sku_code, sku_code]
+        required: [sku_code]
+      - template: "{warehouse.code} = %s"
+        params: [warehouse_code]
+        required: [warehouse_code]
+    order_by:
+      - field: "{sku.code}"
+        direction: ASC
+    limit: {param: limit, default: 50, max: 200}
+
+  inventory_summary:
+    from: inventory
+    select:
+      aggregate:
+        total_items: "COUNT(*)"
+        total_skus: "COUNT(DISTINCT {inventory.sku_id})"
+        total_warehouses: "COUNT(DISTINCT {inventory.warehouse_id})"
+        on_hand_qty: "COALESCE(SUM({inventory.qty}), 0)"
+        frozen_qty: "COALESCE(SUM({inventory.frozen_qty}), 0)"
+        locked_qty: "COALESCE(SUM({inventory.locked_qty}), 0)"
+        available_qty: "COALESCE(SUM({derived.available_qty}), 0)"
+    joins: [inventory_sku, inventory_warehouse]
+    where:
+      - template: "({sku.code} = %s OR {sku.name} LIKE CONCAT('%%', %s, '%%'))"
+        params: [sku_code, sku_code]
+        required: [sku_code]
+      - template: "{warehouse.code} = %s"
+        params: [warehouse_code]
+        required: [warehouse_code]
+
+  stock_movements:
+    select:
+      inventory_history: [id, sku_id, location_code, oper_type, direction, change_qty, biz_no, create_time]
+      sku: [code, name]
+    joins: [history_sku]
+    where:
+      - template: "({sku.code} = %s OR {sku.name} LIKE CONCAT('%%', %s, '%%'))"
+        params: [sku_code, sku_code]
+        required: [sku_code]
+      - template: "{inventory_history.create_time} >= %s"
+        params: [since]
+        required: [since]
+    order_by:
+      - field: "{inventory_history.create_time}"
+        direction: DESC
+    limit: {param: limit, default: 50, max: 200}
+
+  list_warehouses:
+    select:
+      warehouse: [id, code, name, type]
+    order_by:
+      - field: "{warehouse.code}"
+        direction: ASC
+    limit: {param: limit, default: 100, max: 200}
+
+  # 待成波订单：状态 1待审核 / 2已审核，且尚未加入波次
+  pending_outbound_orders:
+    from: outbound_order
+    select:
+      outbound_order: [id, order_no, warehouse_id, status, wave_id, priority, plan_time, carrier_code]
+      warehouse: [code]
+      outbound_order_detail: [sku_id, expect_qty]
+      sku: [code, name, category_id, weight, length, width, height]
+      pick_task_detail: [location_id, location_code]
+    joins:
+      [order_warehouse, order_detail, order_detail_sku, order_pick_location]
+    where:
+      - template: "{outbound_order.status} IN (1, 2)"
+      - template: "{outbound_order.wave_id} IS NULL"
+      - template: "{warehouse.code} = %s"
+        params: [warehouse_code]
+        required: [warehouse_code]
+    order_by:
+      - field: "{outbound_order.priority}"
+        direction: ASC
+      - field: "{outbound_order.plan_time}"
+        direction: ASC
+    limit: {param: limit, default: 200, max: 500}
+
+  list_skus:
+    select:
+      sku: [id, code, name, category_id, unit, weight, length, width, height, shelf_life_days]
+    where:
+      - template: "({sku.code} = %s OR {sku.name} LIKE CONCAT('%%', %s, '%%'))"
+        params: [sku_code, sku_code]
+        required: [sku_code]
+    order_by:
+      - field: "{sku.code}"
+        direction: ASC
+    limit: {param: limit, default: 200, max: 500}
+
+  list_locations:
+    select:
+      location:
+        [id, code, warehouse_id, zone_id, row_no, col_no, layer_no, location_type, max_weight, max_volume, status]
+      zone: [type]
+      warehouse: [code]
+    joins: [location_zone, location_warehouse]
+    where:
+      - template: "{warehouse.code} = %s"
+        params: [warehouse_code]
+        required: [warehouse_code]
+    order_by:
+      - field: "{location.code}"
+        direction: ASC
+    limit: {param: limit, default: 500, max: 1000}
+
+  location_occupancy:
+    select:
+      container_content: [location_id, sku_id, quantity, locked_quantity]
+    where:
+      - template: "{container_content.location_id} > 0"
+    limit: {param: limit, default: 500, max: 1000}
+
+  analysis_movements:
+    select:
+      inventory_history: [id, sku_id, warehouse_id, location_code, oper_type, direction, change_qty, biz_no, create_time]
+      sku: [code, name]
+    joins: [history_sku]
+    where:
+      - template: "{inventory_history.create_time} >= %s"
+        params: [since]
+        required: [since]
+    order_by:
+      - field: "{inventory_history.create_time}"
+        direction: DESC
+    limit: {param: limit, default: 2000, max: 5000}
+
+  batch_existence:
+    from: batch
+    select:
+      aggregate:
+        batch_count: "COUNT(*)"
+    joins: [batch_sku]
+    where:
+      - template: "({sku.code} = %s OR {sku.name} LIKE CONCAT('%%', %s, '%%'))"
+        params: [sku_code, sku_code]
+        required: [sku_code]
+
+  list_stock_warnings:
+    select:
+      stock_warning: [id, sku_id, warehouse_id, min_stock, max_stock, status]
+      sku: [code, name]
+      warehouse: [code]
+    joins: [warning_sku, warning_warehouse]
+    limit: {param: limit, default: 200, max: 500}
+
+  list_tasks:
+    select:
+      task:
+        [id, task_no, warehouse_id, order_id, status, abnormal_reason, executor_name,
+         finish_time, source_warehouse_id, target_warehouse_id, target_location_id,
+         target_row_no, target_col_no, target_layer_no, sort_order, create_time]
+      warehouse: [code]
+    joins: [task_warehouse]
+    where:
+      - template: "{warehouse.code} = %s"
+        params: [warehouse_code]
+        required: [warehouse_code]
+    order_by:
+      - field: "{task.create_time}"
+        direction: DESC
+    limit: {param: limit, default: 1000, max: 2000}
+
+  list_devices:
+    select:
+      device: [id, code, name, device_type, warehouse_id, status, maintain_cycle, last_maintain_time]
+      warehouse: [code]
+    joins: [device_warehouse]
+    limit: {param: limit, default: 200, max: 500}
+
+  list_maintenance:
+    select:
+      maintenance_record:
+        [id, record_no, device_id, maintenance_type, title, report_time, start_time,
+         end_time, labor_minutes, total_cost, status]
+      device: [code]
+    joins: [maintenance_device]
+    order_by:
+      - field: "{maintenance_record.report_time}"
+        direction: DESC
+    limit: {param: limit, default: 1000, max: 2000}
+
+  list_check_results:
+    from: check_order_detail
+    select:
+      check_order_detail: [id, check_order_id, sku_id, book_qty, real_qty, location_code]
+      check_order: [order_no, item_count, input_count, status, finish_time]
+      sku: [code, name]
+      warehouse: [code]
+    joins: [check_detail_order, check_detail_sku, check_order_warehouse]
+    limit: {param: limit, default: 1000, max: 2000}
+
+  list_inbound_receipts:
+    from: inbound_order_detail
+    select:
+      inbound_order_detail: [id, order_id, sku_id, expect_qty, recv_qty]
+      inbound_order: [order_no, status]
+      sku: [code, name]
+      warehouse: [code]
+    joins: [inbound_detail_order, inbound_detail_sku, inbound_order_warehouse]
+    limit: {param: limit, default: 1000, max: 2000}
+
+  list_fulfillment_orders:
+    from: outbound_order
+    select:
+      outbound_order:
+        [id, order_no, warehouse_id, status, priority, plan_time, ship_time, carrier_code, create_time]
+      warehouse: [code]
+      task: [id, status, finish_time, abnormal_reason]
+    joins: [order_warehouse, order_task]
+    where:
+      - template: "{warehouse.code} = %s"
+        params: [warehouse_code]
+        required: [warehouse_code]
+    order_by:
+      - field: "{outbound_order.create_time}"
+        direction: DESC
+    limit: {param: limit, default: 500, max: 1000}

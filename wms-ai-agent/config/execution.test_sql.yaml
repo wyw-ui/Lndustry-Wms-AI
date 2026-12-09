@@ -1,0 +1,34 @@
+# 仅用于 D 项隔离写库验证；绝不可用于生产。
+# 主配置 config/execution.yaml 的 sql.mappings 必须保持 {}。
+mode: sql
+
+audit_only:
+  result_message: "测试配置不应进入 audit_only 分支"
+
+api:
+  base_url: "http://127.0.0.1:5599"
+  timeout_seconds: 5
+  endpoints:
+    default: "/api/wms/suggestions"
+
+sql:
+  connection_env:
+    host: DB_HOST
+    port: DB_PORT
+    user: DB_ROOT_USER
+    password: DB_ROOT_PASSWORD
+    database: DB_NAME
+  whitelist:
+    probe:
+      table: mock_write_probe
+      columns: [suggestion_id, status, remark]
+  mappings:
+    sql_probe:
+      target: probe
+      key_column: suggestion_id
+      key_path: suggestion_id
+      fields:
+        - column: status
+          path: status
+        - column: remark
+          path: remark

@@ -1,0 +1,3355 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-12-08T14:06:28",
+  "sourceOfTruth": true,
+  "description": "WMS AI 产品对外接口的唯一机器可读契约。前端生成 contract.generated.ts，后端 ExecutionConfig 解析 contract_ref。修改接口只改本文件。",
+  "bases": {
+    "ai": {
+      "kind": "external-service",
+      "default": "http://<host>:8100",
+      "env": "VITE_AI_API_URL"
+    },
+    "wms": {
+      "kind": "same-origin-proxy",
+      "default": "/",
+      "env": "VITE_API_URL",
+      "devProxy": "/api -> VITE_API_URL"
+    }
+  },
+  "services": {
+    "ai": {
+      "baseRef": "ai",
+      "endpoints": {
+        "health": {
+          "path": "/health",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts",
+            "Web/src/views/wms/aiCopilot/index.vue",
+            "启动校验"
+          ]
+        },
+        "tools": {
+          "path": "/tools",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ]
+        },
+        "chat": {
+          "path": "/chat",
+          "method": "POST",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts",
+            "3D 立体库 AI 浮窗"
+          ]
+        },
+        "suggestions.list": {
+          "path": "/suggestions",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ]
+        },
+        "suggestions.create": {
+          "path": "/suggestions",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write",
+          "caller": [
+            "AI 服务内部/测评脚本"
+          ]
+        },
+        "suggestions.get": {
+          "path": "/suggestions/{suggestion_id}",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ]
+        },
+        "suggestions.log": {
+          "path": "/suggestions/{suggestion_id}/log",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ]
+        },
+        "suggestions.trace.get": {
+          "path": "/suggestions/{suggestion_id}/execution-trace",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/views/wms/aiCopilot/index.vue"
+          ]
+        },
+        "suggestions.trace.create": {
+          "path": "/suggestions/{suggestion_id}/execution-trace",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write",
+          "caller": [
+            "Web/src/views/wms/aiCopilot/index.vue"
+          ]
+        },
+        "execution-traces.list": {
+          "path": "/execution-traces",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/views/wms/aiCopilot/index.vue"
+          ]
+        },
+        "suggestions.approve": {
+          "path": "/suggestions/{suggestion_id}/approve",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ]
+        },
+        "suggestions.reject": {
+          "path": "/suggestions/{suggestion_id}/reject",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ]
+        },
+        "suggestions.rollback": {
+          "path": "/suggestions/{suggestion_id}/rollback",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ]
+        }
+      }
+    },
+    "wms": {
+      "baseRef": "wms",
+      "endpoints": {
+        "wmsAisle.page": {
+          "path": "/api/wmsAisle/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsAisle",
+          "operation": "page"
+        },
+        "wmsAisle.detail": {
+          "path": "/api/wmsAisle/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsAisle",
+          "operation": "detail"
+        },
+        "wmsAisle.list": {
+          "path": "/api/wmsAisle/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsAisle",
+          "operation": "list"
+        },
+        "wmsAisle.add": {
+          "path": "/api/wmsAisle/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsAisle",
+          "operation": "add"
+        },
+        "wmsAisle.update": {
+          "path": "/api/wmsAisle/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsAisle",
+          "operation": "update"
+        },
+        "wmsAisle.delete": {
+          "path": "/api/wmsAisle/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsAisle",
+          "operation": "delete"
+        },
+        "wmsBatch.page": {
+          "path": "/api/wmsBatch/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBatch",
+          "operation": "page"
+        },
+        "wmsBatch.detail": {
+          "path": "/api/wmsBatch/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBatch",
+          "operation": "detail"
+        },
+        "wmsBatch.list": {
+          "path": "/api/wmsBatch/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBatch",
+          "operation": "list"
+        },
+        "wmsBatch.add": {
+          "path": "/api/wmsBatch/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBatch",
+          "operation": "add"
+        },
+        "wmsBatch.update": {
+          "path": "/api/wmsBatch/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBatch",
+          "operation": "update"
+        },
+        "wmsBatch.delete": {
+          "path": "/api/wmsBatch/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBatch",
+          "operation": "delete"
+        },
+        "wmsBrand.page": {
+          "path": "/api/wmsBrand/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBrand",
+          "operation": "page"
+        },
+        "wmsBrand.detail": {
+          "path": "/api/wmsBrand/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBrand",
+          "operation": "detail"
+        },
+        "wmsBrand.list": {
+          "path": "/api/wmsBrand/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBrand",
+          "operation": "list"
+        },
+        "wmsBrand.add": {
+          "path": "/api/wmsBrand/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBrand",
+          "operation": "add"
+        },
+        "wmsBrand.update": {
+          "path": "/api/wmsBrand/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBrand",
+          "operation": "update"
+        },
+        "wmsBrand.delete": {
+          "path": "/api/wmsBrand/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsBrand",
+          "operation": "delete"
+        },
+        "wmsCheckOrder.page": {
+          "path": "/api/wmsCheckOrder/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsCheckOrder",
+          "operation": "page"
+        },
+        "wmsCheckOrder.detail": {
+          "path": "/api/wmsCheckOrder/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsCheckOrder",
+          "operation": "detail"
+        },
+        "wmsCheckOrder.list": {
+          "path": "/api/wmsCheckOrder/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsCheckOrder",
+          "operation": "list"
+        },
+        "wmsCheckOrder.add": {
+          "path": "/api/wmsCheckOrder/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsCheckOrder",
+          "operation": "add"
+        },
+        "wmsCheckOrder.update": {
+          "path": "/api/wmsCheckOrder/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsCheckOrder",
+          "operation": "update"
+        },
+        "wmsCheckOrder.delete": {
+          "path": "/api/wmsCheckOrder/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsCheckOrder",
+          "operation": "delete"
+        },
+        "wmsContainer.page": {
+          "path": "/api/wmsContainer/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainer",
+          "operation": "page"
+        },
+        "wmsContainer.detail": {
+          "path": "/api/wmsContainer/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainer",
+          "operation": "detail"
+        },
+        "wmsContainer.list": {
+          "path": "/api/wmsContainer/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainer",
+          "operation": "list"
+        },
+        "wmsContainer.add": {
+          "path": "/api/wmsContainer/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainer",
+          "operation": "add"
+        },
+        "wmsContainer.update": {
+          "path": "/api/wmsContainer/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainer",
+          "operation": "update"
+        },
+        "wmsContainer.delete": {
+          "path": "/api/wmsContainer/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainer",
+          "operation": "delete"
+        },
+        "wmsContainerContent.page": {
+          "path": "/api/wmsContainerContent/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainerContent",
+          "operation": "page"
+        },
+        "wmsContainerContent.detail": {
+          "path": "/api/wmsContainerContent/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainerContent",
+          "operation": "detail"
+        },
+        "wmsContainerContent.list": {
+          "path": "/api/wmsContainerContent/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainerContent",
+          "operation": "list"
+        },
+        "wmsContainerContent.add": {
+          "path": "/api/wmsContainerContent/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainerContent",
+          "operation": "add"
+        },
+        "wmsContainerContent.update": {
+          "path": "/api/wmsContainerContent/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainerContent",
+          "operation": "update"
+        },
+        "wmsContainerContent.delete": {
+          "path": "/api/wmsContainerContent/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsContainerContent",
+          "operation": "delete"
+        },
+        "wmsDevice.page": {
+          "path": "/api/wmsDevice/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDevice",
+          "operation": "page"
+        },
+        "wmsDevice.detail": {
+          "path": "/api/wmsDevice/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDevice",
+          "operation": "detail"
+        },
+        "wmsDevice.list": {
+          "path": "/api/wmsDevice/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDevice",
+          "operation": "list"
+        },
+        "wmsDevice.add": {
+          "path": "/api/wmsDevice/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDevice",
+          "operation": "add"
+        },
+        "wmsDevice.update": {
+          "path": "/api/wmsDevice/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDevice",
+          "operation": "update"
+        },
+        "wmsDevice.delete": {
+          "path": "/api/wmsDevice/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDevice",
+          "operation": "delete"
+        },
+        "wmsDeviceMaintenance.page": {
+          "path": "/api/wmsDeviceMaintenance/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDeviceMaintenance",
+          "operation": "page"
+        },
+        "wmsDeviceMaintenance.detail": {
+          "path": "/api/wmsDeviceMaintenance/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDeviceMaintenance",
+          "operation": "detail"
+        },
+        "wmsDeviceMaintenance.list": {
+          "path": "/api/wmsDeviceMaintenance/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDeviceMaintenance",
+          "operation": "list"
+        },
+        "wmsDeviceMaintenance.add": {
+          "path": "/api/wmsDeviceMaintenance/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDeviceMaintenance",
+          "operation": "add"
+        },
+        "wmsDeviceMaintenance.update": {
+          "path": "/api/wmsDeviceMaintenance/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDeviceMaintenance",
+          "operation": "update"
+        },
+        "wmsDeviceMaintenance.delete": {
+          "path": "/api/wmsDeviceMaintenance/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsDeviceMaintenance",
+          "operation": "delete"
+        },
+        "wmsEncodingRule.page": {
+          "path": "/api/wmsEncodingRule/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsEncodingRule",
+          "operation": "page"
+        },
+        "wmsEncodingRule.detail": {
+          "path": "/api/wmsEncodingRule/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsEncodingRule",
+          "operation": "detail"
+        },
+        "wmsEncodingRule.list": {
+          "path": "/api/wmsEncodingRule/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsEncodingRule",
+          "operation": "list"
+        },
+        "wmsEncodingRule.add": {
+          "path": "/api/wmsEncodingRule/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsEncodingRule",
+          "operation": "add"
+        },
+        "wmsEncodingRule.update": {
+          "path": "/api/wmsEncodingRule/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsEncodingRule",
+          "operation": "update"
+        },
+        "wmsEncodingRule.delete": {
+          "path": "/api/wmsEncodingRule/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsEncodingRule",
+          "operation": "delete"
+        },
+        "wmsInboundOrder.page": {
+          "path": "/api/wmsInboundOrder/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundOrder",
+          "operation": "page"
+        },
+        "wmsInboundOrder.detail": {
+          "path": "/api/wmsInboundOrder/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundOrder",
+          "operation": "detail"
+        },
+        "wmsInboundOrder.list": {
+          "path": "/api/wmsInboundOrder/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundOrder",
+          "operation": "list"
+        },
+        "wmsInboundOrder.add": {
+          "path": "/api/wmsInboundOrder/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundOrder",
+          "operation": "add"
+        },
+        "wmsInboundOrder.update": {
+          "path": "/api/wmsInboundOrder/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundOrder",
+          "operation": "update"
+        },
+        "wmsInboundOrder.delete": {
+          "path": "/api/wmsInboundOrder/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundOrder",
+          "operation": "delete"
+        },
+        "wmsInboundReserve.page": {
+          "path": "/api/wmsInboundReserve/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundReserve",
+          "operation": "page"
+        },
+        "wmsInboundReserve.detail": {
+          "path": "/api/wmsInboundReserve/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundReserve",
+          "operation": "detail"
+        },
+        "wmsInboundReserve.list": {
+          "path": "/api/wmsInboundReserve/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundReserve",
+          "operation": "list"
+        },
+        "wmsInboundReserve.add": {
+          "path": "/api/wmsInboundReserve/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundReserve",
+          "operation": "add"
+        },
+        "wmsInboundReserve.update": {
+          "path": "/api/wmsInboundReserve/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundReserve",
+          "operation": "update"
+        },
+        "wmsInboundReserve.delete": {
+          "path": "/api/wmsInboundReserve/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsInboundReserve",
+          "operation": "delete"
+        },
+        "wmsItemSku.page": {
+          "path": "/api/wmsItemSku/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemSku",
+          "operation": "page"
+        },
+        "wmsItemSku.detail": {
+          "path": "/api/wmsItemSku/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemSku",
+          "operation": "detail"
+        },
+        "wmsItemSku.list": {
+          "path": "/api/wmsItemSku/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemSku",
+          "operation": "list"
+        },
+        "wmsItemSku.add": {
+          "path": "/api/wmsItemSku/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemSku",
+          "operation": "add"
+        },
+        "wmsItemSku.update": {
+          "path": "/api/wmsItemSku/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemSku",
+          "operation": "update"
+        },
+        "wmsItemSku.delete": {
+          "path": "/api/wmsItemSku/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemSku",
+          "operation": "delete"
+        },
+        "wmsItemStockWarning.page": {
+          "path": "/api/wmsItemStockWarning/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemStockWarning",
+          "operation": "page"
+        },
+        "wmsItemStockWarning.detail": {
+          "path": "/api/wmsItemStockWarning/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemStockWarning",
+          "operation": "detail"
+        },
+        "wmsItemStockWarning.list": {
+          "path": "/api/wmsItemStockWarning/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemStockWarning",
+          "operation": "list"
+        },
+        "wmsItemStockWarning.add": {
+          "path": "/api/wmsItemStockWarning/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemStockWarning",
+          "operation": "add"
+        },
+        "wmsItemStockWarning.update": {
+          "path": "/api/wmsItemStockWarning/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemStockWarning",
+          "operation": "update"
+        },
+        "wmsItemStockWarning.delete": {
+          "path": "/api/wmsItemStockWarning/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsItemStockWarning",
+          "operation": "delete"
+        },
+        "wmsLocation.page": {
+          "path": "/api/wmsLocation/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsLocation",
+          "operation": "page"
+        },
+        "wmsLocation.detail": {
+          "path": "/api/wmsLocation/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsLocation",
+          "operation": "detail"
+        },
+        "wmsLocation.list": {
+          "path": "/api/wmsLocation/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsLocation",
+          "operation": "list"
+        },
+        "wmsLocation.add": {
+          "path": "/api/wmsLocation/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsLocation",
+          "operation": "add"
+        },
+        "wmsLocation.update": {
+          "path": "/api/wmsLocation/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsLocation",
+          "operation": "update"
+        },
+        "wmsLocation.delete": {
+          "path": "/api/wmsLocation/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsLocation",
+          "operation": "delete"
+        },
+        "wmsMerchant.page": {
+          "path": "/api/wmsMerchant/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMerchant",
+          "operation": "page"
+        },
+        "wmsMerchant.detail": {
+          "path": "/api/wmsMerchant/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMerchant",
+          "operation": "detail"
+        },
+        "wmsMerchant.list": {
+          "path": "/api/wmsMerchant/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMerchant",
+          "operation": "list"
+        },
+        "wmsMerchant.add": {
+          "path": "/api/wmsMerchant/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMerchant",
+          "operation": "add"
+        },
+        "wmsMerchant.update": {
+          "path": "/api/wmsMerchant/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMerchant",
+          "operation": "update"
+        },
+        "wmsMerchant.delete": {
+          "path": "/api/wmsMerchant/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMerchant",
+          "operation": "delete"
+        },
+        "wmsMovement.page": {
+          "path": "/api/wmsMovement/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMovement",
+          "operation": "page"
+        },
+        "wmsMovement.detail": {
+          "path": "/api/wmsMovement/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMovement",
+          "operation": "detail"
+        },
+        "wmsMovement.list": {
+          "path": "/api/wmsMovement/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMovement",
+          "operation": "list"
+        },
+        "wmsMovement.add": {
+          "path": "/api/wmsMovement/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMovement",
+          "operation": "add"
+        },
+        "wmsMovement.update": {
+          "path": "/api/wmsMovement/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMovement",
+          "operation": "update"
+        },
+        "wmsMovement.delete": {
+          "path": "/api/wmsMovement/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsMovement",
+          "operation": "delete"
+        },
+        "wmsOutboundOrder.page": {
+          "path": "/api/wmsOutboundOrder/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundOrder",
+          "operation": "page"
+        },
+        "wmsOutboundOrder.detail": {
+          "path": "/api/wmsOutboundOrder/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundOrder",
+          "operation": "detail"
+        },
+        "wmsOutboundOrder.list": {
+          "path": "/api/wmsOutboundOrder/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundOrder",
+          "operation": "list"
+        },
+        "wmsOutboundOrder.add": {
+          "path": "/api/wmsOutboundOrder/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundOrder",
+          "operation": "add"
+        },
+        "wmsOutboundOrder.update": {
+          "path": "/api/wmsOutboundOrder/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundOrder",
+          "operation": "update"
+        },
+        "wmsOutboundOrder.delete": {
+          "path": "/api/wmsOutboundOrder/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundOrder",
+          "operation": "delete"
+        },
+        "wmsOutboundReserve.page": {
+          "path": "/api/wmsOutboundReserve/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundReserve",
+          "operation": "page"
+        },
+        "wmsOutboundReserve.detail": {
+          "path": "/api/wmsOutboundReserve/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundReserve",
+          "operation": "detail"
+        },
+        "wmsOutboundReserve.list": {
+          "path": "/api/wmsOutboundReserve/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundReserve",
+          "operation": "list"
+        },
+        "wmsOutboundReserve.add": {
+          "path": "/api/wmsOutboundReserve/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundReserve",
+          "operation": "add"
+        },
+        "wmsOutboundReserve.update": {
+          "path": "/api/wmsOutboundReserve/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundReserve",
+          "operation": "update"
+        },
+        "wmsOutboundReserve.delete": {
+          "path": "/api/wmsOutboundReserve/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsOutboundReserve",
+          "operation": "delete"
+        },
+        "wmsPickTask.page": {
+          "path": "/api/wmsPickTask/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPickTask",
+          "operation": "page"
+        },
+        "wmsPickTask.detail": {
+          "path": "/api/wmsPickTask/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPickTask",
+          "operation": "detail"
+        },
+        "wmsPickTask.list": {
+          "path": "/api/wmsPickTask/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPickTask",
+          "operation": "list"
+        },
+        "wmsPickTask.add": {
+          "path": "/api/wmsPickTask/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPickTask",
+          "operation": "add"
+        },
+        "wmsPickTask.update": {
+          "path": "/api/wmsPickTask/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPickTask",
+          "operation": "update"
+        },
+        "wmsPickTask.delete": {
+          "path": "/api/wmsPickTask/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPickTask",
+          "operation": "delete"
+        },
+        "wmsPutawayTask.page": {
+          "path": "/api/wmsPutawayTask/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPutawayTask",
+          "operation": "page"
+        },
+        "wmsPutawayTask.detail": {
+          "path": "/api/wmsPutawayTask/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPutawayTask",
+          "operation": "detail"
+        },
+        "wmsPutawayTask.list": {
+          "path": "/api/wmsPutawayTask/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPutawayTask",
+          "operation": "list"
+        },
+        "wmsPutawayTask.add": {
+          "path": "/api/wmsPutawayTask/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPutawayTask",
+          "operation": "add"
+        },
+        "wmsPutawayTask.update": {
+          "path": "/api/wmsPutawayTask/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPutawayTask",
+          "operation": "update"
+        },
+        "wmsPutawayTask.delete": {
+          "path": "/api/wmsPutawayTask/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsPutawayTask",
+          "operation": "delete"
+        },
+        "wmsQcOrder.page": {
+          "path": "/api/wmsQcOrder/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsQcOrder",
+          "operation": "page"
+        },
+        "wmsQcOrder.detail": {
+          "path": "/api/wmsQcOrder/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsQcOrder",
+          "operation": "detail"
+        },
+        "wmsQcOrder.list": {
+          "path": "/api/wmsQcOrder/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsQcOrder",
+          "operation": "list"
+        },
+        "wmsQcOrder.add": {
+          "path": "/api/wmsQcOrder/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsQcOrder",
+          "operation": "add"
+        },
+        "wmsQcOrder.update": {
+          "path": "/api/wmsQcOrder/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsQcOrder",
+          "operation": "update"
+        },
+        "wmsQcOrder.delete": {
+          "path": "/api/wmsQcOrder/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsQcOrder",
+          "operation": "delete"
+        },
+        "wmsRecheckOrder.page": {
+          "path": "/api/wmsRecheckOrder/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsRecheckOrder",
+          "operation": "page"
+        },
+        "wmsRecheckOrder.detail": {
+          "path": "/api/wmsRecheckOrder/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsRecheckOrder",
+          "operation": "detail"
+        },
+        "wmsRecheckOrder.list": {
+          "path": "/api/wmsRecheckOrder/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsRecheckOrder",
+          "operation": "list"
+        },
+        "wmsRecheckOrder.add": {
+          "path": "/api/wmsRecheckOrder/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsRecheckOrder",
+          "operation": "add"
+        },
+        "wmsRecheckOrder.update": {
+          "path": "/api/wmsRecheckOrder/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsRecheckOrder",
+          "operation": "update"
+        },
+        "wmsRecheckOrder.delete": {
+          "path": "/api/wmsRecheckOrder/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsRecheckOrder",
+          "operation": "delete"
+        },
+        "wmsStrategy.page": {
+          "path": "/api/wmsStrategy/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsStrategy",
+          "operation": "page"
+        },
+        "wmsStrategy.detail": {
+          "path": "/api/wmsStrategy/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsStrategy",
+          "operation": "detail"
+        },
+        "wmsStrategy.list": {
+          "path": "/api/wmsStrategy/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsStrategy",
+          "operation": "list"
+        },
+        "wmsStrategy.add": {
+          "path": "/api/wmsStrategy/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsStrategy",
+          "operation": "add"
+        },
+        "wmsStrategy.update": {
+          "path": "/api/wmsStrategy/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsStrategy",
+          "operation": "update"
+        },
+        "wmsStrategy.delete": {
+          "path": "/api/wmsStrategy/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsStrategy",
+          "operation": "delete"
+        },
+        "wmsTask.page": {
+          "path": "/api/wmsTask/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsTask",
+          "operation": "page"
+        },
+        "wmsTask.detail": {
+          "path": "/api/wmsTask/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsTask",
+          "operation": "detail"
+        },
+        "wmsTask.list": {
+          "path": "/api/wmsTask/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsTask",
+          "operation": "list"
+        },
+        "wmsTask.add": {
+          "path": "/api/wmsTask/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsTask",
+          "operation": "add"
+        },
+        "wmsTask.update": {
+          "path": "/api/wmsTask/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsTask",
+          "operation": "update"
+        },
+        "wmsTask.delete": {
+          "path": "/api/wmsTask/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsTask",
+          "operation": "delete"
+        },
+        "wmsWarehouse.page": {
+          "path": "/api/wmsWarehouse/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWarehouse",
+          "operation": "page"
+        },
+        "wmsWarehouse.detail": {
+          "path": "/api/wmsWarehouse/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWarehouse",
+          "operation": "detail"
+        },
+        "wmsWarehouse.list": {
+          "path": "/api/wmsWarehouse/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWarehouse",
+          "operation": "list"
+        },
+        "wmsWarehouse.add": {
+          "path": "/api/wmsWarehouse/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWarehouse",
+          "operation": "add"
+        },
+        "wmsWarehouse.update": {
+          "path": "/api/wmsWarehouse/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWarehouse",
+          "operation": "update"
+        },
+        "wmsWarehouse.delete": {
+          "path": "/api/wmsWarehouse/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWarehouse",
+          "operation": "delete"
+        },
+        "wmsWave.page": {
+          "path": "/api/wmsWave/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWave",
+          "operation": "page"
+        },
+        "wmsWave.detail": {
+          "path": "/api/wmsWave/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWave",
+          "operation": "detail"
+        },
+        "wmsWave.list": {
+          "path": "/api/wmsWave/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWave",
+          "operation": "list"
+        },
+        "wmsWave.add": {
+          "path": "/api/wmsWave/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWave",
+          "operation": "add"
+        },
+        "wmsWave.update": {
+          "path": "/api/wmsWave/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWave",
+          "operation": "update"
+        },
+        "wmsWave.delete": {
+          "path": "/api/wmsWave/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWave",
+          "operation": "delete"
+        },
+        "wmsWaveStrategyConfig.page": {
+          "path": "/api/wmsWaveStrategyConfig/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWaveStrategyConfig",
+          "operation": "page"
+        },
+        "wmsWaveStrategyConfig.detail": {
+          "path": "/api/wmsWaveStrategyConfig/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWaveStrategyConfig",
+          "operation": "detail"
+        },
+        "wmsWaveStrategyConfig.list": {
+          "path": "/api/wmsWaveStrategyConfig/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWaveStrategyConfig",
+          "operation": "list"
+        },
+        "wmsWaveStrategyConfig.add": {
+          "path": "/api/wmsWaveStrategyConfig/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWaveStrategyConfig",
+          "operation": "add"
+        },
+        "wmsWaveStrategyConfig.update": {
+          "path": "/api/wmsWaveStrategyConfig/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWaveStrategyConfig",
+          "operation": "update"
+        },
+        "wmsWaveStrategyConfig.delete": {
+          "path": "/api/wmsWaveStrategyConfig/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsWaveStrategyConfig",
+          "operation": "delete"
+        },
+        "wmsZone.page": {
+          "path": "/api/wmsZone/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsZone",
+          "operation": "page"
+        },
+        "wmsZone.detail": {
+          "path": "/api/wmsZone/detail",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsZone",
+          "operation": "detail"
+        },
+        "wmsZone.list": {
+          "path": "/api/wmsZone/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsZone",
+          "operation": "list"
+        },
+        "wmsZone.add": {
+          "path": "/api/wmsZone/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsZone",
+          "operation": "add"
+        },
+        "wmsZone.update": {
+          "path": "/api/wmsZone/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsZone",
+          "operation": "update"
+        },
+        "wmsZone.delete": {
+          "path": "/api/wmsZone/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts",
+            "AI Copilot / 3D 立体库 / 业务页面"
+          ],
+          "crudBase": "wmsZone",
+          "operation": "delete"
+        },
+        "wmsUserSelect.list": {
+          "path": "/api/wmsUserSelect/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsAisle.listByWarehouse": {
+          "path": "/api/wmsAisle/listByWarehouse",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.batchAdd": {
+          "path": "/api/wmsLocation/batchAdd",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.zoneCandidates": {
+          "path": "/api/wmsLocation/zoneCandidates",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.assignZone": {
+          "path": "/api/wmsLocation/assignZone",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.removeFromZone": {
+          "path": "/api/wmsLocation/removeFromZone",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.board": {
+          "path": "/api/wmsLocation/board",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.startInOut": {
+          "path": "/api/wmsLocation/startInOut",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.inOutPreflight": {
+          "path": "/api/wmsLocation/inOutPreflight",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.getMoveTargets": {
+          "path": "/api/wmsLocation/getMoveTargets",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.getMoveSources": {
+          "path": "/api/wmsLocation/getMoveSources",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.getMoveTargetsByWarehouse": {
+          "path": "/api/wmsLocation/getMoveTargetsByWarehouse",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.move": {
+          "path": "/api/wmsLocation/move",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.check": {
+          "path": "/api/wmsLocation/check",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.deviceInOut": {
+          "path": "/api/wmsLocation/deviceInOut",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsLocation.getCheckOrderLocations": {
+          "path": "/api/wmsLocation/getCheckOrderLocations",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsBoard3D.state": {
+          "path": "/api/wmsBoard3D/state",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsBoard3D.checkConfig": {
+          "path": "/api/wmsBoard3D/checkConfig",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRack3D.location": {
+          "path": "/api/wmsRack3D/location",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRack3D.container": {
+          "path": "/api/wmsRack3D/container",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRack3D.moveTargets": {
+          "path": "/api/wmsRack3D/moveTargets",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRack3D.createTask": {
+          "path": "/api/wmsRack3D/createTask",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRack3D.checkQuantity": {
+          "path": "/api/wmsRack3D/checkQuantity",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRack3D.completeTask": {
+          "path": "/api/wmsRack3D/completeTask",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsItemCategory.tree": {
+          "path": "/api/wmsItemCategory/tree",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsItemCategory.page": {
+          "path": "/api/wmsItemCategory/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsItemCategory.list": {
+          "path": "/api/wmsItemCategory/list",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsItemCategory.add": {
+          "path": "/api/wmsItemCategory/add",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsItemCategory.update": {
+          "path": "/api/wmsItemCategory/update",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsItemCategory.delete": {
+          "path": "/api/wmsItemCategory/delete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsItemSku.byBarcode": {
+          "path": "/api/wmsItemSku/byBarcode",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsContainer.byCode": {
+          "path": "/api/wmsContainer/byCode",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsContainer.batchAdd": {
+          "path": "/api/wmsContainer/batchAdd",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsDeviceMaintenance.start": {
+          "path": "/api/wmsDeviceMaintenance/start",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsDeviceMaintenance.finish": {
+          "path": "/api/wmsDeviceMaintenance/finish",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsDeviceMaintenance.cancel": {
+          "path": "/api/wmsDeviceMaintenance/cancel",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsStrategy.options": {
+          "path": "/api/wmsStrategy/options",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsStrategy.ruleOptions": {
+          "path": "/api/wmsStrategy/ruleOptions",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsEncodingRule.preview": {
+          "path": "/api/wmsEncodingRule/preview",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsEncodingRule.generate": {
+          "path": "/api/wmsEncodingRule/generate",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInboundReserve.approve": {
+          "path": "/api/wmsInboundReserve/approve",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInboundReserve.reject": {
+          "path": "/api/wmsInboundReserve/reject",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInboundReserve.cancel": {
+          "path": "/api/wmsInboundReserve/cancel",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInboundReserve.startInbound": {
+          "path": "/api/wmsInboundReserve/startInbound",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInboundOrder.assign": {
+          "path": "/api/wmsInboundOrder/assign",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInboundOrder.receive": {
+          "path": "/api/wmsInboundOrder/receive",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInboundOrder.cancel": {
+          "path": "/api/wmsInboundOrder/cancel",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInboundOrder.recommendPutawayTargets": {
+          "path": "/api/wmsInboundOrder/recommendPutawayTargets",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsQcOrder.assign": {
+          "path": "/api/wmsQcOrder/assign",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsQcOrder.start": {
+          "path": "/api/wmsQcOrder/start",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsQcOrder.submit": {
+          "path": "/api/wmsQcOrder/submit",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsQcOrder.cancel": {
+          "path": "/api/wmsQcOrder/cancel",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsPutawayTask.issue": {
+          "path": "/api/wmsPutawayTask/issue",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsPutawayTask.cancel": {
+          "path": "/api/wmsPutawayTask/cancel",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsPutawayTask.previewIssue": {
+          "path": "/api/wmsPutawayTask/previewIssue",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsOutboundReserve.approve": {
+          "path": "/api/wmsOutboundReserve/approve",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsOutboundReserve.reject": {
+          "path": "/api/wmsOutboundReserve/reject",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsOutboundReserve.cancel": {
+          "path": "/api/wmsOutboundReserve/cancel",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsOutboundReserve.startOutbound": {
+          "path": "/api/wmsOutboundReserve/startOutbound",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsOutboundOrder.approve": {
+          "path": "/api/wmsOutboundOrder/approve",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsOutboundOrder.void": {
+          "path": "/api/wmsOutboundOrder/void",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.addWave": {
+          "path": "/api/wmsWave/addWave",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.issue": {
+          "path": "/api/wmsWave/issue",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.issueByOrder": {
+          "path": "/api/wmsWave/issueByOrder",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.recommendOutboundSources": {
+          "path": "/api/wmsWave/recommendOutboundSources",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.manualSources": {
+          "path": "/api/wmsWave/manualSources",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.pickTask": {
+          "path": "/api/wmsWave/pickTask",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.submitPick": {
+          "path": "/api/wmsWave/submitPick",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.reportAbnormal": {
+          "path": "/api/wmsWave/reportAbnormal",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.resume": {
+          "path": "/api/wmsWave/resume",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.void": {
+          "path": "/api/wmsWave/void",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWave.confirmPick": {
+          "path": "/api/wmsWave/confirmPick",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRecheckOrder.assign": {
+          "path": "/api/wmsRecheckOrder/assign",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRecheckOrder.start": {
+          "path": "/api/wmsRecheckOrder/start",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRecheckOrder.savePackage": {
+          "path": "/api/wmsRecheckOrder/savePackage",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRecheckOrder.saveRecheckQty": {
+          "path": "/api/wmsRecheckOrder/saveRecheckQty",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRecheckOrder.ship": {
+          "path": "/api/wmsRecheckOrder/ship",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsRecheckOrder.cancel": {
+          "path": "/api/wmsRecheckOrder/cancel",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInventory.page": {
+          "path": "/api/wmsInventory/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInventory.skuGroupPage": {
+          "path": "/api/wmsInventory/skuGroupPage",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInventory.summary": {
+          "path": "/api/wmsInventory/summary",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInventory.historyByInventory": {
+          "path": "/api/wmsInventory/historyByInventory",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInventory.refreshTotal": {
+          "path": "/api/wmsInventory/refreshTotal",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInventoryHistory.page": {
+          "path": "/api/wmsInventoryHistory/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInventorySn.page": {
+          "path": "/api/wmsInventorySn/page",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInventorySn.generateCodes": {
+          "path": "/api/wmsInventorySn/generateCodes",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsInventorySn.writeOff": {
+          "path": "/api/wmsInventorySn/writeOff",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsMovement.quickAction": {
+          "path": "/api/wmsMovement/quickAction",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsMovement.audit": {
+          "path": "/api/wmsMovement/audit",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsCheckOrder.start": {
+          "path": "/api/wmsCheckOrder/start",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsCheckOrder.inputRealQty": {
+          "path": "/api/wmsCheckOrder/inputRealQty",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsCheckOrder.finish": {
+          "path": "/api/wmsCheckOrder/finish",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsCheckOrder.complete": {
+          "path": "/api/wmsCheckOrder/complete",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsCheckOrder.cancel": {
+          "path": "/api/wmsCheckOrder/cancel",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "destructive",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsCheckOrder.boardCheck": {
+          "path": "/api/wmsCheckOrder/boardCheck",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWorkbench.overview": {
+          "path": "/api/wmsWorkbench/overview",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWorkbench.charts": {
+          "path": "/api/wmsWorkbench/charts",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWorkbench.recent": {
+          "path": "/api/wmsWorkbench/recent",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWorkbench.todo": {
+          "path": "/api/wmsWorkbench/todo",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWaveStrategyConfig.ruleOptions": {
+          "path": "/api/wmsWaveStrategyConfig/ruleOptions",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWaveStrategyConfig.autoSwitch": {
+          "path": "/api/wmsWaveStrategyConfig/autoSwitch",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsWaveStrategyConfig.setAutoSwitch": {
+          "path": "/api/wmsWaveStrategyConfig/setAutoSwitch",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsTask.start": {
+          "path": "/api/wmsTask/start",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsTaskDispatch.startPreflight": {
+          "path": "/api/wmsTaskDispatch/startPreflight",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsTaskDispatch.start": {
+          "path": "/api/wmsTaskDispatch/start",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsTaskDispatch.clearPalletForInbound": {
+          "path": "/api/wmsTaskDispatch/clearPalletForInbound",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsTask.deviceCallback": {
+          "path": "/api/wmsTask/deviceCallback",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsTask.finish": {
+          "path": "/api/wmsTask/finish",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsTask.fail": {
+          "path": "/api/wmsTask/fail",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsTask.retry": {
+          "path": "/api/wmsTask/retry",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/index.ts"
+          ],
+          "query": []
+        },
+        "wmsAiExecution.create": {
+          "path": "/api/wmsAiExecution/order",
+          "method": "POST",
+          "auth": "bearer",
+          "risk": "write",
+          "caller": [
+            "Web/src/views/wms/aiCopilot/index.vue"
+          ],
+          "description": "AI 建议确认后生成的执行工单；幂等键 idemKey，重复确认返回原工单；后端 WmsAiExecutionService.CreateOrder（动态API去 Create 前缀后路由为 /order）"
+        }
+      }
+    }
+  },
+  "executionMappings": {
+    "suggest_waves": {
+      "wmsEndpoint": "wmsWave.addWave",
+      "issueEndpoint": "wmsWave.issue",
+      "lookupEndpoints": [
+        "wmsOutboundOrder.page"
+      ],
+      "businessWrite": "真实创建波次并可下发拣货任务",
+      "idempotency": "重复确认前先查 execution-trace / 执行单"
+    },
+    "suggest_locations": {
+      "wmsEndpoint": "wmsRack3D.createTask",
+      "lookupEndpoints": [
+        "wmsLocation.page"
+      ],
+      "businessWrite": "真实创建入库设备任务",
+      "idempotency": "locationId+containerCode+建议ID去重"
+    },
+    "suggest_reslot": {
+      "wmsEndpoint": "wmsRack3D.createTask",
+      "lookupEndpoints": [
+        "wmsLocation.page"
+      ],
+      "businessWrite": "真实创建移库设备任务",
+      "idempotency": "from+to+建议ID去重"
+    },
+    "suggest_replenishment": {
+      "wmsEndpoint": "wmsAiExecution.create",
+      "businessWrite": "生成补货执行工单（待处理）",
+      "idempotency": "idemKey=suggestionId:actionType:skuCode"
+    },
+    "predict_stockout": {
+      "wmsEndpoint": "wmsAiExecution.create",
+      "businessWrite": "生成缺货预警处理单（待处理）",
+      "idempotency": "idemKey=suggestionId:actionType:skuCode"
+    },
+    "suggest_transfer": {
+      "wmsEndpoint": "wmsAiExecution.create",
+      "businessWrite": "生成跨仓调拨处理单（待处理）",
+      "idempotency": "idemKey=suggestionId:actionType:skuCode"
+    },
+    "forecast_demand": {
+      "wmsEndpoint": "wmsAiExecution.create",
+      "businessWrite": "生成需求预测跟进单（待处理）",
+      "idempotency": "idemKey=suggestionId:actionType"
+    },
+    "forecast_labor": {
+      "wmsEndpoint": "wmsAiExecution.create",
+      "businessWrite": "生成人力排班跟进单（待处理）",
+      "idempotency": "idemKey=suggestionId:actionType"
+    },
+    "detect_anomalies": {
+      "wmsEndpoint": "wmsAiExecution.create",
+      "businessWrite": "生成异常处理单（待处理）",
+      "idempotency": "idemKey=suggestionId:actionType:docNo"
+    },
+    "predict_fulfillment_risk": {
+      "wmsEndpoint": "wmsAiExecution.create",
+      "businessWrite": "生成履约风险处理单（待处理）",
+      "idempotency": "idemKey=suggestionId:actionType:orderNo"
+    },
+    "predict_maintenance": {
+      "wmsEndpoint": "wmsAiExecution.create",
+      "businessWrite": "生成设备维护工单（待处理）",
+      "idempotency": "idemKey=suggestionId:actionType:deviceCode"
+    },
+    "suggest_pick_path": {
+      "wmsEndpoint": "wmsAiExecution.create",
+      "businessWrite": "生成拣货路径执行单（待处理）",
+      "idempotency": "idemKey=suggestionId:actionType:waveNo"
+    }
+  },
+  "notes": [
+    "AI 服务默认 audit_only，不会自动写业务库；真实写库由前端持已登录 token 调 WMS API。",
+    "AI 服务 execution.yaml / execution.api_realtime.yaml 的 endpoint 使用 contract_ref 引用本文件，不再重复写路径。",
+    "Web/src/api/wms/index.ts 与 ai.ts 从 contract.generated.ts 取 path；禁止新增硬编码 /api/ 路径。",
+    "refreshTotal 会覆盖重算库存总账，非幂等空操作；调用前必须备份 wms_inventory。"
+  ]
+}

@@ -1,0 +1,619 @@
+"""配置驱动的 SQL 适配器。
+
+本文件只实现「逻辑实体 -> YAML 映射 -> 参数化 SQL -> 标准模型」的通用逻辑，
+不出现任何具体表名/列名；具体结构全部来自 config/adapters/*.yaml。
+"""
+from __future__ import annotations
+
+import os
+import re
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Mapping
+
+import pymysql
+from pymysql.cursors import DictCursor
+
+from ..config import AdapterConfig
+from ..domain.models import (
+    CheckResult,
+    Device,
+    FulfillmentOrder,
+    InboundReceipt,
+    InventoryItem,
+    InventorySummary,
+    Location,
+    LocationOccupancy,
+    MaintenanceRecord,
+    OutboundOrder,
+    OutboundOrderLine,
+    Sku,
+    StockMovement,
+    StockWarning,
+    TaskRecord,
+    Warehouse,
+)
+from ..domain.ports import AdapterError, WmsAdapter
+
+_TOKEN_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\}")
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_MAX_DEPTH = 6
+
+
+def _ident(name: str) -> str:
+    if not _IDENT_RE.match(str(name)):
+        raise AdapterError(f"非法标识符: {name!r}")
+    return f"`{name}`"
+
+
+def _empty(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _dec(value: Any) -> Decimal:
+    if value is None or value == "":
+        return Decimal("0")
+    return Decimal(str(value))
+
+
+def _text(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _dec_or_none(value: Any) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    return Decimal(str(value))
+
+
+class SqlAdapter(WmsAdapter):
+    """通用只读 SQL 适配器。"""
+
+    def __init__(self, config: AdapterConfig, connection_kwargs: Mapping[str, Any] | None = None):
+        self.config = config
+        self.connection_kwargs: dict[str, Any] = dict(
+            connection_kwargs if connection_kwargs is not None else config.connection_kwargs(os.environ)
+        )
+
+    # ---------- SQL 构建（纯函数，便于测试） ----------
+    def _alias(self, entity: str) -> str:
+        return f"t_{entity}"
+
+    def _qualified_table(self, entity: str) -> str:
+        table = self.config.tables.get(entity)
+        if not table:
+            raise AdapterError(f"适配器 {self.config.name} 未映射实体 {entity!r}")
+        return f"{_ident(self.config.database)}.{_ident(table)}"
+
+    def _column(self, entity: str, field: str) -> str:
+        columns = self.config.columns.get(entity, {})
+        column = columns.get(field)
+        if not column:
+            raise AdapterError(f"适配器 {self.config.name} 未映射字段 {entity}.{field}")
+        _ident(column)
+        return column
+
+    def _resolve(self, template: str, depth: int = 0) -> str:
+        if depth > _MAX_DEPTH:
+            raise AdapterError("派生字段递归层级过深")
+
+        def replace(match: re.Match[str]) -> str:
+            entity, field = match.group(1), match.group(2)
+            if entity == "derived":
+                expression = self.config.derived.get(field)
+                if not expression:
+                    raise AdapterError(f"未定义派生字段 {field}")
+                return self._resolve(expression, depth + 1)
+            column = self._column(entity, field)
+            return f"{self._alias(entity)}.{_ident(column)}"
+
+        return _TOKEN_RE.sub(replace, template)
+
+    def build_sql(self, query_name: str, filters: Mapping[str, Any] | None = None) -> tuple[str, list[Any]]:
+        """根据 YAML 查询定义生成参数化 SQL，返回 (sql, params)。"""
+        spec = self.config.queries.get(query_name)
+        if not spec:
+            raise AdapterError(f"适配器 {self.config.name} 未定义查询 {query_name!r}")
+        filters = dict(filters or {})
+
+        select_spec: dict[str, Any] = spec.get("select", {})
+        base = spec.get("from")
+        if not base:
+            base = next((e for e in select_spec if e in self.config.tables), None)
+        if not base:
+            raise AdapterError(f"查询 {query_name} 缺少基础实体")
+
+        select_parts: list[str] = []
+        for entity, fields in select_spec.items():
+            if entity == "aggregate":
+                for output, expression in fields.items():
+                    select_parts.append(f"{self._resolve(str(expression))} AS {_ident(output)}")
+            elif entity == "derived":
+                for field in fields:
+                    select_parts.append(
+                        f"{self._resolve('{derived.' + field + '}')} AS {_ident('derived__' + field)}"
+                    )
+            else:
+                for field in fields:
+                    column = self._column(entity, field)
+                    output = f"{entity}__{field}"
+                    _ident(output)
+                    select_parts.append(f"{self._alias(entity)}.{_ident(column)} AS {_ident(output)}")
+
+        if not select_parts:
+            raise AdapterError(f"查询 {query_name} 没有选择字段")
+
+        sql = (
+            f"SELECT {', '.join(select_parts)} "
+            f"FROM {self._qualified_table(base)} AS {self._alias(base)}"
+        )
+
+        for join_name in spec.get("joins", []):
+            join = self.config.joins.get(join_name)
+            if not join:
+                raise AdapterError(f"未定义关联 {join_name}")
+            left, right = join["left"], join["right"]
+            left_col = self._column(left, join["left_column"])
+            right_col = self._column(right, join["right_column"])
+            sql += (
+                f" LEFT JOIN {self._qualified_table(right)} AS {self._alias(right)}"
+                f" ON {self._alias(left)}.{_ident(left_col)} = {self._alias(right)}.{_ident(right_col)}"
+            )
+
+        params: list[Any] = []
+        conditions: list[str] = []
+        for item in spec.get("where", []):
+            required = item.get("required", [])
+            if any(_empty(filters.get(key)) for key in required):
+                continue
+            conditions.append(self._resolve(str(item["template"])))
+            for key in item.get("params", []):
+                params.append(filters.get(key))
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
+
+        order_parts: list[str] = []
+        for item in spec.get("order_by", []):
+            direction = str(item.get("direction", "ASC")).upper()
+            if direction not in {"ASC", "DESC"}:
+                raise AdapterError(f"非法排序方向: {direction}")
+            order_parts.append(f"{self._resolve(str(item['field']))} {direction}")
+        if order_parts:
+            sql += " ORDER BY " + ", ".join(order_parts)
+
+        limit_spec = spec.get("limit")
+        if limit_spec:
+            param_name = limit_spec["param"]
+            raw = filters.get(param_name, limit_spec.get("default", 50))
+            try:
+                limit = int(raw)
+            except (TypeError, ValueError) as exc:
+                raise AdapterError(f"非法 limit 参数: {raw!r}") from exc
+            limit = max(1, min(limit, int(limit_spec.get("max", 200))))
+            sql += " LIMIT %s"
+            params.append(limit)
+
+        return sql, params
+
+    # ---------- 执行 ----------
+    def _fetchall(self, query_name: str, filters: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+        sql, params = self.build_sql(query_name, filters)
+        kwargs = dict(self.connection_kwargs)
+        kwargs.setdefault("charset", "utf8mb4")
+        kwargs.setdefault("cursorclass", DictCursor)
+        try:
+            connection = pymysql.connect(**kwargs)
+        except Exception as exc:  # pragma: no cover - 连接层异常由集成验证覆盖
+            raise AdapterError(f"连接数据源失败: {exc}") from exc
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(sql, params)
+                return list(cursor.fetchall())
+        except Exception as exc:
+            raise AdapterError(f"查询 {query_name} 执行失败: {exc}") from exc
+        finally:
+            connection.close()
+
+    # ---------- 标准端口实现 ----------
+    def query_inventory(
+        self,
+        sku_code: str | None = None,
+        warehouse_code: str | None = None,
+        limit: int = 50,
+    ) -> list[InventoryItem]:
+        rows = self._fetchall(
+            "query_inventory",
+            {"sku_code": sku_code, "warehouse_code": warehouse_code, "limit": limit},
+        )
+        return [
+            InventoryItem(
+                sku_id=int(row["inventory__sku_id"]),
+                sku_code=_text(row.get("sku__code")),
+                sku_name=_text(row.get("sku__name")),
+                warehouse_id=int(row["inventory__warehouse_id"]),
+                warehouse_code=_text(row.get("warehouse__code")),
+                warehouse_name=_text(row.get("warehouse__name")),
+                on_hand_qty=_dec(row.get("inventory__qty")),
+                frozen_qty=_dec(row.get("inventory__frozen_qty")),
+                locked_qty=_dec(row.get("inventory__locked_qty")),
+                available_qty=_dec(row.get("derived__available_qty")),
+                unit=_text(row.get("sku__unit")) or None,
+            )
+            for row in rows
+        ]
+
+    def inventory_summary(
+        self,
+        sku_code: str | None = None,
+        warehouse_code: str | None = None,
+    ) -> InventorySummary:
+        rows = self._fetchall(
+            "inventory_summary",
+            {"sku_code": sku_code, "warehouse_code": warehouse_code},
+        )
+        if not rows:
+            return InventorySummary()
+        row = rows[0]
+        return InventorySummary(
+            total_items=int(row.get("total_items") or 0),
+            total_skus=int(row.get("total_skus") or 0),
+            total_warehouses=int(row.get("total_warehouses") or 0),
+            on_hand_qty=_dec(row.get("on_hand_qty")),
+            frozen_qty=_dec(row.get("frozen_qty")),
+            locked_qty=_dec(row.get("locked_qty")),
+            available_qty=_dec(row.get("available_qty")),
+        )
+
+    def stock_movements(
+        self,
+        sku_code: str | None = None,
+        since: datetime | None = None,
+        limit: int = 50,
+    ) -> list[StockMovement]:
+        rows = self._fetchall(
+            "stock_movements",
+            {"sku_code": sku_code, "since": since, "limit": limit},
+        )
+        enum_spec = self.config.enums.get("movement_type") or {}
+        enum_field = str(enum_spec.get("field", ""))
+        enum_values = {str(k): v for k, v in (enum_spec.get("values") or {}).items()}
+
+        result: list[StockMovement] = []
+        for row in rows:
+            raw_type = row.get(f"inventory_history__{enum_field}") if enum_field else None
+            movement_type = enum_values.get(str(raw_type)) if raw_type is not None else None
+            result.append(
+                StockMovement(
+                    id=int(row["inventory_history__id"]),
+                    sku_id=int(row["inventory_history__sku_id"]),
+                    sku_code=_text(row.get("sku__code")) or None,
+                    sku_name=_text(row.get("sku__name")) or None,
+                    warehouse_id=row.get("inventory_history__warehouse_id"),
+                    location_code=_text(row.get("inventory_history__location_code")) or None,
+                    movement_type=movement_type,
+                    direction=row.get("inventory_history__direction"),
+                    quantity=_dec(row.get("inventory_history__change_qty")),
+                    biz_no=_text(row.get("inventory_history__biz_no")) or None,
+                    occurred_at=row.get("inventory_history__create_time"),
+                )
+            )
+        return result
+
+    def list_warehouses(self) -> list[Warehouse]:
+        rows = self._fetchall("list_warehouses", {})
+        return [
+            Warehouse(
+                id=int(row["warehouse__id"]),
+                code=_text(row.get("warehouse__code")),
+                name=_text(row.get("warehouse__name")),
+                type=row.get("warehouse__type"),
+            )
+            for row in rows
+        ]
+
+    def list_skus(self, sku_code: str | None = None, limit: int = 200) -> list[Sku]:
+        rows = self._fetchall("list_skus", {"sku_code": sku_code, "limit": limit})
+        return [
+            Sku(
+                id=int(row["sku__id"]),
+                code=_text(row.get("sku__code")),
+                name=_text(row.get("sku__name")),
+                category_id=row.get("sku__category_id"),
+                unit=_text(row.get("sku__unit")) or None,
+                weight=_dec_or_none(row.get("sku__weight")),
+                length=_dec_or_none(row.get("sku__length")),
+                width=_dec_or_none(row.get("sku__width")),
+                height=_dec_or_none(row.get("sku__height")),
+                shelf_life_days=row.get("sku__shelf_life_days"),
+            )
+            for row in rows
+        ]
+
+    def list_locations(
+        self, warehouse_code: str | None = None, limit: int = 500
+    ) -> list[Location]:
+        rows = self._fetchall(
+            "list_locations", {"warehouse_code": warehouse_code, "limit": limit}
+        )
+        return [
+            Location(
+                id=int(row["location__id"]),
+                code=_text(row.get("location__code")),
+                warehouse_id=int(row["location__warehouse_id"]),
+                zone_id=row.get("location__zone_id"),
+                row_no=row.get("location__row_no"),
+                col_no=row.get("location__col_no"),
+                layer_no=row.get("location__layer_no"),
+                location_type=_text(row.get("location__location_type")) or None,
+                max_weight=_dec_or_none(row.get("location__max_weight")),
+                max_volume=_dec_or_none(row.get("location__max_volume")),
+                status=_text(row.get("location__status")) or None,
+                zone_type=row.get("zone__type"),
+            )
+            for row in rows
+        ]
+
+    def location_occupancy(self, limit: int = 500) -> list[LocationOccupancy]:
+        rows = self._fetchall("location_occupancy", {"limit": limit})
+        return [
+            LocationOccupancy(
+                location_id=int(row["container_content__location_id"]),
+                sku_id=int(row["container_content__sku_id"]),
+                quantity=_dec(row.get("container_content__quantity")),
+                locked_quantity=_dec(row.get("container_content__locked_quantity")),
+            )
+            for row in rows
+            if row.get("container_content__location_id")
+        ]
+
+    def pending_outbound_orders(
+        self, warehouse_code: str | None = None, limit: int = 200
+    ) -> list[OutboundOrder]:
+        rows = self._fetchall(
+            "pending_outbound_orders",
+            {"warehouse_code": warehouse_code, "limit": limit},
+        )
+        orders: dict[int, OutboundOrder] = {}
+        seen_lines: dict[int, set[tuple[Any, ...]]] = {}
+        for row in rows:
+            order_id = int(row["outbound_order__id"])
+            if order_id not in orders:
+                orders[order_id] = OutboundOrder(
+                    id=order_id,
+                    order_no=_text(row.get("outbound_order__order_no")),
+                    warehouse_id=row.get("outbound_order__warehouse_id"),
+                    warehouse_code=_text(row.get("warehouse__code")) or None,
+                    status=row.get("outbound_order__status"),
+                    priority=row.get("outbound_order__priority"),
+                    plan_time=row.get("outbound_order__plan_time"),
+                    carrier_code=_text(row.get("outbound_order__carrier_code")) or None,
+                )
+                seen_lines[order_id] = set()
+            sku_id = row.get("outbound_order_detail__sku_id")
+            if sku_id is None:
+                continue
+            location_code = _text(row.get("pick_task_detail__location_code")) or None
+            if location_code in {"0", ""}:
+                location_code = None
+            key = (
+                int(sku_id),
+                str(row.get("outbound_order_detail__expect_qty")),
+                location_code,
+            )
+            if key in seen_lines[order_id]:
+                continue
+            seen_lines[order_id].add(key)
+            qty = _dec(row.get("outbound_order_detail__expect_qty"))
+            # 体积(cm³) = 长×宽×高×数量；重量(kg) = 单重×数量
+            # 任一尺寸缺失则该维度为 0，算法层会标注 partial_data
+            length = _dec_or_none(row.get("sku__length"))
+            width = _dec_or_none(row.get("sku__width"))
+            height = _dec_or_none(row.get("sku__height"))
+            unit_weight = _dec_or_none(row.get("sku__weight"))
+            volume = length * width * height * qty if all(
+                v is not None for v in (length, width, height)
+            ) else Decimal("0")
+            weight = unit_weight * qty if unit_weight is not None else Decimal("0")
+            orders[order_id].lines.append(
+                OutboundOrderLine(
+                    sku_id=int(sku_id),
+                    sku_code=_text(row.get("sku__code")) or None,
+                    sku_name=_text(row.get("sku__name")) or None,
+                    category_id=row.get("sku__category_id"),
+                    quantity=qty,
+                    location_code=location_code,
+                    volume_cm3=volume,
+                    weight_kg=weight,
+                )
+            )
+        return list(orders.values())
+
+    def analysis_movements(
+        self, since: datetime | None = None, limit: int = 2000
+    ) -> list[StockMovement]:
+        rows = self._fetchall(
+            "analysis_movements", {"since": since, "limit": limit}
+        )
+        enum_spec = self.config.enums.get("movement_type") or {}
+        enum_field = str(enum_spec.get("field", ""))
+        enum_values = {str(k): v for k, v in (enum_spec.get("values") or {}).items()}
+        result: list[StockMovement] = []
+        for row in rows:
+            raw_type = row.get(f"inventory_history__{enum_field}") if enum_field else None
+            result.append(
+                StockMovement(
+                    id=int(row["inventory_history__id"]),
+                    sku_id=int(row["inventory_history__sku_id"]),
+                    sku_code=_text(row.get("sku__code")) or None,
+                    sku_name=_text(row.get("sku__name")) or None,
+                    warehouse_id=row.get("inventory_history__warehouse_id"),
+                    location_code=_text(row.get("inventory_history__location_code")) or None,
+                    movement_type=enum_values.get(str(raw_type)) if raw_type is not None else None,
+                    direction=row.get("inventory_history__direction"),
+                    quantity=_dec(row.get("inventory_history__change_qty")),
+                    biz_no=_text(row.get("inventory_history__biz_no")) or None,
+                    occurred_at=row.get("inventory_history__create_time"),
+                )
+            )
+        return result
+
+    def batch_available(self, sku_code: str) -> bool:
+        rows = self._fetchall("batch_existence", {"sku_code": sku_code})
+        return bool(rows and int(rows[0].get("batch_count") or 0) > 0)
+
+    def stock_warnings(self) -> list[StockWarning]:
+        rows = self._fetchall("list_stock_warnings", {})
+        return [
+            StockWarning(
+                id=int(row["stock_warning__id"]),
+                sku_id=int(row["stock_warning__sku_id"]),
+                sku_code=_text(row.get("sku__code")) or None,
+                sku_name=_text(row.get("sku__name")) or None,
+                warehouse_id=row.get("stock_warning__warehouse_id"),
+                warehouse_code=_text(row.get("warehouse__code")) or None,
+                min_stock=_dec(row.get("stock_warning__min_stock")),
+                max_stock=_dec_or_none(row.get("stock_warning__max_stock")),
+                status=row.get("stock_warning__status"),
+            )
+            for row in rows
+        ]
+
+    def task_records(
+        self, warehouse_code: str | None = None, limit: int = 1000
+    ) -> list[TaskRecord]:
+        rows = self._fetchall(
+            "list_tasks", {"warehouse_code": warehouse_code, "limit": limit}
+        )
+        return [
+            TaskRecord(
+                id=int(row["task__id"]),
+                task_no=_text(row.get("task__task_no")),
+                warehouse_id=row.get("task__warehouse_id"),
+                warehouse_code=_text(row.get("warehouse__code")) or None,
+                order_id=row.get("task__order_id"),
+                status=row.get("task__status"),
+                abnormal_reason=_text(row.get("task__abnormal_reason")) or None,
+                executor_name=_text(row.get("task__executor_name")) or None,
+                finish_time=row.get("task__finish_time"),
+                source_warehouse_id=row.get("task__source_warehouse_id"),
+                target_warehouse_id=row.get("task__target_warehouse_id"),
+                target_location_id=row.get("task__target_location_id"),
+                target_row_no=row.get("task__target_row_no"),
+                target_col_no=row.get("task__target_col_no"),
+                target_layer_no=row.get("task__target_layer_no"),
+                sort_order=row.get("task__sort_order"),
+                created_at=row.get("task__create_time"),
+            )
+            for row in rows
+        ]
+
+    def device_records(self) -> list[Device]:
+        rows = self._fetchall("list_devices", {})
+        return [
+            Device(
+                id=int(row["device__id"]),
+                code=_text(row.get("device__code")),
+                name=_text(row.get("device__name")),
+                device_type=row.get("device__device_type"),
+                warehouse_id=row.get("device__warehouse_id"),
+                warehouse_code=_text(row.get("warehouse__code")) or None,
+                status=row.get("device__status"),
+                maintain_cycle=row.get("device__maintain_cycle"),
+                last_maintain_time=row.get("device__last_maintain_time"),
+            )
+            for row in rows
+        ]
+
+    def maintenance_records(self) -> list[MaintenanceRecord]:
+        rows = self._fetchall("list_maintenance", {})
+        return [
+            MaintenanceRecord(
+                id=int(row["maintenance_record__id"]),
+                record_no=_text(row.get("maintenance_record__record_no")),
+                device_id=int(row["maintenance_record__device_id"]),
+                device_code=_text(row.get("device__code")) or None,
+                maintenance_type=row.get("maintenance_record__maintenance_type"),
+                title=_text(row.get("maintenance_record__title")) or None,
+                report_time=row.get("maintenance_record__report_time"),
+                start_time=row.get("maintenance_record__start_time"),
+                end_time=row.get("maintenance_record__end_time"),
+                labor_minutes=int(row.get("maintenance_record__labor_minutes") or 0),
+                total_cost=_dec(row.get("maintenance_record__total_cost")),
+                status=row.get("maintenance_record__status"),
+            )
+            for row in rows
+        ]
+
+    def check_results(self) -> list[CheckResult]:
+        rows = self._fetchall("list_check_results", {})
+        return [
+            CheckResult(
+                id=int(row["check_order_detail__id"]),
+                order_no=_text(row.get("check_order__order_no")),
+                warehouse_code=_text(row.get("warehouse__code")) or None,
+                sku_id=int(row["check_order_detail__sku_id"]),
+                sku_code=_text(row.get("sku__code")) or None,
+                sku_name=_text(row.get("sku__name")) or None,
+                location_code=_text(row.get("check_order_detail__location_code")) or None,
+                book_qty=_dec(row.get("check_order_detail__book_qty")),
+                real_qty=_dec_or_none(row.get("check_order_detail__real_qty")),
+                item_count=int(row.get("check_order__item_count") or 0),
+                input_count=int(row.get("check_order__input_count") or 0),
+                status=row.get("check_order__status"),
+                finish_time=row.get("check_order__finish_time"),
+            )
+            for row in rows
+        ]
+
+    def inbound_receipts(self) -> list[InboundReceipt]:
+        rows = self._fetchall("list_inbound_receipts", {})
+        return [
+            InboundReceipt(
+                id=int(row["inbound_order_detail__id"]),
+                order_no=_text(row.get("inbound_order__order_no")),
+                warehouse_code=_text(row.get("warehouse__code")) or None,
+                sku_id=int(row["inbound_order_detail__sku_id"]),
+                sku_code=_text(row.get("sku__code")) or None,
+                sku_name=_text(row.get("sku__name")) or None,
+                expect_qty=_dec(row.get("inbound_order_detail__expect_qty")),
+                recv_qty=_dec(row.get("inbound_order_detail__recv_qty")),
+            )
+            for row in rows
+        ]
+
+    def fulfillment_orders(
+        self, warehouse_code: str | None = None
+    ) -> list[FulfillmentOrder]:
+        rows = self._fetchall(
+            "list_fulfillment_orders", {"warehouse_code": warehouse_code}
+        )
+        result: dict[int, FulfillmentOrder] = {}
+        for row in rows:
+            order_id = int(row["outbound_order__id"])
+            if order_id not in result:
+                result[order_id] = FulfillmentOrder(
+                    id=order_id,
+                    order_no=_text(row.get("outbound_order__order_no")),
+                    warehouse_code=_text(row.get("warehouse__code")) or None,
+                    status=row.get("outbound_order__status"),
+                    priority=row.get("outbound_order__priority"),
+                    plan_time=row.get("outbound_order__plan_time"),
+                    ship_time=row.get("outbound_order__ship_time"),
+                    carrier_code=_text(row.get("outbound_order__carrier_code")) or None,
+                    created_at=row.get("outbound_order__create_time"),
+                    task_status=row.get("task__status"),
+                    task_finish_time=row.get("task__finish_time"),
+                    abnormal_reason=_text(row.get("task__abnormal_reason")) or None,
+                )
+        return list(result.values())
+
+    def health_check(self) -> bool:
+        kwargs = dict(self.connection_kwargs)
+        kwargs.setdefault("charset", "utf8mb4")
+        connection = pymysql.connect(**kwargs)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1 AS ok")
+                return bool(cursor.fetchone())
+        finally:
+            connection.close()

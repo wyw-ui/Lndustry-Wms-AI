@@ -1,0 +1,56 @@
+# 算法参数集中配置（唯一真源）
+# 原则：算法函数是纯函数，不直接读配置；由工具层读取本文件后注入参数。
+# 测评提示：以下阈值均为业务经验值，需结合现场容器/货位实测标定。
+
+# 波次组合硬约束
+wave:
+  # 单波最大订单数（既有 soft 上限，提升为硬约束）
+  max_orders_per_wave: 5
+  # 单波总件数硬上限
+  max_quantity_per_wave: 50
+  # 单波总体积硬上限（立方厘米；2 m³ = 2,000,000 cm³）
+  # 尺寸口径假定 SKU.length/width/height 单位为 cm
+  max_volume_cm3_per_wave: 2000000
+  # 单波总重量硬上限（kg）
+  max_weight_kg_per_wave: 500
+
+# 需求预测
+forecast:
+  # 趋势分母平滑项，避免 early 极小导致趋势爆炸
+  trend_smoothing: 1.0
+  # 趋势钳制区间
+  trend_min: -0.9
+  trend_max: 2.0
+  # 预测区间系数
+  confidence_low_pct: 0.8
+  confidence_high_pct: 1.2
+
+# 人力预测权重（经验值，后续可用历史工时做 OLS 校准）
+labor:
+  weight_per_order: 0.35
+  weight_per_task: 0.5
+  weight_per_pick_line: 0.05
+  shift_hours: 8
+
+# 跨仓调拨
+transfer:
+  # 源仓最多调出比例（防止一次调空）
+  max_out_ratio: 0.3
+  # 提前期天数（用于计算预测缺口）
+  lead_time_days: 3
+
+# 库位分配
+slotting:
+  # 同类聚集加分
+  affinity_bonus: 8.0
+  # 超重/超容积硬否决（true=直接跳过）
+  hard_reject_overload: true
+
+# 货位优化
+reslot:
+  # 重品判定阈值（kg）
+  heavy_weight_kg: 20
+  # 重品层惩罚系数
+  layer_penalty: 2.0
+  # 共现奖励
+  affinity_bonus: 3.0

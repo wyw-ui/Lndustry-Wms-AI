@@ -1,0 +1,201 @@
+"""货位优化 / re-slotting 建议（纯函数）。
+
+热度 ABC（出库次数+数量）+ 同单共现关联度 + 重量下层 + 坐标距拣货口；
+样本不足时仍返回建议，但带 data_quality warning，不抛异常。
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from ..domain.models import (
+    DataQuality,
+    Location,
+    ReSlotResult,
+    ReSlotSuggestion,
+    Sku,
+    StockMovement,
+)
+
+Anchor = tuple[float, float]
+
+
+def _is_outbound(movement: StockMovement) -> bool:
+    if movement.movement_type == "SALES_OUT":
+        return True
+    return movement.direction in {2, -1} and abs(movement.quantity) > 0
+
+
+def _distance(point: tuple[float, float], anchor: Anchor) -> float:
+    return ((point[0] - anchor[0]) ** 2 + (point[1] - anchor[1]) ** 2) ** 0.5
+
+
+def suggest_reslot(
+    movements: list[StockMovement],
+    skus: list[Sku],
+    locations: list[Location],
+    top_n: int = 5,
+    anchor: Anchor = (0.0, 0.0),
+    anchor_note: str = "拣货口锚点缺失，取仓库坐标原点(0,0)近似",
+    sku_locations: dict[int, str] | None = None,
+    sku_categories: dict[int, int | None] | None = None,
+    params: dict[str, Any] | None = None,
+) -> ReSlotResult:
+    """输出调整建议与数据置信度；输入为空时返回带 warning 的空结果。
+
+    第二级评审修复：收益拆分为物理距离缩短率与综合得分提升率，
+    current_location 缺失时不再硬写 50.0 默认距离，明确输出"无法计算收益"。
+    """
+    cfg = params or {}
+    heavy_threshold = Decimal(str(cfg.get("heavy_weight_kg", 20)))
+    layer_penalty = float(cfg.get("layer_penalty", 2.0))
+    affinity_bonus = float(cfg.get("affinity_bonus", 3.0))
+    movables = [movement for movement in movements if movement.occurred_at is not None]
+    if not movables:
+        return ReSlotResult(
+            data_quality=DataQuality(
+                confidence="low", warnings=["无可用流水样本，未生成调整建议"]
+            ),
+            anchor_assumption=anchor_note,
+        )
+
+    times = [movement.occurred_at for movement in movables if movement.occurred_at]
+    sample_days = (max(times) - min(times)).days + 1 if times else 0
+    outbound = [movement for movement in movables if _is_outbound(movement)]
+
+    heat_count: dict[int, int] = defaultdict(int)
+    heat_qty: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
+    current_location: dict[int, tuple[datetime, str]] = {}
+    cooccurrence: dict[str, set[int]] = defaultdict(set)
+    for movement in outbound:
+        heat_count[movement.sku_id] += 1
+        heat_qty[movement.sku_id] += abs(movement.quantity)
+        code = movement.location_code
+        if code and code not in {"0", ""} and movement.occurred_at:
+            previous = current_location.get(movement.sku_id)
+            if previous is None or movement.occurred_at >= previous[0]:
+                current_location[movement.sku_id] = (movement.occurred_at, code)
+        if movement.biz_no:
+            cooccurrence[movement.biz_no].add(movement.sku_id)
+
+    related: dict[int, set[int]] = defaultdict(set)
+    for sku_ids in cooccurrence.values():
+        if len(sku_ids) < 2:
+            continue
+        for sku_id in sku_ids:
+            related[sku_id].update(sku_ids - {sku_id})
+
+    sku_by_id = {sku.id: sku for sku in skus}
+    ranked = sorted(
+        heat_count,
+        key=lambda sku_id: (heat_qty[sku_id], heat_count[sku_id]),
+        reverse=True,
+    )
+    total = len(ranked)
+    a_count = max(1, int(total * 0.2)) if total else 0
+    b_count = max(1, int(total * 0.3)) if total else 0
+    abc: dict[int, str] = {}
+    for index, sku_id in enumerate(ranked):
+        abc[sku_id] = "A" if index < a_count else ("B" if index < a_count + b_count else "C")
+
+    coords: dict[str, tuple[float, float]] = {}
+    available_locations: list[Location] = []
+    for location in locations:
+        if location.row_no is None or location.col_no is None:
+            continue
+        coords[location.code] = (float(location.row_no), float(location.col_no))
+        if not location.status or location.status.upper() in {"AVAILABLE", "ENABLED", "1"}:
+            available_locations.append(location)
+
+    suggestions: list[ReSlotSuggestion] = []
+    for sku_id in ranked[: max(1, min(top_n, 50))]:
+        sku = sku_by_id.get(sku_id)
+        if sku is None:
+            continue
+        related_codes = {
+            code
+            for related_id in related.get(sku_id, set())
+            if (code := (sku_locations or {}).get(related_id))
+        }
+        candidates: list[tuple[float, Location, float]] = []  # score, location, physical_distance
+        for location in available_locations:
+            distance = _distance(coords[location.code], anchor)
+            weight = sku.weight or Decimal("0")
+            if location.max_weight is not None and weight > location.max_weight:
+                continue
+            loc_layer_penalty = 0.0
+            if weight > heavy_threshold and location.layer_no is not None:
+                loc_layer_penalty = layer_penalty * float(location.layer_no)
+            loc_affinity_bonus = affinity_bonus if location.code in related_codes else 0.0
+            score = distance + loc_layer_penalty - loc_affinity_bonus
+            candidates.append((score, location, distance))
+        if not candidates:
+            continue
+        candidates.sort(key=lambda item: (item[0], item[1].code))
+        best_score, best_location, best_distance = candidates[0]
+
+        current_code = current_location.get(sku_id, (None, None))[1]
+        has_current = bool(current_code and current_code in coords)
+        if has_current:
+            current_distance = _distance(coords[current_code], anchor)
+            # 指标1：物理距离缩短率（只用距离，不混综合得分）
+            distance_gain = (
+                min(100.0, max(0.0, (1.0 - best_distance / current_distance) * 100.0))
+                if current_distance > 0 else 0.0
+            )
+            # 指标2：综合得分提升率（layer/affinity 已在内，单独标注）
+            current_layer_penalty = 0.0
+            if (sku.weight or Decimal("0")) > heavy_threshold:
+                # 当前库位层数未知时不做层惩罚，只按距离近似当前综合分
+                pass
+            current_score = current_distance + current_layer_penalty
+            score_gain = (
+                min(100.0, max(0.0, (1.0 - best_score / current_score) * 100.0))
+                if current_score > 0 else 0.0
+            )
+            expected_gain = (
+                f"物理距离缩短约 {distance_gain:.1f}%；综合得分提升约 {score_gain:.1f}%"
+            )
+        else:
+            expected_gain = "尚未分配库位，无法计算收益"
+
+        reasons = [
+            f"{abc[sku_id]}类热度（出库{heat_count[sku_id]}次 / {heat_qty[sku_id]}件）",
+            "靠近拣货锚点",
+        ]
+        related_count = len(related.get(sku_id, set()))
+        if related_count:
+            reasons.append(f"与{related_count}个SKU同单共现，建议相邻存放")
+        if (sku.weight or Decimal("0")) > heavy_threshold:
+            reasons.append("重品优先下层")
+
+        suggestions.append(
+            ReSlotSuggestion(
+                sku_code=sku.code,
+                current_location=current_code or "未分配",
+                suggested_location=best_location.code,
+                reason="；".join(reasons),
+                expected_gain=expected_gain,
+            )
+        )
+
+    warnings: list[str] = []
+    if sample_days < 30 or len(movables) < 20:
+        warnings.append(
+            f"样本不足：跨度{sample_days}天 / {len(movables)}条流水，建议仅供人工复核"
+        )
+    if not available_locations:
+        warnings.append("无可用库位坐标，未生成调整建议")
+
+    return ReSlotResult(
+        suggestions=suggestions,
+        data_quality=DataQuality(
+            sample_days=sample_days,
+            movement_count=len(movables),
+            confidence="high" if sample_days >= 30 and len(movables) >= 20 else "low",
+            warnings=warnings,
+        ),
+        anchor_assumption=anchor_note,
+    )

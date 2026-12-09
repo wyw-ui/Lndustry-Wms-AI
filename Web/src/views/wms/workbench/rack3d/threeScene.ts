@@ -25,7 +25,28 @@
 // ============================================================================
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { CellInstances, PalletInstances, buildBoxEdges } from './instanceLayers';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {
+	CellInstances,
+	PalletInstances,
+	buildBoxEdges,
+	createEpoxyTexture,
+	createBrushedMetalTexture,
+	createGalvanizedTexture,
+	createWoodTexture,
+	createCorrugatedTexture,
+	createScratchNormalTexture,
+	createHazardStripeTexture,
+	createIndustrialSignTexture,
+} from './instanceLayers';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { CellInstance, PalletStyle } from './instanceLayers';
 import type { Board3DAisle, Board3DCell, Board3DState, Board3DTask } from './types';
 // 尺寸口径统一由 dimensions.ts 派生，SCALE 为整体放大的唯一开关
@@ -34,6 +55,18 @@ import {
 	RACK_FACE_OFFSET, COL_BLOCK_GAP, CELL_BOX, LABEL_LIMIT,
 	BASE_Y, PALLET_DROP, TOP_MARGIN,
 } from './dimensions';
+
+/**
+ * 出入库接驳输送线几何（buildStationComponents 与堆垛机动画共用同一口径）：
+ * 输送线中心在巷道端头外侧、堆垛机沿轨道走到此 X 后货叉侧伸到 ±Z 的输送线上交接托盘。
+ */
+const DOCK_X_OFFSET = -4.6; // 接驳 X 相对 ZERO_X 的偏移（输送线中心）
+const DOCK_Z_OFFSET = 3.9; // 两条输送线相对巷道中心的 Z 偏移
+// 货叉臂中心 = DOCK_CARRIAGE_Y + fork.y(0.16)；滚筒顶 0.615、臂半厚 0.035：
+// 取 DOCK_CARRIAGE_Y=0.5 → 臂中心 0.66、臂底 0.625，刚好在滚筒顶之上不穿模。
+// 托盘底 = 货叉世界 y + 0.06 = 0.72；落货时落到 0.63（滚筒顶+0.015），落下 0.09 有真实放置感。
+const DOCK_PALLET_Y = 0.63; // 托盘落在滚筒顶的高度
+const DOCK_CARRIAGE_Y = 0.5; // 接驳时载货台高度：货叉臂高于滚筒顶，不插进滚筒
 
 /** 视角预设：透视 / 正视 / 俯视 / 巷道 */
 export type ViewMode = 'persp' | 'front' | 'top' | 'aisle';
@@ -73,6 +106,8 @@ interface CamTween {
 /** 一次构建里共享的几何体/材质（重建场景时随根节点一起释放） */
 interface SceneKit {
 	unitBox: THREE.BoxGeometry;
+	/** 圆角立方体：块状构件用真实倒角；细长立柱/横梁靠法线贴图模拟边缘高光 */
+	roundedBox: RoundedBoxGeometry;
 	rollerGeo: THREE.CylinderGeometry;
 	uprightMat: THREE.MeshStandardMaterial;
 	beamMat: THREE.MeshStandardMaterial;
@@ -81,6 +116,9 @@ interface SceneKit {
 	conveyorMat: THREE.MeshStandardMaterial;
 	rollerMat: THREE.MeshStandardMaterial;
 	postMat: THREE.MeshStandardMaterial;
+	/** 立柱底座法兰 / 斜撑：比立柱更深的镀锌钢，补足货架节点细节 */
+	flangeMat: THREE.MeshStandardMaterial;
+	braceMat: THREE.MeshStandardMaterial;
 	mastMat: THREE.MeshStandardMaterial;
 	baseMat: THREE.MeshStandardMaterial;
 	carriageMat: THREE.MeshStandardMaterial;
@@ -88,6 +126,15 @@ interface SceneKit {
 	darkMat: THREE.MeshStandardMaterial;
 	hazardMat: THREE.MeshStandardMaterial;
 	beaconMat: THREE.MeshStandardMaterial;
+	/** 钢轨下的混凝土轨枕：让双轨看起来铺装在地面上而不是悬空的细线 */
+	sleeperMat: THREE.MeshStandardMaterial;
+	/** 巷道顶部滑触线供电槽与铜条：真实堆垛机靠它取电 */
+	buswayMat: THREE.MeshStandardMaterial;
+	busbarMat: THREE.MeshStandardMaterial;
+	/** 巷道端头缓冲器 / 急停箱 */
+	emergencyMat: THREE.MeshStandardMaterial;
+	/** 塑料周转箱：Physical 材质 + clearcoat，跟瓦楞纸箱区分开 */
+	plasticMat: THREE.MeshPhysicalMaterial;
 	/** 冷光条：不参与光照，暗场里也能勾出堆垛机轮廓 */
 	glowMat: THREE.MeshBasicMaterial;
 }
@@ -97,6 +144,15 @@ export class RackScene {
 	private camera!: THREE.PerspectiveCamera;
 	private renderer!: THREE.WebGLRenderer;
 	private controls!: OrbitControls;
+	private composer!: EffectComposer;
+	private ssaoPass!: SSAOPass;
+	private bloomPass!: UnrealBloomPass;
+	private smaaPass!: SMAAPass;
+	private outputPass!: OutputPass;
+	private mainLight!: THREE.DirectionalLight;
+	/** 程序化天空穹顶与 PMREM 环境贴图（场景级资源，dispose 时统一释放） */
+	private sky!: THREE.Mesh;
+	private envTexture!: THREE.Texture;
 	private raycaster = new THREE.Raycaster();
 	private pointer = new THREE.Vector2();
 	private observer!: ResizeObserver;
@@ -153,6 +209,9 @@ export class RackScene {
 	private onStage: StageHandler | null = null;
 	/** 堆垛机顶部警示灯材质（主循环呼吸闪烁） */
 	private beacons: THREE.MeshStandardMaterial[] = [];
+	/** 厂房吊灯补光：挂在 scene（非 root）下，坐标需乘 SCALE；重建时先移除避免叠加 */
+	/** 厂房级的补光（点光 + 面光），随场景重建移除；面光不投影只提供真实反射 */
+	private shellLights: THREE.Light[] = [];
 	private elapsed = 0;
 
 	/** 初始化渲染器、相机、灯光、地面与主循环（只做一次）；
@@ -161,6 +220,7 @@ export class RackScene {
 		this.onCellClick = onCellClick;
 		this.initRenderer();
 		this.initLights();
+		this.initPostProcessing();
 		// 统一放大比例：全部几何挂在 root 下，一次性缩放即可让货架/托盘/堆垛机/零点区等比跟随
 		this.root.scale.setScalar(SCALE);
 		this.scene.add(this.root);
@@ -192,6 +252,7 @@ export class RackScene {
 
 		const kit = this.createKit();
 		this.buildGround();
+		this.buildWarehouseShell(kit);
 		this.buildStaticParts(kit);
 		this.palletLayer = new PalletInstances(cells.length + 8, CELL_H);
 		this.root.add(this.palletLayer.group);
@@ -204,7 +265,7 @@ export class RackScene {
 		this.buildCellLabels(cells);
 		this.buildStackers(kit);
 		this.aisles.forEach((aisle) => this.buildAisleSign(aisle));
-		this.buildZeroSigns();
+		this.buildStationComponents(kit);
 		this.selection.visible = false;
 		if (!keepView) this.focusCamera();
 	}
@@ -249,26 +310,28 @@ export class RackScene {
 			// 上一条任务完成后货叉可能还停在货架里，先收叉再开始新任务
 			if (Math.abs(stacker.fork.position.z) > 0.01) await this.retractFork(stacker);
 			if (task.optType === 0) {
-				// 入库：缓存位取托盘 → 搬到目标库位
-				this.stage(`${label} · 前往缓存位取托盘`, 6);
-				await this.moveToCache(stacker);
-				this.ensureCachePallet(stacker, level, look);
+				// 入库：沿轨道走到入库输送线端头 → 货叉侧伸取托盘 → 搬到目标库位
+				this.stage(`${label} · 前往入库输送线取托盘`, 6);
+				await this.moveToCache(stacker, -1);
+				this.ensureCachePallet(stacker, level, look, -1);
 				this.attachCarryFromCache(stacker, cell.id, level, look);
+				await this.retractFork(stacker);
 				this.stage(`${label} · 搬运至 ${cell.code}`, 26);
 				await this.moveToCell(stacker, cell);
 				this.stage(`${label} · 货叉放货 ${cell.code}`, 76);
 				this.dropCarryToCell(cell);
 			} else if (task.optType === 1) {
-				// 出库：源位取货 → 送到缓存位
+				// 出库：源位取货 → 沿轨道走到出库输送线端头 → 货叉侧伸放到输送台
 				this.stage(`${label} · 前往 ${cell.code}`, 8);
 				await this.moveToCell(stacker, cell);
 				this.stage(`${label} · 货叉取货 ${cell.code}`, 52);
 				this.takeFromCell(stacker, cell, level, look);
 				await this.retractFork(stacker);
-				this.stage(`${label} · 送至缓存位`, 76);
-				await this.moveToCache(stacker);
-				this.stage(`${label} · 放到缓存位`, 90);
-				this.dropCarryToCache(stacker);
+				this.stage(`${label} · 送至出库输送线`, 76);
+				await this.moveToCache(stacker, 1);
+				this.stage(`${label} · 放到输送台`, 90);
+				this.dropCarryToCache(stacker, 1);
+				await this.retractFork(stacker);
 			} else {
 				// 移库：源位取货 → 目标位放货
 				this.stage(`${label} · 前往源位 ${cell.code}`, 8);
@@ -372,6 +435,16 @@ export class RackScene {
 		this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
 		this.clearRoot();
 		this.disposeObject(this.selection);
+		if (this.sky) {
+			this.sky.geometry.dispose();
+			(this.sky.material as THREE.Material).dispose();
+		}
+		this.envTexture?.dispose();
+		this.ssaoPass?.dispose();
+		this.bloomPass?.dispose();
+		this.outputPass?.dispose();
+		this.smaaPass?.dispose();
+		this.composer?.dispose();
 		this.controls.dispose();
 		this.renderer.dispose();
 		this.renderer.domElement.remove();
@@ -380,12 +453,15 @@ export class RackScene {
 	// region 初始化
 	private initRenderer(): void {
 		this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 		this.renderer.setSize(this.container.clientWidth || 800, this.container.clientHeight || 500);
-		// 电影级色调映射：货架钢构与托盘颜色更接近参考页面
+		// 电影级色调映射：保留高光层次，配合后处理输出避免金属反射过曝
 		this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 		this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-		this.renderer.toneMappingExposure = 1.05;
+		this.renderer.toneMappingExposure = 0.82;
+		// 写实数字孪生：柔和阴影是体积感的主要来源，PCFSoft 在软件渲染下也能稳定出图
+		this.renderer.shadowMap.enabled = true;
+		this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 		this.container.appendChild(this.renderer.domElement);
 		this.renderer.domElement.style.cursor = 'pointer';
 
@@ -401,20 +477,105 @@ export class RackScene {
 	}
 
 	private initLights(): void {
+		// 程序化渐变天空穹顶：镜头始终在球内，BackSide 只画内壁，不参与雾与阴影
+		const skyMat = new THREE.ShaderMaterial({
+			side: THREE.BackSide,
+			depthWrite: false,
+			fog: false,
+			vertexShader: `
+				varying vec3 vDir;
+				void main() {
+					vDir = normalize(position);
+					gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+				}
+			`,
+			fragmentShader: `
+				varying vec3 vDir;
+				void main() {
+					float h = normalize(vDir).y;
+					vec3 top = vec3(0.006, 0.017, 0.040);
+					vec3 horizon = vec3(0.022, 0.050, 0.090);
+					vec3 bottom = vec3(0.003, 0.008, 0.018);
+					vec3 col = h > 0.0
+						? mix(horizon, top, pow(clamp(h, 0.0, 1.0), 0.62))
+						: mix(horizon, bottom, pow(clamp(-h, 0.0, 1.0), 0.55));
+					col += vec3(0.012, 0.028, 0.048) * pow(max(0.0, 1.0 - abs(h) * 3.2), 3.0);
+					gl_FragColor = vec4(col, 1.0);
+				}
+			`,
+		});
+		this.sky = new THREE.Mesh(new THREE.SphereGeometry(420 * SCALE, 32, 20), skyMat);
+		this.sky.renderOrder = -1000;
+		this.scene.add(this.sky);
 		this.scene.background = new THREE.Color(0x070d16);
-		// 雾/点光源的作用距离是世界空间量，放大场景时同比放大才能保持相同观感
-		this.scene.fog = new THREE.Fog(0x070d16, 46 * SCALE, 140 * SCALE);
-		this.scene.add(new THREE.HemisphereLight(0xbcd8ff, 0x18222e, 1.05));
-		const sun = new THREE.DirectionalLight(0xfff4e0, 2.3);
-		sun.position.set(24 * SCALE, 36 * SCALE, 22 * SCALE);
-		this.scene.add(sun);
-		const rim = new THREE.DirectionalLight(0x4c8dff, 1.1);
+		// 雾色取天空下缘，远处货架与地平线自然融合
+		this.scene.fog = new THREE.Fog(0x07101c, 55 * SCALE, 180 * SCALE);
+
+		// RoomEnvironment → PMREM：一次性烘焙 IBL 环境贴图，所有 Standard 材质获得真实金属反射
+		const pmrem = new THREE.PMREMGenerator(this.renderer);
+		const room = new RoomEnvironment();
+		this.envTexture = pmrem.fromScene(room, 0.04).texture;
+		room.dispose();
+		pmrem.dispose();
+		this.scene.environment = this.envTexture;
+		this.scene.environmentIntensity = 0.65;
+		// 物理正确光照在 r155+ 已是渲染器默认行为，r165 起 useLegacyLights 属性被移除；
+		// 这里不再设置它（设了也不会生效），强度一律按物理单位口径调校。
+		// RectAreaLight 必须先初始化 LUT，着色器才知道如何计算面光源的镜面积分。
+		RectAreaLightUniformsLib.init();
+
+		this.scene.add(new THREE.HemisphereLight(0xbcd8ff, 0x18222e, 0.5));
+		const sun = new THREE.DirectionalLight(0xfff4e0, 1.6);
+		sun.castShadow = true;
+		sun.shadow.mapSize.set(2048, 2048);
+		sun.shadow.bias = -0.0006;
+		sun.shadow.normalBias = 0.02;
+		sun.shadow.radius = 2.5;
+		this.mainLight = sun;
+		this.scene.add(sun, sun.target);
+		const rim = new THREE.DirectionalLight(0x669cff, 0.55);
 		rim.position.set(-18 * SCALE, 12 * SCALE, -20 * SCALE);
 		this.scene.add(rim);
 		// 零点/站台暖光，让出入库口在暗场里更亮眼
-		const warm = new THREE.PointLight(0xffd9a0, 45, 30 * SCALE, 2);
+		const warm = new THREE.PointLight(0xffd9a0, 24, 30 * SCALE, 2);
 		warm.position.set((ZERO_X - 4) * SCALE, 4.2 * SCALE, 2 * SCALE);
 		this.scene.add(warm);
+	}
+
+	/**
+	 * 后处理链：Render → SSAO → Bloom → Output → SMAA。
+	 * SSAO 给货架缝隙与立柱底部补环境遮蔽；Bloom 只拾取顶灯/emissive 高光；
+	 * SMAA 放在 OutputPass 之后，检测最终 sRGB 图像的边缘，比在线性 HDR 空间更准。
+	 */
+	private initPostProcessing(): void {
+		const w = this.container.clientWidth || 800;
+		const h = this.container.clientHeight || 500;
+		this.composer = new EffectComposer(this.renderer);
+		this.composer.addPass(new RenderPass(this.scene, this.camera));
+
+		// 半径与距离压小：半透明拾取面片在法线预渲染里会被当实体，参数太大会出现整块假阴影
+		this.ssaoPass = new SSAOPass(this.scene, this.camera, w, h);
+		this.ssaoPass.kernelRadius = 5;
+		this.ssaoPass.minDistance = 0.002;
+		this.ssaoPass.maxDistance = 0.06;
+		this.composer.addPass(this.ssaoPass);
+
+		// 加了 AO 后暗部更实，Bloom 略收一点避免顶灯过曝
+		this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.3, 0.9);
+		this.composer.addPass(this.bloomPass);
+		this.outputPass = new OutputPass();
+		this.composer.addPass(this.outputPass);
+		this.smaaPass = new SMAAPass(w, h);
+		this.composer.addPass(this.smaaPass);
+		this.sizePostProcessing(w, h);
+	}
+
+	/** SSAO/Bloom 走半分辨率，主体与 SMAA 仍全分辨率，兼顾画质与帧率 */
+	private sizePostProcessing(w: number, h: number): void {
+		this.composer.setSize(w, h);
+		this.ssaoPass?.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+		this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+		this.smaaPass?.setSize(w, h);
 	}
 
 	private resize(): void {
@@ -423,6 +584,7 @@ export class RackScene {
 		this.camera.aspect = w / h;
 		this.camera.updateProjectionMatrix();
 		this.renderer.setSize(w, h);
+		this.sizePostProcessing(w, h);
 	}
 
 	/** 主循环：推进补间动画（设备 + 相机）+ 跟随货叉的托盘 + 阻尼相机 + 渲染 */
@@ -437,7 +599,8 @@ export class RackScene {
 		const pulse = 0.55 + 0.45 * Math.abs(Math.sin(this.elapsed * 3));
 		this.beacons.forEach((mat) => (mat.emissiveIntensity = (this.playing ? 2.6 : 1.2) * pulse));
 		this.controls.update();
-		this.renderer.render(this.scene, this.camera);
+		// 经 composer 输出：RenderPass 画线稿主体，Bloom 只拾取超过阈值的 emissive 高光
+		this.composer.render();
 	};
 	// endregion
 
@@ -463,6 +626,8 @@ export class RackScene {
 		this.groupX = [];
 		this.groupHalfWidths = [];
 		this.beacons = [];
+		this.shellLights.forEach((light) => this.scene.remove(light));
+		this.shellLights = [];
 		this.labelGroup = new THREE.Group();
 	}
 
@@ -547,30 +712,161 @@ export class RackScene {
 	private createKit(): SceneKit {
 		const roller = new THREE.CylinderGeometry(0.08, 0.08, 2.05, 10);
 		roller.rotateX(Math.PI / 2); // 滚筒轴向与巷道垂直，实例只写位置
+		// 划痕法线：拉丝高度图经 Sobel 转成切线空间法线，金属反射时能看到细划痕
+		const scratchNormal = createScratchNormalTexture();
+		const metalNormalScale = new THREE.Vector2(0.35, 0.35);
+
+		// 程序化贴图按构建复用：金属反射来自 scene.environment，贴图负责微观纹理
+		const galvanized = createGalvanizedTexture();
+		const brushed = createBrushedMetalTexture();
+		const flangeTexture = createGalvanizedTexture();
+		flangeTexture.repeat.set(2, 1);
+		const railTexture = createBrushedMetalTexture();
+		railTexture.repeat.set(8, 1);
+
 		return {
 			unitBox: new THREE.BoxGeometry(1, 1, 1),
+			roundedBox: new RoundedBoxGeometry(1, 1, 1, 2, 0.05),
 			rollerGeo: roller,
-			uprightMat: new THREE.MeshStandardMaterial({ color: 0x2f6fb3, metalness: 0.55, roughness: 0.4 }),
-			beamMat: new THREE.MeshStandardMaterial({ color: 0xd96f1e, metalness: 0.4, roughness: 0.5 }),
-			railMat: new THREE.MeshStandardMaterial({ color: 0x8fa3bd, metalness: 0.7, roughness: 0.35 }),
-			zeroMat: new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0x6b4a00, emissiveIntensity: 0.6 }),
-			conveyorMat: new THREE.MeshStandardMaterial({ color: 0x3a4a63, metalness: 0.4, roughness: 0.6 }),
-			rollerMat: new THREE.MeshStandardMaterial({ color: 0x9fb2cc, metalness: 0.7, roughness: 0.3 }),
-			postMat: new THREE.MeshStandardMaterial({ color: 0x6b7d99, metalness: 0.5 }),
-			mastMat: new THREE.MeshStandardMaterial({
-				color: 0x9fb4c9,
-				metalness: 0.45,
-				roughness: 0.4,
-				emissive: 0x16222f,
-				emissiveIntensity: 0.9,
+			uprightMat: new THREE.MeshStandardMaterial({
+				color: 0x4a8dd0,
+				map: galvanized,
+				normalMap: scratchNormal,
+				normalScale: metalNormalScale,
+				metalness: 0.9,
+				roughness: 0.38,
+				envMapIntensity: 1.25,
 			}),
-			baseMat: new THREE.MeshStandardMaterial({ color: 0x2b3947, metalness: 0.85, roughness: 0.45 }),
-			carriageMat: new THREE.MeshStandardMaterial({ color: 0xffc53d, metalness: 0.4, roughness: 0.45 }),
-			forkMat: new THREE.MeshStandardMaterial({ color: 0xdadddf, metalness: 0.5, roughness: 0.4 }),
-			darkMat: new THREE.MeshStandardMaterial({ color: 0x14181d, metalness: 0.3, roughness: 0.85 }),
-			hazardMat: new THREE.MeshStandardMaterial({ color: 0xf2b21c, emissive: 0x2a1c00, emissiveIntensity: 0.5, metalness: 0.2, roughness: 0.7 }),
-			beaconMat: new THREE.MeshStandardMaterial({ color: 0xffb648, emissive: 0xff8a00, emissiveIntensity: 2, roughness: 0.3 }),
-			glowMat: new THREE.MeshBasicMaterial({ color: 0x6fe3ff }),
+			beamMat: new THREE.MeshStandardMaterial({
+				color: 0xf07d24,
+				map: brushed,
+				normalMap: scratchNormal,
+				normalScale: metalNormalScale,
+				metalness: 0.86,
+				roughness: 0.42,
+				envMapIntensity: 1.15,
+			}),
+			railMat: new THREE.MeshStandardMaterial({
+				color: 0xa9bdd4,
+				map: railTexture,
+				normalMap: scratchNormal,
+				normalScale: metalNormalScale,
+				metalness: 0.93,
+				roughness: 0.32,
+				envMapIntensity: 1.35,
+			}),
+			zeroMat: new THREE.MeshStandardMaterial({
+				color: 0xd2a53f,
+				emissive: 0x4a3200,
+				emissiveIntensity: 0.32,
+				metalness: 0.35,
+				roughness: 0.45,
+				envMapIntensity: 1.0,
+			}),
+			conveyorMat: new THREE.MeshStandardMaterial({
+				color: 0x4a5d78,
+				map: brushed,
+				metalness: 0.55,
+				roughness: 0.5,
+				envMapIntensity: 1.0,
+			}),
+			rollerMat: new THREE.MeshStandardMaterial({
+				color: 0xb4c5d8,
+				metalness: 0.85,
+				roughness: 0.25,
+				envMapIntensity: 1.4,
+			}),
+			postMat: new THREE.MeshStandardMaterial({ color: 0x8497b2, metalness: 0.6, roughness: 0.4, envMapIntensity: 1.2 }),
+			flangeMat: new THREE.MeshStandardMaterial({
+				color: 0x6a7e96,
+				map: flangeTexture,
+				normalMap: scratchNormal,
+				normalScale: metalNormalScale,
+				metalness: 0.88,
+				roughness: 0.4,
+				envMapIntensity: 1.2,
+			}),
+			braceMat: new THREE.MeshStandardMaterial({
+				color: 0x3a5d86,
+				map: brushed,
+				normalMap: scratchNormal,
+				normalScale: metalNormalScale,
+				metalness: 0.85,
+				roughness: 0.42,
+				envMapIntensity: 1.1,
+			}),
+			mastMat: new THREE.MeshStandardMaterial({
+				color: 0xafc3d7,
+				map: brushed,
+				normalMap: scratchNormal,
+				normalScale: metalNormalScale,
+				metalness: 0.9,
+				roughness: 0.36,
+				envMapIntensity: 1.3,
+				emissive: 0x16222f,
+				emissiveIntensity: 0.45,
+			}),
+			baseMat: new THREE.MeshStandardMaterial({ color: 0x34465a, metalness: 0.88, roughness: 0.38, envMapIntensity: 1.35 }),
+			carriageMat: new THREE.MeshStandardMaterial({
+				color: 0xffc53d,
+				metalness: 0.45,
+				roughness: 0.38,
+				envMapIntensity: 1.1,
+			}),
+			forkMat: new THREE.MeshStandardMaterial({
+				color: 0xe2e7ea,
+				map: brushed,
+				normalMap: scratchNormal,
+				normalScale: metalNormalScale,
+				metalness: 0.92,
+				roughness: 0.3,
+				envMapIntensity: 1.4,
+			}),
+			darkMat: new THREE.MeshStandardMaterial({ color: 0x1b2028, metalness: 0.35, roughness: 0.8, envMapIntensity: 0.6 }),
+			hazardMat: new THREE.MeshStandardMaterial({
+				color: 0xf2b21c,
+				emissive: 0x2a1c00,
+				emissiveIntensity: 0.42,
+				metalness: 0.25,
+				roughness: 0.65,
+			}),
+			beaconMat: new THREE.MeshStandardMaterial({
+				color: 0xffb648,
+				emissive: 0xff8a00,
+				emissiveIntensity: 2,
+				roughness: 0.28,
+				metalness: 0.1,
+			}),
+			sleeperMat: new THREE.MeshStandardMaterial({ color: 0x59636e, roughness: 0.92, metalness: 0.05 }),
+			buswayMat: new THREE.MeshStandardMaterial({
+				color: 0x3b4653,
+				map: brushed,
+				roughness: 0.55,
+				metalness: 0.65,
+				envMapIntensity: 1.0,
+			}),
+			busbarMat: new THREE.MeshStandardMaterial({
+				color: 0x6d5a36,
+				roughness: 0.52,
+				metalness: 0.7,
+			}),
+			emergencyMat: new THREE.MeshStandardMaterial({
+				color: 0xc7332b,
+				roughness: 0.5,
+				metalness: 0.25,
+				emissive: 0x3a0805,
+				emissiveIntensity: 0.3,
+			}),
+			// 塑料周转箱：非金属 + 清漆层，跟瓦楞纸箱的粗糙漫反射一眼可分
+			plasticMat: new THREE.MeshPhysicalMaterial({
+				color: 0x2f6ea8,
+				metalness: 0,
+				roughness: 0.34,
+				clearcoat: 0.65,
+				clearcoatRoughness: 0.22,
+				envMapIntensity: 1.0,
+			}),
+			glowMat: new THREE.MeshBasicMaterial({ color: 0x6fe3ff, toneMapped: false }),
 		};
 	}
 
@@ -590,6 +886,24 @@ export class RackScene {
 		const maxX = ZERO_X + maxRowX + maxCol * CELL_W + 5;
 		this.center.set((minX + maxX) / 2, (BASE_Y + maxLayer * CELL_H) / 2, 0);
 		this.span = Math.max(maxX - minX, rowSpread + 8, 24);
+		this.configureShadowCamera();
+	}
+
+	/** 主光阴影相机覆盖当前场景包围盒；跟随每次 render 的 center/span 更新，不触碰业务逻辑 */
+	private configureShadowCamera(): void {
+		const c = this.center.clone().multiplyScalar(SCALE);
+		const radius = this.span * SCALE * 0.82;
+		const shadowCamera = this.mainLight.shadow.camera as THREE.OrthographicCamera;
+		shadowCamera.left = -radius;
+		shadowCamera.right = radius;
+		shadowCamera.top = radius;
+		shadowCamera.bottom = -radius;
+		shadowCamera.near = 1;
+		shadowCamera.far = this.span * SCALE * 4;
+		shadowCamera.updateProjectionMatrix();
+		this.mainLight.position.set(c.x + 24 * SCALE, c.y + 38 * SCALE, c.z + 22 * SCALE);
+		this.mainLight.target.position.copy(c);
+		this.mainLight.target.updateMatrixWorld();
 	}
 
 	/** 每台堆垛机所在巷道的中心 Z：与 stackerGroups 下标一致 */
@@ -611,26 +925,112 @@ export class RackScene {
 		const depth = this.span + 26;
 		const cx = this.center.x - 4;
 		const cz = this.center.z;
+		// 环氧地坪：噪点 + 分区接缝 + 柔和反光，替代「网格纸」式 GridHelper
+		const epoxy = createEpoxyTexture();
+		epoxy.repeat.set(Math.max(4, Math.round(width / 12)), Math.max(4, Math.round(depth / 12)));
 		const ground = new THREE.Mesh(
 			new THREE.PlaneGeometry(width, depth),
-			new THREE.MeshStandardMaterial({ color: 0x101a2a, roughness: 0.95 })
+			new THREE.MeshStandardMaterial({
+				map: epoxy,
+				roughness: 0.52,
+				metalness: 0.12,
+				envMapIntensity: 0.55,
+			})
 		);
 		ground.rotation.x = -Math.PI / 2;
 		ground.position.set(cx, -0.02, cz);
+		ground.receiveShadow = true;
 		this.root.add(ground);
-		const grid = new THREE.GridHelper(depth, Math.round(depth / 4), 0x24406b, 0x182944);
-		grid.position.set(cx, 0, cz);
-		this.root.add(grid);
-		// 巷道黄线：每条有堆垛机的共用巷道两侧各一条安全线（未绑定设备的巷道没有轨道，也不画黄线）
-		const lineMat = new THREE.MeshBasicMaterial({ color: 0xd8b23a });
+
+		// 巷道安全线改由 buildStationComponents 用贴地斜纹 Plane 绘制，这里不再画细长盒
+
+		// 巷道口地面编号：真实仓库靠它定位巷道，贴地不挡视线，文字朝向远端
 		for (const p of this.stackerSlots()) {
-			const z = this.aisleCenterZ(p);
-			for (const offset of [-1.95, 1.95]) {
-				const line = new THREE.Mesh(new THREE.BoxGeometry(this.span + 10, 0.02, 0.12), lineMat);
-				line.position.set(cx, 0.012, z + offset);
-				this.root.add(line);
+			const plate = this.buildFloorMark(`A${String(p + 1).padStart(2, '0')}`, '#e0b931', 1.6, 0.7);
+			plate.position.set(ZERO_X - 7.2 + (this.groupX[p] ?? 0), 0.026, this.aisleCenterZ(p));
+			this.root.add(plate);
+		}
+	}
+
+	/**
+	 * 场地设施：按用户要求改为开放场景，不画围墙 / 屋顶 / 悬挂灯具。
+	 * 只保留地面设施（月台、防撞柱、暂存区、AGV）与不可见照明；
+	 * 不再有围护结构遮挡俯视，全部由 computeBounds 的包围盒派生，换仓库自动适配。
+	 */
+	private buildWarehouseShell(kit: SceneKit): void {
+		const maxLayer = Math.max(1, ...this.aisles.map((a) => a.maxLayer ?? 1));
+		const maxCol = Math.max(1, ...this.aisles.map((a) => a.maxCol ?? 1));
+		// 墙略高于货架即可：太高会让屋架/采光窗跑到镜头外，画面又变回空旷天空
+		const wallH = Math.max(13, BASE_Y + maxLayer * CELL_H + 2.8);
+		const cx = this.center.x - 4;
+		const cz = this.center.z;
+		const w = this.span + 26;
+		const d = this.span + 16;
+		const x0 = cx - w / 2;
+
+		// 开放场景：按用户要求去掉围墙、高窗、卷帘门、屋架与悬吊灯。
+		// wallH 不再用于画墙，只当灯光高度的尺寸标尺；照明改由不可见的面光源承担，
+		// 既保留金属/纸箱上的条状高光，又不会出现"灯悬在空中"的违和感。
+		const rackTop = BASE_Y + maxLayer * CELL_H + TOP_MARGIN;
+		const lampY = Math.min(wallH - 1.8, rackTop + 2.0);
+		const slots = this.stackerSlots().length ? this.stackerSlots() : [0];
+		// 只给前 3 条巷道补光，避免光源数量拖慢软件渲染；阴影仍由主平行光负责
+		for (const p of slots.slice(0, 3)) {
+			const light = new THREE.PointLight(0xdceaff, 30 * SCALE, 46 * SCALE, 2);
+			light.position.set((this.center.x + 3) * SCALE, (lampY - 0.8) * SCALE, this.aisleCenterZ(p) * SCALE);
+			this.scene.add(light);
+			this.shellLights.push(light);
+			// 面光源：真实顶灯是长条发光面，金属/纸箱上的高光形状比点光真实得多。
+			// RectAreaLight 不支持阴影，也不受衰减距离影响，强度单位是 nits。
+			const panel = new THREE.RectAreaLight(0xe8f1ff, 9, 9 * SCALE, 2.6 * SCALE);
+			panel.position.set((this.center.x + 3) * SCALE, (lampY - 0.05) * SCALE, this.aisleCenterZ(p) * SCALE);
+			panel.lookAt(panel.position.x, 0, panel.position.z);
+			this.scene.add(panel);
+			this.shellLights.push(panel);
+		}
+
+		// 月台：出入库端的装卸区；安全柱由站点组件统一生成（带法兰盘与反光条纹）
+		this.addInstanced(
+			kit.unitBox,
+			kit.conveyorMat,
+			[matrixOf(x0 + 4.2, 0.18, cz, 8.4, 0.36, d * 0.46)]
+		);
+
+		// 托盘暂存区：货架远端码放木托 + 纸箱，画面里不只是满墙货架
+		const woodMat = new THREE.MeshStandardMaterial({ map: createWoodTexture(), roughness: 0.86, metalness: 0.02 });
+		const cartonMat = new THREE.MeshStandardMaterial({ map: createCorrugatedTexture(), roughness: 0.82, metalness: 0.03 });
+		const stageX = ZERO_X + maxCol * CELL_W + 6;
+		const stageZ = this.aisleCenterZ(slots[0]);
+		const stagePallets: THREE.Matrix4[] = [];
+		const stageCartons: THREE.Matrix4[] = [];
+		const stageBins: THREE.Matrix4[] = [];
+		for (let i = 0; i < 6; i++) {
+			const px = stageX + (i % 3) * 3.1;
+			const pz = stageZ - 4 + Math.floor(i / 3) * 3.8;
+			stagePallets.push(matrixOf(px, 0.14, pz, 2.3, 0.28, 1.9));
+			const layers = 2 + (i % 3);
+			for (let l = 0; l < layers; l++) {
+				const y = 0.28 + l * 0.82 + 0.41;
+				// 奇偶交替：瓦楞纸箱 + 塑料周转箱，真实暂存区本来就是混装
+				if (i % 2 === 1) stageBins.push(matrixOf(px, y, pz, 1.95 - l * 0.08, 0.72, 1.5));
+				else stageCartons.push(matrixOf(px, y, pz, 2.05 - l * 0.1, 0.82, 1.62));
 			}
 		}
+		this.addInstanced(kit.unitBox, woodMat, stagePallets);
+		this.addInstanced(kit.unitBox, cartonMat, stageCartons);
+		this.addInstanced(kit.roundedBox, kit.plasticMat, stageBins);
+
+		// AGV 搬运车：巷道口的自动搬运设备，真实仓储现场的常见元素
+		const agvBody: THREE.Matrix4[] = [];
+		const agvDeck: THREE.Matrix4[] = [];
+		for (const p of slots.slice(0, 2)) {
+			const ax = ZERO_X - 8 + (this.groupX[p] ?? 0);
+			const az = this.aisleCenterZ(p) + 1.2;
+			agvBody.push(matrixOf(ax, 0.28, az, 2.2, 0.46, 1.6));
+			agvDeck.push(matrixOf(ax, 0.54, az, 1.8, 0.1, 1.3));
+		}
+		this.addInstanced(kit.unitBox, kit.darkMat, agvBody);
+		this.addInstanced(kit.unitBox, kit.hazardMat, agvDeck);
 	}
 
 	/**
@@ -641,10 +1041,18 @@ export class RackScene {
 		const uprights: THREE.Matrix4[] = [];
 		const beams: THREE.Matrix4[] = [];
 		const rails: THREE.Matrix4[] = [];
-		const zeros: THREE.Matrix4[] = [];
-		const conveyors: THREE.Matrix4[] = [];
-		const rollers: THREE.Matrix4[] = [];
-		const posts: THREE.Matrix4[] = [];
+		const flanges: THREE.Matrix4[] = [];
+		const braces: THREE.Matrix4[] = [];
+		const rivets: THREE.Matrix4[] = [];
+		/** 货架靠巷道一侧的黄黑防撞护脚：默认机位就能看见，是真实立库最醒目的巷道元素 */
+		const kickplates: THREE.Matrix4[] = [];
+		// 巷道写实构件：轨枕（铺装）/ 滑触线（供电）/ 端头缓冲与急停（安全）
+		const sleepers: THREE.Matrix4[] = [];
+		const busways: THREE.Matrix4[] = [];
+		const busbars: THREE.Matrix4[] = [];
+		const bumpers: THREE.Matrix4[] = [];
+		const safetyPosts: THREE.Matrix4[] = [];
+		const emergency: THREE.Matrix4[] = [];
 		const ghosts: { x: number; y: number; z: number }[] = [];
 		const cellsByAisle = new Map<number, Board3DCell[]>();
 		this.cells.forEach((cell) => {
@@ -669,18 +1077,38 @@ export class RackScene {
 			const rackLen = maxCol * CELL_W;
 			const xMid = x0 + rackLen / 2;
 
-			// 货架立柱：每列边界一根，前后两片
+			// 货架立柱：每列边界一根，前后两片；柱脚补法兰盘，写实节点感更强
 			for (let c = 0; c <= maxCol; c++) {
 				const x = x0 + c * CELL_W;
-				for (const z of [frontZ, backZ]) uprights.push(matrixOf(x, height / 2, z, 0.2, height, 0.2));
+				for (const z of [frontZ, backZ]) {
+					uprights.push(matrixOf(x, height / 2, z, 0.2, height, 0.2));
+					flanges.push(matrixOf(x, 0.05, z, 0.46, 0.1, 0.46));
+				}
 			}
-			// 横梁：每层托盘底部前后各一根
+			// 柱间斜撑：底部/顶部各一道短撑，不挡货位，补足钢结构细节
+			const braceLen = Math.hypot(CELL_W, 1.05);
+			const braceAngle = Math.atan2(1.05, CELL_W);
+			for (let c = 0; c < maxCol; c++) {
+				const x = x0 + c * CELL_W;
+				for (const z of [frontZ, backZ]) {
+					braces.push(matrixRotZ(x + CELL_W / 2, 0.62, z, braceLen, 0.07, 0.09, braceAngle));
+					braces.push(matrixRotZ(x + CELL_W / 2, height - 0.62, z, braceLen, 0.07, 0.09, -braceAngle));
+				}
+			}
+			// 横梁：每层托盘底部前后各一根；两端加连接铆板，模拟梁柱孔位
 			for (let l = 0; l <= maxLayer; l++) {
 				const y = Math.max(0.12, BASE_Y + l * CELL_H - PALLET_DROP - 0.1);
-				for (const z of [frontZ, backZ]) beams.push(matrixOf(xMid, y, z, rackLen, 0.14, 0.14));
+				for (const z of [frontZ, backZ]) {
+					beams.push(matrixOf(xMid, y, z, rackLen, 0.14, 0.14));
+					for (const x of [x0 + 0.12, x0 + rackLen - 0.12]) {
+						rivets.push(matrixOf(x, y, z + 0.085, 0.16, 0.2, 0.025));
+					}
+				}
 			}
 			// 顶部拉杆
 			for (const z of [frontZ, backZ]) uprights.push(matrixOf(xMid, height - 0.05, z, rackLen, 0.1, 0.1));
+			// 巷道侧防撞护脚：贴着立柱底部，提示堆垛机与叉车的安全边界
+			kickplates.push(matrixOf(xMid, 0.16, frontZ + aisleSign * 0.15, rackLen, 0.32, 0.09));
 
 			// 深位空槽：只有双深货架才补，单深货架补了会多出假货位
 			const mine = cellsByAisle.get(aisle.id) ?? [];
@@ -702,38 +1130,68 @@ export class RackScene {
 			const gx = this.groupX[p] ?? 0;
 			const height = BASE_Y + maxLayer * CELL_H + TOP_MARGIN;
 			const railLen = maxCol * CELL_W + 10;
-			// 导轨从默认位外侧一直铺到货架末端，堆垛机退回默认位时仍在轨道上
-			rails.push(matrixOf(ZERO_X + gx + railLen / 2 - 5, 0.06, aisleZ, railLen, 0.1, 0.24));
-			rails.push(matrixOf(ZERO_X + gx + railLen / 2 - 5, height - 0.1, aisleZ, railLen, 0.14, 0.2));
+			// 双钢轨：轨距 1.0 与堆垛机轮子 z=±0.5 对齐，轨顶 0.08 = 轮子触地点，
+			// 消除单条宽轨上"轮子陷进地面/悬空"的假象；导轨铺到默认位外侧
+			for (const offset of [-0.5, 0.5]) {
+				rails.push(matrixOf(ZERO_X + gx + railLen / 2 - 5, 0.04, aisleZ + offset, railLen, 0.08, 0.16));
+			}
+			// 顶部导向双轨：与门架顶部导向轮对齐，真实堆垛机靠它约束门架摆动
+			for (const offset of [-0.5, 0.5]) {
+				rails.push(matrixOf(ZERO_X + gx + railLen / 2 - 5, height - 0.1, aisleZ + offset, railLen, 0.14, 0.12));
+			}
 
-			// 零点站台＝缓存位：托盘在这里等待入库 / 出库后暂存
-			zeros.push(matrixOf(ZERO_X + gx, 0.1, aisleZ, 2.2, 0.2, 2.4));
-			conveyors.push(matrixOf(ZERO_X - 6.4 + gx, 0.28, aisleZ, 6.4, 0.5, 2));
-			for (let i = 0; i < 6; i++) rollers.push(matrixOf(ZERO_X - 3.5 - i + gx, 0.58, aisleZ));
+			// 混凝土轨枕：每 2.2 米一条横跨双轨，钢轨才像铺在地面上，而不是两条悬空细线
+			for (let x = ZERO_X + gx - 4.5; x <= ZERO_X + gx + railLen - 4; x += 2.2) {
+				sleepers.push(matrixOf(x, 0.014, aisleZ, 0.34, 0.07, 1.55));
+			}
+			// 滑触线：真实 AS/RS 靠巷道顶部供电槽给堆垛机供电，槽体 + 铜条各一次实例化
+			const busX = ZERO_X + gx + railLen / 2 - 5;
+			busways.push(matrixOf(busX, height - 0.52, aisleZ - 1.08, railLen, 0.18, 0.3));
+			busbars.push(matrixOf(busX, height - 0.4, aisleZ - 1.08, railLen, 0.04, 0.1));
+			// 巷道端头：防撞缓冲器 + 限位开关，防止堆垛机冲出轨道
+			const endX = ZERO_X + gx + railLen - 4.4;
+			for (const offset of [-0.62, 0.62]) bumpers.push(matrixOf(endX, 0.5, aisleZ + offset, 0.26, 0.7, 0.26));
+			emergency.push(matrixOf(endX + 0.2, 0.92, aisleZ + 1.05, 0.18, 0.24, 0.16));
+			// 巷道入口：安全光栅立柱 + 急停箱，真实立库在巷道口都有人员防护
+			const entryX = ZERO_X - 6.2 + gx;
+			for (const offset of [-1.95, 1.95]) safetyPosts.push(matrixOf(entryX, 0.9, aisleZ + offset, 0.12, 1.8, 0.12));
+			emergency.push(matrixOf(entryX + 0.16, 1.15, aisleZ + 1.95, 0.2, 0.28, 0.16));
 
-			// 入库口/出库口立杆（牌子另建，文字需要单独贴图）：立在输送机侧边
-			posts.push(matrixOf(ZERO_X - 5.6 + gx, 1.2, aisleZ + 2.6, 0.08, 2.4, 0.08));
-			posts.push(matrixOf(ZERO_X - 5.6 + gx, 0.65, aisleZ + 2.6, 0.08, 1.3, 0.08));
+			// 输送线 / 缓存台 / 安全柱 / 标识牌统一由 buildStationComponents 构建
 		}
 
 		this.addInstanced(kit.unitBox, kit.uprightMat, uprights);
 		this.addInstanced(kit.unitBox, kit.beamMat, beams);
+		this.addInstanced(kit.unitBox, kit.flangeMat, flanges);
+		this.addInstanced(kit.unitBox, kit.braceMat, braces);
+		this.addInstanced(kit.unitBox, kit.darkMat, rivets);
+		this.addInstanced(kit.unitBox, kit.hazardMat, kickplates);
 		this.addInstanced(kit.unitBox, kit.railMat, rails);
-		this.addInstanced(kit.unitBox, kit.zeroMat, zeros);
-		this.addInstanced(kit.unitBox, kit.conveyorMat, conveyors);
-		this.addInstanced(kit.rollerGeo, kit.rollerMat, rollers);
-		this.addInstanced(kit.unitBox, kit.postMat, posts);
+		this.addInstanced(kit.unitBox, kit.sleeperMat, sleepers);
+		this.addInstanced(kit.unitBox, kit.buswayMat, busways);
+		this.addInstanced(kit.unitBox, kit.busbarMat, busbars);
+		this.addInstanced(kit.unitBox, kit.emergencyMat, bumpers);
+		this.addInstanced(kit.unitBox, kit.hazardMat, safetyPosts);
+		this.addInstanced(kit.unitBox, kit.emergencyMat, emergency);
 		const ghostEdges = buildBoxEdges(ghosts, CELL_BOX, 0x35507a, 0.4);
 		if (ghostEdges) this.root.add(ghostEdges);
 	}
 
 	/** 把一批矩阵合并成一个 InstancedMesh（一次 Draw Call） */
-	private addInstanced(geometry: THREE.BufferGeometry, material: THREE.Material, matrices: THREE.Matrix4[]): void {
+	private addInstanced(
+		geometry: THREE.BufferGeometry,
+		material: THREE.Material,
+		matrices: THREE.Matrix4[],
+		shadow = true
+	): void {
 		if (!matrices.length) return;
 		const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
 		matrices.forEach((matrix, index) => mesh.setMatrixAt(index, matrix));
 		mesh.instanceMatrix.needsUpdate = true;
 		mesh.computeBoundingSphere();
+		// 静态构件统一参与柔和阴影；玻璃/灯面等自发光构件传 false，避免投出假阴影
+		mesh.castShadow = shadow;
+		mesh.receiveShadow = shadow;
 		this.root.add(mesh);
 	}
 
@@ -781,13 +1239,13 @@ export class RackScene {
 		canvas.height = 64;
 		const ctx = canvas.getContext('2d');
 		if (ctx) {
-			ctx.fillStyle = 'rgba(8, 16, 30, 0.85)';
+			ctx.fillStyle = 'rgba(9, 18, 30, 0.72)';
 			ctx.fillRect(2, 2, 252, 60);
-			ctx.strokeStyle = '#3f8ee8';
-			ctx.lineWidth = 3;
+			ctx.strokeStyle = 'rgba(96, 164, 224, 0.85)';
+			ctx.lineWidth = 2;
 			ctx.strokeRect(4, 4, 248, 56);
-			ctx.fillStyle = '#e8f2ff';
-			ctx.font = 'bold 34px "Microsoft YaHei", sans-serif';
+			ctx.fillStyle = 'rgba(220, 236, 252, 0.92)';
+			ctx.font = 'bold 30px "Microsoft YaHei", sans-serif';
 			ctx.textAlign = 'center';
 			ctx.textBaseline = 'middle';
 			ctx.fillText(text, 128, 34);
@@ -797,7 +1255,7 @@ export class RackScene {
 		const sprite = new THREE.Sprite(
 			new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false })
 		);
-		sprite.scale.set(1.05 * scale, 0.27 * scale, 1);
+		sprite.scale.set(0.86 * scale, 0.22 * scale, 1);
 		sprite.renderOrder = 20;
 		return sprite;
 	}
@@ -814,70 +1272,106 @@ export class RackScene {
 			const gx = this.groupX[p] ?? 0;
 			const aisleZ = this.aisleCenterZ(p);
 			const home = new THREE.Vector3(HOME_X + gx, 0, aisleZ);
-			const cache = new THREE.Vector3(ZERO_X + gx, 0, aisleZ);
+			// 接驳位在巷道端头输送线处：堆垛机沿 X 走到这里，货叉再侧伸到 ±Z 输送线上放/取货
+			const cache = new THREE.Vector3(ZERO_X + DOCK_X_OFFSET + gx, 0, aisleZ);
 			const height = Math.max(4.5, (Math.max(1, ...rows.map((r) => r.maxLayer)) + 1) * CELL_H + 1.2);
 			const group = new THREE.Group();
 			group.position.copy(home);
 
-			// 底车与裙板：贴地的大块深色车体，暗场中比细立柱更容易辨认
-			const base = new THREE.Mesh(kit.unitBox, kit.baseMat);
-			base.scale.set(1.9, 0.34, 1.3);
-			base.position.y = 0.26;
+			// 底车与裙板：贴轨的重型车体，比单根细柱更像真实巷道堆垛机
+			const base = new THREE.Mesh(kit.roundedBox, kit.baseMat);
+			base.scale.set(2.8, 0.42, 1.42);
+			base.position.y = 0.36;
 			const skirt = new THREE.Mesh(kit.unitBox, kit.darkMat);
-			skirt.scale.set(1.96, 0.1, 1.36);
-			skirt.position.y = 0.09;
+			skirt.scale.set(2.9, 0.12, 1.5);
+			skirt.position.y = 0.14;
 
-			// 行走轮：4 个圆柱，轴向与巷道垂直（沿 X 行走）
-			const wheelGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.14, 16);
+			// 行走轮：4 个圆柱压在双钢轨上（轮心 0.25、半径 0.17 → 触地点 0.08 = 轨顶）
+			const wheelGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.16, 16);
 			wheelGeo.rotateX(Math.PI / 2);
 			const wheels: THREE.Mesh[] = [];
-			for (const x of [-0.62, 0.62]) {
+			for (const x of [-0.95, 0.95]) {
 				for (const z of [-0.5, 0.5]) {
 					const wheel = new THREE.Mesh(wheelGeo, kit.darkMat);
-					wheel.position.set(x, 0.17, z);
+					wheel.position.set(x, 0.25, z);
 					wheels.push(wheel);
 				}
 			}
 
-			// 立柱：钢构 + 黄黑警示带 + 顶部端盖 + 两侧冷光灯条（暗场里勾出设备轮廓）
-			const mast = new THREE.Mesh(kit.unitBox, kit.mastMat);
-			mast.scale.set(0.34, height, 0.52);
-			mast.position.set(0, height / 2, 0);
-			const band = new THREE.Mesh(kit.unitBox, kit.hazardMat);
-			band.scale.set(0.37, 1.5, 0.55);
-			band.position.set(0, 1.15, 0);
+			// 双立柱门架：沿行走方向前后各一根，载货台在门架内升降；顶部横梁 + 斜撑闭合结构
+			// 柱距 2.5：斜视角下仍能分辨两根立柱，载货台在门架内有真实间隙
+			const masts = [-1.25, 1.25].map((x) => {
+				const mast = new THREE.Mesh(kit.unitBox, kit.mastMat);
+				mast.scale.set(0.22, height, 0.46);
+				mast.position.set(x, height / 2, 0);
+				return mast;
+			});
+			const topBeam = new THREE.Mesh(kit.unitBox, kit.mastMat);
+			topBeam.scale.set(2.7, 0.26, 0.5);
+			topBeam.position.set(0, height - 0.13, 0);
+			const bands = [-1.25, 1.25].map((x) => {
+				const band = new THREE.Mesh(kit.unitBox, kit.hazardMat);
+				band.scale.set(0.25, 1.5, 0.49);
+				band.position.set(x, 1.15, 0);
+				return band;
+			});
+			const braces = [-1, 1].map((s) => {
+				const brace = new THREE.Mesh(kit.unitBox, kit.braceMat);
+				brace.scale.set(0.12, 1.9, 0.12);
+				brace.position.set(s * 1.05, height - 1.1, 0);
+				brace.rotation.z = -s * 0.42;
+				return brace;
+			});
 			const cap = new THREE.Mesh(kit.unitBox, kit.darkMat);
-			cap.scale.set(0.5, 0.18, 0.62);
-			cap.position.set(0, height - 0.08, 0);
-			const strips = [-1, 1].map((zSign) => {
+			cap.scale.set(2.85, 0.14, 0.56);
+			cap.position.set(0, height - 0.02, 0);
+			// 门架两侧冷光灯条：勾出轮廓（Basic 材质不投影）
+			const strips = [-1, 1].map((xSign) => {
 				const strip = new THREE.Mesh(kit.unitBox, kit.glowMat);
-				strip.scale.set(0.05, height * 0.82, 0.03);
-				strip.position.set(0, height * 0.48, zSign * 0.27);
+				strip.scale.set(0.04, height * 0.84, 0.03);
+				strip.position.set(xSign * 1.25, height * 0.48, 0.25);
 				return strip;
 			});
 
-			// 运行警示灯：主循环里呼吸闪烁，作业时更亮（每台独立材质，便于单独控制）
+			// 旋转警示灯：圆柱灯罩 + 半透明外罩 + 底座，替代卡通橙色球
 			const beaconMat = kit.beaconMat.clone();
-			const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 12), beaconMat);
-			beacon.position.set(0, height + 0.06, 0);
+			const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.08, 16), kit.darkMat);
+			beaconBase.position.set(0, height + 0.04, 0);
+			const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.22, 16), beaconMat);
+			beacon.position.set(0, height + 0.19, 0);
+			const beaconCover = new THREE.Mesh(
+				new THREE.CylinderGeometry(0.16, 0.16, 0.2, 16),
+				new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.2, toneMapped: false })
+			);
+			beaconCover.position.set(0, height + 0.19, 0);
 			this.beacons.push(beaconMat);
 
-			// 载货台（升降）：台面 + 两侧护栏 + 背板
+			// 载货台（升降）：金属台面 + 黄色安全边框 + 两侧护栏 + 背板，位于双立柱之间
 			const carriage = new THREE.Group();
-			carriage.position.y = 1;
-			const deck = new THREE.Mesh(kit.unitBox, kit.carriageMat);
-			deck.scale.set(1.9, 0.12, 1.05);
+			carriage.position.y = 1; // 动画的待机高度口径，保持 1 不变
+			const deck = new THREE.Mesh(kit.roundedBox, kit.railMat);
+			deck.scale.set(1.86, 0.14, 1.05);
+			const deckEdge = new THREE.Mesh(kit.unitBox, kit.carriageMat);
+			deckEdge.scale.set(1.9, 0.05, 1.09);
+			deckEdge.position.y = -0.07;
 			const guards = [-1, 1].map((s) => {
-				const guard = new THREE.Mesh(kit.unitBox, kit.darkMat);
-				guard.scale.set(0.07, 0.34, 1.05);
-				guard.position.set(s * 0.93, 0.2, 0);
+				const guard = new THREE.Mesh(kit.unitBox, kit.hazardMat);
+				guard.scale.set(0.08, 0.38, 1.05);
+				guard.position.set(s * 0.9, 0.22, 0);
 				return guard;
 			});
 			const back = new THREE.Mesh(kit.unitBox, kit.darkMat);
-			back.scale.set(1.0, 0.5, 0.26);
-			back.position.set(0, 0.34, -0.55);
+			back.scale.set(1.7, 0.56, 0.18);
+			back.position.set(0, 0.32, -0.54);
+			// 台面下加强梁：避免载货台看起来像一块悬浮薄板
+			const stiffeners = [-0.5, 0.5].map((x) => {
+				const beam = new THREE.Mesh(kit.unitBox, kit.darkMat);
+				beam.scale.set(0.12, 0.12, 1.0);
+				beam.position.set(x, -0.14, 0);
+				return beam;
+			});
 
-			// 伸缩货叉（可向 ±Z 伸向左右两排货架）：两根叉臂 + 叉座
+			// 伸缩货叉（可向 ±Z 伸向左右两排货架）：两根叉臂 + 叉尖 + 叉座
 			const fork = new THREE.Group();
 			fork.position.set(0, 0.16, 0);
 			// 叉臂净长受格子净深限制：格子深 - 前后立柱厚(2×0.1) - 两端余量(2×0.05)，
@@ -885,23 +1379,115 @@ export class RackScene {
 			const armLen = Math.min(1.62, CELL_BOX.d - 0.3);
 			const arms = [-0.5, 0.5].map((x) => {
 				const arm = new THREE.Mesh(kit.unitBox, kit.forkMat);
-				arm.scale.set(0.17, 0.07, armLen);
+				arm.scale.set(0.16, 0.08, armLen);
 				arm.position.set(x, 0, 0);
 				return arm;
 			});
-			const forkBase = new THREE.Mesh(kit.unitBox, kit.darkMat);
-			forkBase.scale.set(1.06, 0.1, 0.22);
+			const tips = [-0.5, 0.5].map((x) => {
+				const tip = new THREE.Mesh(kit.unitBox, kit.forkMat);
+				tip.scale.set(0.16, 0.04, 0.18);
+				tip.position.set(x, -0.02, armLen / 2 + 0.06);
+				return tip;
+			});
+			const forkBase = new THREE.Mesh(kit.roundedBox, kit.darkMat);
+			forkBase.scale.set(1.12, 0.12, 0.24);
 			forkBase.position.set(0, 0, -0.72);
-			fork.add(...arms, forkBase);
-			carriage.add(deck, ...guards, back, fork);
+			fork.add(...arms, ...tips, forkBase);
+			carriage.add(deck, deckEdge, ...guards, back, ...stiffeners, fork);
 
-			group.add(base, skirt, ...wheels, mast, band, cap, ...strips, beacon, carriage);
+			// 精化构造：升降导轨贴双立柱内侧 + 检修梯踏板 + 轮毂 + 顶部导向轮
+			// （均挂 group，不影响 carriage/fork 挂点与动画语义）
+			const guideRails = [-1, 1].map((xSign) => {
+				const rail = new THREE.Mesh(kit.unitBox, kit.forkMat);
+				rail.scale.set(0.05, height * 0.96, 0.06);
+				rail.position.set(xSign * 1.1, height * 0.5, 0.26);
+				return rail;
+			});
+			const rungs: THREE.Mesh[] = [];
+			for (let y = 0.55; y < height - 0.4; y += 0.46) {
+				const rung = new THREE.Mesh(kit.unitBox, kit.darkMat);
+				rung.scale.set(0.22, 0.025, 0.05);
+				rung.position.set(0, y, 0.35);
+				rungs.push(rung);
+			}
+			const hubGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.18, 12);
+			hubGeo.rotateX(Math.PI / 2);
+			const hubs: THREE.Mesh[] = [];
+			for (const x of [-0.95, 0.95]) {
+				for (const z of [-0.5, 0.5]) {
+					const hub = new THREE.Mesh(hubGeo, kit.railMat);
+					hub.position.set(x, 0.25, z);
+					hubs.push(hub);
+				}
+			}
+			const guideWheels = [-1, 1].map((s) => {
+				const wheel = new THREE.Mesh(hubGeo, kit.railMat);
+				wheel.position.set(s * 1.25, height - 0.32, 0);
+				return wheel;
+			});
+
+			// 传动细节：提升钢丝绳 + 顶部滑轮 + 行走电机箱。
+			// 钢丝绳从顶梁垂到底车，滑轮贴在横梁下方，电机箱在底车后端带散热片。
+			const ropeGeo = new THREE.CylinderGeometry(0.022, 0.022, height - 1.1, 6);
+			const ropes = [-0.86, 0.86].map((x) => {
+				const rope = new THREE.Mesh(ropeGeo, kit.railMat);
+				rope.position.set(x, (height + 0.5) / 2, -0.18);
+				return rope;
+			});
+			const pulleyGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.09, 16);
+			pulleyGeo.rotateX(Math.PI / 2);
+			const pulleys = [-0.86, 0.86].map((x) => {
+				const pulley = new THREE.Mesh(pulleyGeo, kit.forkMat);
+				pulley.position.set(x, height - 0.42, -0.18);
+				return pulley;
+			});
+			const motor = new THREE.Mesh(kit.roundedBox, kit.darkMat);
+			motor.scale.set(0.78, 0.52, 0.62);
+			motor.position.set(1.02, 0.78, -0.5);
+			const motorFins: THREE.Mesh[] = [];
+			for (let i = 0; i < 4; i++) {
+				const fin = new THREE.Mesh(kit.unitBox, kit.flangeMat);
+				fin.scale.set(0.04, 0.44, 0.08);
+				fin.position.set(1.43, 0.78, -0.69 + i * 0.13);
+				motorFins.push(fin);
+			}
+
+			group.add(
+				base,
+				skirt,
+				...wheels,
+				...hubs,
+				...masts,
+				topBeam,
+				...bands,
+				...braces,
+				cap,
+				...guideRails,
+				...rungs,
+				...guideWheels,
+				...ropes,
+				...pulleys,
+				motor,
+				...motorFins,
+				...strips,
+				beaconBase,
+				beacon,
+				beaconCover,
+				carriage
+			);
+			group.traverse((child) => {
+				const mesh = child as THREE.Mesh;
+				if (!mesh.isMesh) return;
+				// 发光灯条/灯罩不投影，避免地面出现假阴影
+				mesh.castShadow = mesh.material !== kit.glowMat && mesh.material !== beaconMat && mesh.material !== beaconCover.material;
+				mesh.receiveShadow = true;
+			});
 			this.root.add(group);
 
-			// 堆垛机名牌：优先用设备台账名称/编码，悬在立柱顶部，暗场与货架间也能一眼定位设备
+			// 堆垛机铭牌：贴在门架上部而不是悬空在顶上，保留设备台账名称/编码优先
 			const stackerName = rows[0].stackerName || rows[0].stackerCode || `堆垛机 ${p + 1}`;
-			const sign = this.buildTextPlate(stackerName, '#ffc53d', 2.8, 0.72);
-			sign.position.set(0, height + 1.35, 0);
+			const sign = this.buildTextPlate(stackerName, '#ffc53d', 2.0, 0.5);
+			sign.position.set(0, height - 0.75, 0.32);
 			group.add(sign);
 
 			const stacker: Stacker = { group, carriage, fork, home: home.clone(), cache };
@@ -928,24 +1514,167 @@ export class RackScene {
 		this.root.add(plate);
 	}
 
-	/** 零点指示牌：入库口（绿）/ 出库口（橙），立在输送机侧边，朝向来货方向且不挡巷道视线 */
-	private buildZeroSigns(): void {
-		// 零点/缓存位属于堆垛机设备，未绑定设备的巷道没有这条通道，自然也不立牌
+	/**
+	 * 站点组件：滚筒输送机 + 缓存地台 + 安全护栏 + 工业标识牌。
+	 * 全部按部件类型批量实例化，Draw Call 不随巷道数增长；
+	 * 缓存台顶面 y≈0.21，与 cachePalletPos() 的托盘落位 0.22 保持一致。
+	 */
+	private buildStationComponents(kit: SceneKit): void {
+		const frameMat = new THREE.MeshStandardMaterial({
+			color: 0x4b5563,
+			metalness: 0.8,
+			roughness: 0.4,
+			map: createBrushedMetalTexture(),
+			normalMap: kit.uprightMat.normalMap,
+			normalScale: new THREE.Vector2(0.3, 0.3),
+		});
+		const hazardMat = new THREE.MeshStandardMaterial({
+			map: createHazardStripeTexture(),
+			roughness: 0.78,
+			metalness: 0.05,
+		});
+		const blackMat = new THREE.MeshStandardMaterial({ color: 0x171b21, metalness: 0.7, roughness: 0.42 });
+		const signBackMat = new THREE.MeshStandardMaterial({ color: 0x2b3542, metalness: 0.85, roughness: 0.38 });
+
+		// 按部件类型收集矩阵，最后统一实例化
+		const frames: THREE.Matrix4[] = [];
+		const drums: THREE.Matrix4[] = [];
+		const bearings: THREE.Matrix4[] = [];
+		const legs: THREE.Matrix4[] = [];
+		const feet: THREE.Matrix4[] = [];
+		const chains: THREE.Matrix4[] = [];
+		const motors: THREE.Matrix4[] = [];
+		const fins: THREE.Matrix4[] = [];
+		const posts: THREE.Matrix4[] = [];
+		const flanges: THREE.Matrix4[] = [];
+		const rails: THREE.Matrix4[] = [];
+		const signBacks: THREE.Matrix4[] = [];
+		const signPoles: THREE.Matrix4[] = [];
+		const brackets: THREE.Matrix4[] = [];
+
+		// 两条接驳线沿 X 摆放于巷道端头两侧，滚筒轴向沿 Z（垂直于输送方向）
+		const drumGeo = new THREE.CylinderGeometry(0.095, 0.095, 2.02, 14);
+		drumGeo.rotateX(Math.PI / 2);
+		const bearingGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.09, 10);
+		bearingGeo.rotateX(Math.PI / 2);
+		const postGeo = new THREE.CylinderGeometry(0.09, 0.09, 1.2, 12);
+		const flangeGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.05, 14);
+		const poleGeo = new THREE.CylinderGeometry(0.035, 0.035, 2.4, 10);
+		const motorGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.52, 16);
+		motorGeo.rotateZ(Math.PI / 2);
+
 		for (const p of this.stackerSlots()) {
 			const gx = this.groupX[p] ?? 0;
-			const z = this.aisleCenterZ(p) + 2.6;
-			const inbound = this.buildTextPlate('入库口', '#39d98a', 1.9, 0.72);
-			inbound.position.set(ZERO_X - 5.6 + gx, 2.35, z);
-			inbound.rotation.y = -Math.PI / 2;
-			const outbound = this.buildTextPlate('出库口', '#ff9a3c', 1.9, 0.72);
-			outbound.position.set(ZERO_X - 5.6 + gx, 1.45, z);
-			outbound.rotation.y = -Math.PI / 2;
-			// 缓存位标牌：悬在零点站台侧上方，出库后托盘暂存在这里
-			const cache = this.buildTextPlate('缓存位', '#61d7ff', 1.9, 0.62);
-			cache.position.set(ZERO_X - 1.7 + gx, 1.75, z - 2.4);
-			cache.rotation.y = -Math.PI / 2;
-			this.root.add(inbound, outbound, cache);
+			const az = this.aisleCenterZ(p);
+			// 真实 AS/RS 巷道端头布局：堆垛机沿 X 在中间巷道行走，两侧是货架；
+			// 出入库接驳线沿 X 摆放在巷道口左右两块空地（用户红框位置），各送一侧托盘，
+			// 绝不再横在堆垛机正前方挡住行走轨道。缓存台留在巷道中心，业务口径不动。
+			const conveyors = [
+				{ side: -1, text: '入库', bg: '#1f8a4c' }, // -Z 侧（默认机位左侧）
+				{ side: 1, text: '出库', bg: '#b5651d' }, // +Z 侧（默认机位右侧）
+			];
+
+			for (const c of conveyors) {
+				// 输送线中心：X 落在巷道口外（与堆垛机待机位同段），Z 落在巷道两侧空地
+				const tx = ZERO_X + DOCK_X_OFFSET + gx;
+				const tz = az + c.side * DOCK_Z_OFFSET;
+
+				// 输送线：深灰圆角底座 + 两侧折弯侧板遮挡滚筒端部 + 下方贯穿加强筋
+				frames.push(matrixOf(tx, 0.15, tz, 7.0, 0.3, 2.3));
+				frames.push(matrixOf(tx, 0.53, tz - 1.14, 7.0, 0.44, 0.14));
+				frames.push(matrixOf(tx, 0.53, tz + 1.14, 7.0, 0.44, 0.14));
+				frames.push(matrixOf(tx, 0.34, tz - 0.58, 6.8, 0.1, 0.12));
+				frames.push(matrixOf(tx, 0.34, tz + 0.58, 6.8, 0.1, 0.12));
+				// 滚筒均匀 9 根沿 X 排列，两端轴承藏在侧板内侧，不再"穿过方块"
+				for (let i = 0; i < 9; i++) {
+					const x = tx - 2.8 + i * 0.7;
+					drums.push(matrixOf(x, 0.52, tz, 1, 1, 1));
+					bearings.push(matrixOf(x, 0.52, tz - 1.02, 1, 1, 1));
+					bearings.push(matrixOf(x, 0.52, tz + 1.02, 1, 1, 1));
+				}
+				for (const lx of [tx - 2.6, tx + 2.6]) {
+					for (const lz of [tz - 0.85, tz + 0.85]) {
+						legs.push(matrixOf(lx, 0.16, lz, 1, 1, 1));
+						feet.push(matrixOf(lx, 0.025, lz, 0.34, 0.05, 0.34));
+					}
+				}
+				// 侧面传动链条 + 驱动电机 + 散热鳍片
+				chains.push(matrixOf(tx, 0.42, tz + 1.225, 6.6, 0.05, 0.035));
+				chains.push(matrixOf(tx, 0.62, tz - 1.225, 6.6, 0.05, 0.035));
+				motors.push(matrixOf(tx + 3.45, 0.44, tz + 1.2, 1, 1, 1));
+				for (let i = 0; i < 5; i++) fins.push(matrixOf(tx + 3.23 + i * 0.11, 0.44, tz + 1.2, 0.03, 0.34, 0.34));
+
+				// 安全柱：每条输送线外端两侧一组；法兰盘 + 黑黄条纹 + 横杆
+				const postX = tx - 3.5;
+				for (const sz of [tz - 1.5, tz + 1.5]) {
+					flanges.push(matrixOf(postX, 0.025, sz, 1, 1, 1));
+					posts.push(matrixOf(postX, 0.62, sz, 1, 1, 1));
+				}
+				rails.push(matrixOf(postX, 1.02, tz, 0.06, 0.06, 3.0));
+
+				// 标识牌：CanvasTexture 印面 + 金属背板 + 立杆 + 支架，牌面朝 +Z
+				const sx = tx + 3.0;
+				const sz = tz + 0.95;
+				signBacks.push(matrixOf(sx, 2.1, sz, 2.02, 0.68, 0.08));
+				signPoles.push(matrixOf(sx - 1.0, 1.05, sz, 1, 1, 1));
+				brackets.push(matrixOf(sx - 0.9, 2.1, sz, 0.28, 0.06, 0.06));
+				const face = new THREE.Mesh(
+					new THREE.PlaneGeometry(1.9, 0.6),
+					new THREE.MeshBasicMaterial({
+						map: createIndustrialSignTexture(c.text, c.bg, '#ffffff'),
+						side: THREE.DoubleSide,
+					})
+				);
+				face.position.set(sx, 2.1, sz + 0.05);
+				this.root.add(face);
+			}
+
+			// 旧的巷道中央缓存地台已移除：出入库接驳改到两侧输送线后，
+			// 它孤零零立在轨道中间既无业务作用又显得多余，货现在直接放输送台。
 		}
+
+		// 贴地黄黑警示带：PlaneGeometry 抬到 0.012，磨损斜纹贴图
+		const hazardPlaneMat = new THREE.MeshStandardMaterial({
+			map: createHazardStripeTexture(),
+			roughness: 0.82,
+			metalness: 0.04,
+			polygonOffset: true,
+			polygonOffsetFactor: -1,
+		});
+		const bandGeo = new THREE.PlaneGeometry(1, 1);
+		for (const p of this.stackerSlots()) {
+			const gx = this.groupX[p] ?? 0;
+			const az = this.aisleCenterZ(p);
+			const tx = ZERO_X + DOCK_X_OFFSET + gx;
+			for (const [bx, bz, bw, bd] of [
+				[tx, az - DOCK_Z_OFFSET - 1.55, 7.4, 0.28],
+				[tx, az - DOCK_Z_OFFSET + 1.55, 7.4, 0.28],
+				[tx, az + DOCK_Z_OFFSET - 1.55, 7.4, 0.28],
+				[tx, az + DOCK_Z_OFFSET + 1.55, 7.4, 0.28],
+			]) {
+				const band = new THREE.Mesh(bandGeo, hazardPlaneMat);
+				band.rotation.x = -Math.PI / 2;
+				band.position.set(bx, 0.012, bz);
+				band.scale.set(bw, bd, 1);
+				band.receiveShadow = true;
+				this.root.add(band);
+			}
+		}
+
+		this.addInstanced(kit.roundedBox, frameMat, frames);
+		this.addInstanced(drumGeo, kit.rollerMat, drums);
+		this.addInstanced(bearingGeo, kit.railMat, bearings);
+		this.addInstanced(postGeo, hazardMat, posts);
+		this.addInstanced(flangeGeo, kit.flangeMat, flanges);
+		this.addInstanced(kit.unitBox, blackMat, legs);
+		this.addInstanced(kit.roundedBox, blackMat, feet);
+		this.addInstanced(kit.unitBox, blackMat, chains);
+		this.addInstanced(motorGeo, blackMat, motors);
+		this.addInstanced(kit.unitBox, kit.flangeMat, fins);
+		this.addInstanced(kit.unitBox, blackMat, rails);
+		this.addInstanced(kit.roundedBox, signBackMat, signBacks);
+		this.addInstanced(poleGeo, kit.railMat, signPoles);
+		this.addInstanced(kit.unitBox, kit.railMat, brackets);
 	}
 
 	/** Canvas 文字牌（不透明底板 + 描边），用于巷道牌与出入库口牌 */
@@ -970,6 +1699,34 @@ export class RackScene {
 			new THREE.PlaneGeometry(width, height),
 			new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), side: THREE.DoubleSide, transparent: true })
 		);
+		return mesh;
+	}
+
+	/** 贴地巷道编号：透明底描边字，俯视可读又不像一块黑板压在地面上 */
+	private buildFloorMark(text: string, color: string, width: number, height: number): THREE.Mesh {
+		const canvas = document.createElement('canvas');
+		canvas.width = 256;
+		canvas.height = 128;
+		const ctx = canvas.getContext('2d');
+		if (ctx) {
+			ctx.clearRect(0, 0, 256, 128);
+			ctx.fillStyle = color;
+			ctx.font = 'bold 88px "Microsoft YaHei", sans-serif';
+			ctx.textAlign = 'center';
+			ctx.textBaseline = 'middle';
+			ctx.fillText(text, 128, 68);
+		}
+		const mesh = new THREE.Mesh(
+			new THREE.PlaneGeometry(width, height),
+			new THREE.MeshBasicMaterial({
+				map: new THREE.CanvasTexture(canvas),
+				transparent: true,
+				depthWrite: false,
+				side: THREE.DoubleSide,
+				toneMapped: false,
+			})
+		);
+		mesh.rotation.x = -Math.PI / 2;
 		return mesh;
 	}
 
@@ -1035,7 +1792,8 @@ export class RackScene {
 		if (cell.locationType === 'CACHE') return 0x2fd6ff;
 		// 有托盘：有物料=青绿，空托盘=琥珀（与托盘层的「托盘/货箱」双口径一致）
 		if (cell.hasPallet) return cell.hasCargo === false || cell.loadLevel === 0 ? 0xb08a4a : 0x2fa872;
-		return 0x31568c;
+		// 空闲库位不亮灯：真实货位没有 LED，只让有货/任务/异常库位发光，避免满屏蓝线
+		return 0x17293c;
 	}
 	// endregion
 
@@ -1105,21 +1863,28 @@ export class RackScene {
 		}
 	}
 
-	/** 缓存位托盘落位（零点站台台面 y=0.2，托盘底面与台面齐平）：按堆垛机所在列号区块取坐标 */
-	private cachePalletPos(stacker: Stacker): THREE.Vector3 {
-		return new THREE.Vector3(stacker.cache.x, 0.22, stacker.cache.z);
+	/**
+	 * 接驳位托盘落位：堆垛机已走到巷道端头（cache.x），货叉侧伸到 ±Z 的输送线上。
+	 * side=-1 → 入库线（-Z），side=1 → 出库线（+Z）；y 对齐滚筒顶。
+	 */
+	private cachePalletPos(stacker: Stacker, side: number): THREE.Vector3 {
+		return new THREE.Vector3(stacker.cache.x, DOCK_PALLET_Y, stacker.cache.z + side * DOCK_Z_OFFSET);
 	}
 
-	/** 空载行走到缓存位并降到取货高度（货叉居中） */
-	private async moveToCache(stacker: Stacker): Promise<void> {
+	/**
+	 * 空载走到巷道端头接驳位 → 货叉侧伸到输送线上，准备放/取托盘。
+	 * 行走时货叉收拢、载货台降到接驳高度；到位后再伸叉，避免边走边伸叉穿过货架。
+	 */
+	private async moveToCache(stacker: Stacker, side: number): Promise<void> {
 		await this.moveTo(stacker.fork, new THREE.Vector3(0, 0, 0), 450);
-		await this.moveTo(stacker.group, new THREE.Vector3(stacker.cache.x, 0, stacker.cache.z), 900);
-		await this.moveTo(stacker.carriage, new THREE.Vector3(0, 0, 0), 700);
+		await this.moveTo(stacker.group, new THREE.Vector3(stacker.cache.x, 0, stacker.cache.z), 1100);
+		await this.moveTo(stacker.carriage, new THREE.Vector3(0, DOCK_CARRIAGE_Y, 0), 700);
+		await this.moveTo(stacker.fork, new THREE.Vector3(0, 0, side * DOCK_Z_OFFSET), 650);
 	}
 
-	/** 缓存位放一个待入库托盘（固定槽位 CACHE_ID，不占真实库位）：按托盘实际装载分档/外观绘制 */
-	private ensureCachePallet(stacker: Stacker, level: number, style?: PalletStyle): void {
-		const pos = this.cachePalletPos(stacker);
+	/** 入库线上放一个待入库托盘（固定槽位 CACHE_ID，不占真实库位） */
+	private ensureCachePallet(stacker: Stacker, level: number, style?: PalletStyle, side = -1): void {
+		const pos = this.cachePalletPos(stacker, side);
 		this.palletLayer?.upsert(CACHE_ID, pos.x, pos.y, pos.z, level, style ?? {});
 	}
 
@@ -1142,12 +1907,12 @@ export class RackScene {
 		await this.moveTo(stacker.fork, new THREE.Vector3(0, 0, 0), 450);
 	}
 
-	/** 出库放货：托盘实例落到缓存位，清空搬运状态 */
-	private dropCarryToCache(stacker: Stacker): void {
+	/** 出库放货：货叉已伸到出库线，托盘实例落到输送台上，清空搬运状态 */
+	private dropCarryToCache(stacker: Stacker, side = 1): void {
 		const level = this.carryLevel;
 		const style = this.carryStyle ?? {};
 		if (this.carryId !== null) this.palletLayer?.remove(this.carryId);
-		const pos = this.cachePalletPos(stacker);
+		const pos = this.cachePalletPos(stacker, side);
 		this.palletLayer?.upsert(CACHE_ID, pos.x, pos.y, pos.z, level, style);
 		this.clearCarry();
 	}
@@ -1301,6 +2066,16 @@ export class RackScene {
 function matrixOf(x: number, y: number, z: number, sx = 1, sy = 1, sz = 1): THREE.Matrix4 {
 	const obj = new THREE.Object3D();
 	obj.position.set(x, y, z);
+	obj.scale.set(sx, sy, sz);
+	obj.updateMatrix();
+	return obj.matrix.clone();
+}
+
+/** 构造「平移 + Z 轴旋转 + 缩放」矩阵，用于货架斜撑等细节构件 */
+function matrixRotZ(x: number, y: number, z: number, sx: number, sy: number, sz: number, rz: number): THREE.Matrix4 {
+	const obj = new THREE.Object3D();
+	obj.position.set(x, y, z);
+	obj.rotation.z = rz;
 	obj.scale.set(sx, sy, sz);
 	obj.updateMatrix();
 	return obj.matrix.clone();

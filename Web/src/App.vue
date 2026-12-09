@@ -4,6 +4,7 @@
 		<LockScreen v-if="themeConfig.isLockScreen" />
 		<Settings ref="settingsRef" v-show="setLockScreen" />
 		<CloseFull v-if="!themeConfig.isLockScreen" />
+		<AiCopilotDialog />
 		<!-- <Upgrade v-if="needUpdate" /> -->
 		<!-- <Sponsors /> -->
 	</el-config-provider>
@@ -32,6 +33,7 @@ const locale = computed(() => localeMap[currentLang] || localeMap['zh-cn'])
 const LockScreen = defineAsyncComponent(() => import('/@/layout/lockScreen/index.vue'));
 const Settings = defineAsyncComponent(() => import('/@/layout/navBars/topBar/settings.vue'));
 const CloseFull = defineAsyncComponent(() => import('/@/layout/navBars/topBar/closeFull.vue'));
+const AiCopilotDialog = defineAsyncComponent(() => import('/@/components/aiCopilotDialog/index.vue'));
 // const Upgrade = defineAsyncComponent(() => import('/@/layout/upgrade/index.vue'));
 // const Sponsors = defineAsyncComponent(() => import('/@/layout/sponsors/index.vue'));
 

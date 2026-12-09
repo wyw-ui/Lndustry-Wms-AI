@@ -1,0 +1,2998 @@
+<template>
+	<div class="copilot" :class="{ 'is-dialog': dialogMode }">
+		<!-- 顶部标题栏 / 服务状态 -->
+		<header v-if="!dialogMode" class="copilot__bar">
+			<div class="copilot__brand">
+				<span class="copilot__logo">AI</span>
+				<div class="copilot__brand-text">
+					<strong>AI Copilot</strong>
+					<small>仓储智能助手 · 自然语言查库存 / 要建议 / 审建议</small>
+				</div>
+			</div>
+			<div class="copilot__stats">
+				<div class="copilot__chip" :data-state="healthState">
+					<i class="copilot__dot"></i><span>AI 服务 {{ healthLabel }}</span>
+				</div>
+				<div class="copilot__chip">
+					<span>数据库</span>
+					<i class="copilot__num" :class="healthInfo?.db?.ok ? 'is-ok' : 'is-warn'">{{ healthInfo ? (healthInfo.db?.ok ? '正常' : '异常') : '未知' }}</i>
+				</div>
+				<div class="copilot__chip">
+					<span>Ollama</span>
+					<i class="copilot__num" :class="healthInfo?.ollama?.ok ? 'is-ok' : 'is-warn'">{{ healthInfo ? (healthInfo.ollama?.ok ? '就绪' : '异常') : '未知' }}</i>
+				</div>
+				<div class="copilot__chip">
+					<i class="copilot__num">{{ healthInfo?.tools?.length ?? tools.length }}</i><span>可用工具</span>
+				</div>
+				<el-button size="small" plain :loading="healthLoading" @click="refreshAll">刷新</el-button>
+			</div>
+		</header>
+
+		<div class="copilot__body">
+			<!-- 对话区 -->
+			<section class="copilot__chat">
+				<div class="copilot__chat-head">
+					<div class="copilot__chat-title">
+						<i class="copilot__title-dot"></i>
+						<strong>智能对话</strong>
+						<span class="copilot__chat-sub">基于真实仓储数据与只读工具链，回答不编造业务数字</span>
+					</div>
+					<div class="copilot__chat-actions">
+						<span v-if="lastMode" class="copilot__mode-pill">模式：{{ lastMode }}</span>
+						<el-button size="small" text @click="clearChat">清空对话</el-button>
+					</div>
+				</div>
+
+				<div ref="messageListRef" class="copilot__messages">
+					<div v-for="m in messages" :key="m.id" class="copilot__row" :class="m.role === 'user' ? 'is-user' : 'is-ai'">
+						<div class="copilot__avatar">{{ m.role === 'user' ? '我' : 'AI' }}</div>
+						<div class="copilot__bubble">
+							<div class="copilot__meta">
+								<b>{{ m.role === 'user' ? '你' : 'AI Copilot' }}</b>
+								<span>{{ m.time }}</span>
+								<span v-if="m.mode" class="copilot__mode">{{ m.mode }}</span>
+							</div>
+							<div class="copilot__text" :class="{ 'is-error': m.error }">{{ humanizeAnswer(m.text, m.toolCalls) }}</div>
+							<div v-if="m.pending" class="copilot__thinking"><i></i><i></i><i></i> 正在查询数据 / 推理，请稍候</div>
+							<!-- 客户只看中文结论：工具调用折叠成一行提示，不再展示工具名与字段 -->
+							<div v-if="m.toolCalls.length && !m.pending && !m.error" class="copilot__tools-min">
+								<i></i>已核对 {{ m.toolCalls.length }} 项真实数据
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<div class="copilot__composer">
+					<div class="copilot__quick">
+						<span class="copilot__quick-label">快捷提问</span>
+						<button
+							v-for="q in quickQuestions"
+							:key="q"
+							class="copilot__quick-chip"
+							type="button"
+							:disabled="sending"
+							@click="sendMessage(q)"
+						>
+							{{ q }}
+						</button>
+					</div>
+					<div class="copilot__input-box">
+						<div class="copilot__input-head">
+							<span><i></i>指令输入</span>
+							<em>本地模型 · 数据不出内网</em>
+						</div>
+						<el-input
+							v-model="inputText"
+							type="textarea"
+							:autosize="{ minRows: 2, maxRows: 6 }"
+							resize="none"
+							placeholder="输入你的仓储问题，例如：当前库存数量是多少？"
+							:disabled="sending"
+							@keydown.enter="onEnter"
+						/>
+						<div class="copilot__composer-foot">
+							<span>
+								Enter 发送 · Shift + Enter 换行<template v-if="sending"> · 本地模型推理可能需要十几秒，请稍候</template>
+							</span>
+							<el-button type="primary" :loading="sending" :disabled="!inputText.trim() || sending" @click="sendMessage()">发送</el-button>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<!-- 建议中心 / 操作日志（工具清单对客户无意义，已隐藏） -->
+			<aside class="copilot__side">
+				<div class="copilot__tabs">
+					<button type="button" :class="{ 'is-active': activeSideTab === 'suggestions' }" @click="activeSideTab = 'suggestions'">
+						建议中心 <em>{{ suggestions.length }}</em>
+					</button>
+					<button type="button" :class="{ 'is-active': activeSideTab === 'operations' }" @click="switchToOperations">
+						操作日志 <em>{{ operationLog.length }}</em>
+					</button>
+				</div>
+
+				<div v-if="activeSideTab === 'suggestions'" class="copilot__side-body">
+					<div class="copilot__side-toolbar">
+						<el-select v-model="statusFilter" size="small" style="width: 122px" @change="loadSuggestions(true)">
+							<el-option v-for="o in statusOptions" :key="o.value" :label="o.label" :value="o.value" />
+						</el-select>
+						<span class="copilot__toolbar-count">共 {{ suggestions.length }} 条</span>
+						<el-button size="small" text :loading="suggestionLoading" @click="loadSuggestions(true)">刷新</el-button>
+					</div>
+
+					<div v-if="suggestionLoading && !suggestions.length" class="copilot__empty">正在加载建议…</div>
+					<div v-else-if="!suggestions.length" class="copilot__empty">
+						暂无建议记录
+						<small>在对话中提出建议类问题后自动生成草稿</small>
+					</div>
+
+					<div v-for="row in suggestions" :key="row.id" class="copilot__suggestion" :class="{ 'is-open': expandedId === row.id }">
+						<div class="copilot__suggestion-head" @click="toggleDetail(row)">
+							<div class="copilot__suggestion-top">
+								<b>#{{ row.id }} · {{ typeLabel(row.suggestion_type) }}</b>
+								<span class="copilot__status" :data-status="row.status">{{ statusLabel(row.status) }}</span>
+								<span v-if="executionMark(row.id)" class="copilot__executed-mark">已执行：{{ executionMark(row.id) }}</span>
+							</div>
+							<p class="copilot__suggestion-sum">{{ summaryOf(row) }}</p>
+							<div class="copilot__suggestion-meta">
+								<span>{{ formatTime(row.created_at) }}</span>
+								<span>{{ expandedId === row.id ? '收起详情 ▲' : '展开详情 ▼' }}</span>
+							</div>
+						</div>
+						<div class="copilot__suggestion-actions">
+							<!-- 真实写入按钮：仅建议类工具 + pending/approved；不支持的类型禁用并给出原因 -->
+							<template v-if="canShowExecute(row)">
+								<el-button
+									v-if="executionAvailability(row).ok"
+									size="small"
+									type="primary"
+									plain
+									:loading="isBusy(row.id)"
+									@click.stop="confirmExecute(row)"
+								>
+									确认执行
+								</el-button>
+								<el-tooltip v-else :content="executionAvailability(row).reason" placement="top">
+									<span>
+										<el-button size="small" plain disabled>确认执行</el-button>
+									</span>
+								</el-tooltip>
+								<el-checkbox
+									v-if="row.suggestion_type === 'suggest_waves'"
+									v-model="issueWaveMap[row.id]"
+									size="small"
+									class="copilot__execute-check"
+									@click.stop
+								>
+									同时下发拣货任务
+								</el-checkbox>
+							</template>
+							<el-button v-if="canShowTrace(row)" size="small" text type="primary" @click.stop="viewTrace(row)">查看执行留痕</el-button>
+							<template v-if="row.status === 'pending'">
+								<el-button size="small" type="success" plain :loading="isBusy(row.id)" @click="approve(row)">批准</el-button>
+								<el-button size="small" type="danger" plain :disabled="isBusy(row.id)" @click="reject(row)">驳回</el-button>
+							</template>
+							<el-button
+								v-else-if="row.status === 'executed' || row.status === 'failed'"
+								size="small"
+								type="warning"
+								plain
+								:loading="isBusy(row.id)"
+								@click="rollback(row)"
+							>
+								回滚
+							</el-button>
+							<span v-else class="copilot__final">终态 · 无可执行操作</span>
+						</div>
+						<div v-if="expandedId === row.id" class="copilot__detail">
+							<div v-if="detailLoading" class="copilot__empty">正在加载详情与审批日志…</div>
+							<template v-else>
+								<div class="copilot__detail-title">建议内容</div>
+								<template v-if="humanDetail.rows.length">
+									<div class="copilot__human">
+										<div v-for="(r, i) in humanDetail.rows" :key="i" class="copilot__human-row" :class="{ 'is-strong': r.strong }">
+											<span class="copilot__human-label">{{ r.label }}</span>
+											<span class="copilot__human-value">{{ r.value }}</span>
+										</div>
+									</div>
+									<div v-if="humanDetail.warnings.length" class="copilot__human-warn">
+										<div v-for="(w, i) in humanDetail.warnings" :key="i">⚠ {{ w }}</div>
+									</div>
+								</template>
+								<div v-else class="copilot__empty">该建议暂无可展示的内容</div>
+
+								<div class="copilot__detail-title">审批日志 <span>{{ approvalLog.length }} 条</span></div>
+								<div v-if="!approvalLog.length" class="copilot__empty">暂无审批日志</div>
+								<div v-for="(l, i) in approvalLog" :key="i" class="copilot__log">
+								<div class="copilot__log-top">
+									<b>{{ logActionLabel(l) }}</b>
+									<span v-if="(l.from_status || l.from) && (l.to_status || l.to)">{{ statusLabel(l.from_status || l.from) }} → {{ statusLabel(l.to_status || l.to) }}</span>
+								</div>
+									<div class="copilot__log-meta">{{ l.actor || l.approver || '-' }} · {{ formatTime(l.created_at || l.timestamp) }}</div>
+									<small v-if="humanizeLogDetail(l.note || l.reason || l.detail)">{{ humanizeLogDetail(l.note || l.reason || l.detail) }}</small>
+								</div>
+							</template>
+						</div>
+					</div>
+				</div>
+
+				<!-- 操作日志：所有通过 AI 执行过的任务（来自审计库，跨会话持久化） -->
+				<div v-else class="copilot__side-body">
+					<div class="copilot__side-toolbar">
+						<span class="copilot__toolbar-count">共 {{ operationLog.length }} 条操作</span>
+						<el-button size="small" text :loading="operationLogLoading" @click="loadOperationLog(true)">刷新</el-button>
+					</div>
+					<div v-if="operationLogLoading && !operationLog.length" class="copilot__empty">正在加载操作日志…</div>
+					<div v-else-if="!operationLog.length" class="copilot__empty">
+						暂无操作记录
+						<small>点击建议的「确认执行」成功后，操作会记录在这里</small>
+					</div>
+					<div v-for="(op, i) in operationLog" :key="op.log_id ?? i" class="copilot__op-card">
+						<div class="copilot__op-top">
+							<b>{{ op.title }}</b>
+							<span class="copilot__op-ok">执行成功</span>
+						</div>
+						<div class="copilot__op-line"><span>业务单号</span><em>{{ op.no }}</em></div>
+						<div class="copilot__op-line"><span>操作类型</span><em>{{ op.suggestionLabel }}</em></div>
+						<div class="copilot__op-line"><span>操作人</span><em>{{ op.actor || '—' }}</em></div>
+						<div class="copilot__op-line"><span>时间</span><em>{{ op.time }}</em></div>
+						<div v-if="op.message" class="copilot__op-line"><span>说明</span><em>{{ op.message }}</em></div>
+					</div>
+				</div>
+
+			</aside>
+		</div>
+
+		<!-- 执行留痕：优先读 AI 服务 8100，未就绪时回退本地执行记录 -->
+		<el-dialog
+			v-model="traceVisible"
+			:title="traceSuggestionId ? `执行留痕 · 建议 #${traceSuggestionId}` : '执行留痕'"
+			width="560px"
+			append-to-body
+			class="copilot__trace-dialog"
+			destroy-on-close
+		>
+			<div v-if="traceLoading" class="copilot__empty">正在加载执行留痕…</div>
+			<template v-else>
+				<div v-if="traceError" class="copilot__trace-error">{{ traceError }}</div>
+				<div v-if="!humanTraces.length" class="copilot__empty copilot__trace-empty">
+					该建议尚未执行，暂无执行记录
+					<small>只有点击「确认执行」成功后，才会在这里留下记录</small>
+				</div>
+				<div v-for="(t, i) in humanTraces" :key="i" class="copilot__trace-card">
+					<div class="copilot__trace-card-top">
+						<b>{{ t.title }}</b>
+						<span class="copilot__trace-ok">执行成功</span>
+					</div>
+					<div class="copilot__trace-line"><span>业务单号</span><em>{{ t.no }}</em></div>
+					<div class="copilot__trace-line"><span>执行人</span><em>{{ t.actor }}</em></div>
+					<div class="copilot__trace-line"><span>时间</span><em>{{ t.time }}</em></div>
+					<div v-if="t.extra" class="copilot__trace-line"><span>说明</span><em>{{ t.extra }}</em></div>
+				</div>
+			</template>
+		</el-dialog>
+
+		<!-- 执行前审核：待审核项列表 + 单条审批，闭环内完成，无需到别处操作 -->
+		<el-dialog
+			v-model="approvalVisible"
+			:title="`执行前审核 · 建议 #${approvalRow?.id ?? ''}`"
+			width="min(680px, 94vw)"
+			append-to-body
+			class="copilot__approval-dialog"
+			destroy-on-close
+		>
+			<div class="copilot__approval-intro">
+				<i></i>
+				<div>
+					<strong>以下事项需要先审核，才能继续执行</strong>
+					<span>可逐条查看详情并直接审核，全部完成后点击「重新执行」自动接续原流程。</span>
+				</div>
+			</div>
+			<div v-if="approvalReasonText" class="copilot__approval-reasons">{{ approvalReasonText }}</div>
+			<div class="copilot__approval-list">
+				<div v-for="item in approvalItems" :key="item.id || item.label" class="copilot__approval-item">
+					<div class="copilot__approval-item-main">
+						<div class="copilot__approval-item-top">
+							<b>{{ item.label }}</b>
+							<span class="copilot__approval-status" :data-ok="item.approved ? 'true' : 'false'">
+								{{ item.approved ? '已审核' : (item.statusText || '待审核') }}
+							</span>
+						</div>
+						<div class="copilot__approval-item-meta">
+							<span v-if="item.warehouse">{{ item.warehouse }}</span>
+							<span>{{ item.reason }}</span>
+						</div>
+						<div v-if="item.message" class="copilot__approval-item-msg">{{ item.message }}</div>
+					</div>
+					<div class="copilot__approval-item-actions">
+						<el-button size="small" text type="primary" @click="viewApprovalDetail(item)">查看详情</el-button>
+						<el-button
+							v-if="!item.approved"
+							size="small"
+							type="success"
+							plain
+							:loading="approvalBusyIds.includes(item.id)"
+							@click="approvePending(item)"
+						>
+							审核通过
+						</el-button>
+					</div>
+				</div>
+			</div>
+			<template #footer>
+				<el-button @click="approvalVisible = false">稍后处理</el-button>
+				<el-button type="primary" :loading="approvalRetrying" @click="retryAfterApproval">重新执行</el-button>
+			</template>
+		</el-dialog>
+
+		<!-- 待审核项详情：出库单业务信息，全中文、物料带编码+名称 -->
+		<el-dialog
+			v-model="approvalDetailVisible"
+			:title="`单据详情 · ${approvalDetailOrder?.label ?? ''}`"
+			width="min(560px, 94vw)"
+			append-to-body
+			class="copilot__approval-detail-dialog"
+			destroy-on-close
+		>
+			<div v-if="approvalDetailLoading" class="copilot__empty">正在加载单据详情…</div>
+			<template v-else>
+				<div v-if="!approvalDetailRows.length" class="copilot__empty">该单据暂无可展示的业务信息</div>
+				<div v-else class="copilot__human">
+					<div v-for="(r, i) in approvalDetailRows" :key="i" class="copilot__human-row" :class="{ 'is-strong': r.strong }">
+						<span class="copilot__human-label">{{ r.label }}</span>
+						<span class="copilot__human-value">{{ r.value }}</span>
+					</div>
+				</div>
+			</template>
+		</el-dialog>
+	</div>
+</template>
+
+<script setup lang="ts" name="wmsAiCopilot">
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import aiApi, { type AiChatResponse, type AiSuggestion, type AiToolCall, type AiToolMeta } from '/@/api/wms/ai';
+import mittBus from '/@/utils/mitt';
+import { wmsWaveApi, wmsOutboundOrderApi, wmsRack3DApi, wmsLocationApi, wmsAiExecutionApi } from '/@/api/wms';
+import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText } from './fieldLabels';
+
+/** dialogMode=true 时作为弹窗内容渲染（高度自适应，不占满页面）；页面路由模式下为 false */
+const props = defineProps<{ dialogMode?: boolean }>();
+const dialogMode = computed(() => Boolean(props.dialogMode));
+
+type ChatMessage = {
+	id: number;
+	role: 'user' | 'assistant';
+	text: string;
+	toolCalls: AiToolCall[];
+	mode?: string;
+	time: string;
+	pending?: boolean;
+	error?: boolean;
+};
+
+const APPROVER = 'AI Copilot 测评台';
+const AI_BASE = ((window as any).__env__ || {}).VITE_AI_API_URL || `${window.location.protocol}//${window.location.hostname}:8100`;
+
+/** 与 AI 服务 SUGGESTION_TOOLS 一致；查询类工具不落痕，也不显示执行按钮 */
+const SUGGESTION_TYPES = new Set([
+	'suggest_waves', 'suggest_locations', 'suggest_reslot', 'forecast_demand', 'predict_stockout',
+	'suggest_replenishment', 'suggest_transfer', 'forecast_labor', 'detect_anomalies',
+	'predict_fulfillment_risk', 'predict_maintenance', 'suggest_pick_path',
+]);
+/** 有直接真实 WMS 写入 API 的类型：波次 / 入库设备任务 / 移库设备任务 */
+const DIRECT_EXEC_TYPES = new Set(['suggest_waves', 'suggest_locations', 'suggest_reslot']);
+
+/**
+ * 其余建议没有可直接改成库存/单据的 API，确认后统一生成“AI 执行工单”（真实落库、待处理）。
+ * 绝不假装已经完成业务动作；工单号会写回执行留痕，供业务人员接手。
+ */
+const AI_ORDER_META: Record<string, { executionType: string; title: string }> = {
+	forecast_demand: { executionType: 'demand_followup_order', title: '需求预测跟进单' },
+	predict_stockout: { executionType: 'stockout_handle_order', title: '缺货预警处理单' },
+	suggest_replenishment: { executionType: 'replenishment_order', title: '补货执行单' },
+	suggest_transfer: { executionType: 'transfer_handle_order', title: '跨仓调拨处理单' },
+	forecast_labor: { executionType: 'labor_plan_order', title: '人力排班跟进单' },
+	detect_anomalies: { executionType: 'anomaly_handle_order', title: '异常处理单' },
+	predict_fulfillment_risk: { executionType: 'fulfillment_risk_order', title: '履约风险处理单' },
+	predict_maintenance: { executionType: 'maintenance_order', title: '设备维护工单' },
+	suggest_pick_path: { executionType: 'pick_path_order', title: '拣货路径执行单' },
+};
+const TRACE_KEY_PREFIX = 'aiCopilot.executionTrace.';
+
+const quickQuestions = [
+	'当前库存数量是多少',
+	'最近有哪些异常',
+	'预测未来7天需求',
+	'货位优化建议',
+	'拣货路径建议',
+	'生成补货建议',
+];
+
+const statusOptions = [
+	{ value: '', label: '全部状态' },
+	{ value: 'pending', label: '待审批' },
+	{ value: 'executed', label: '已执行' },
+	{ value: 'failed', label: '执行失败' },
+	{ value: 'rejected', label: '已驳回' },
+	{ value: 'rolled_back', label: '已回滚' },
+];
+
+const healthInfo = ref<Record<string, any> | null>(null);
+const healthLoading = ref(false);
+const inputText = ref('');
+const sending = ref(false);
+const messageListRef = ref<HTMLElement | null>(null);
+
+const suggestions = ref<AiSuggestion[]>([]);
+const suggestionLoading = ref(false);
+const statusFilter = ref('');
+const expandedId = ref<number | null>(null);
+const activeSideTab = ref<'suggestions' | 'operations'>('suggestions');
+const operationLog = ref<any[]>([]);
+const operationLogLoading = ref(false);
+const detail = ref<any>(null);
+const approvalLog = ref<any[]>([]);
+const detailLoading = ref(false);
+const busyIds = ref<number[]>([]);
+
+/** AI 建议 → 真实 WMS 写入：本地留痕缓存、下发勾选、留痕弹窗状态 */
+const executionTraces = reactive<Record<number, any>>({});
+const issueWaveMap = reactive<Record<number, boolean>>({});
+const traceVisible = ref(false);
+const traceLoading = ref(false);
+const traceData = ref<any>(null);
+const traceError = ref('');
+const traceSuggestionId = ref<number | null>(null);
+
+/** 执行前审核弹窗：把待审核项列出表单，可查看详情、直接审批后继续流程 */
+const approvalVisible = ref(false);
+const approvalRow = ref<AiSuggestion | null>(null);
+const approvalItems = ref<PendingApproval[]>([]);
+const approvalReasonText = ref('');
+const approvalBusyIds = ref<number[]>([]);
+const approvalRetrying = ref(false);
+const approvalDetailVisible = ref(false);
+const approvalDetailOrder = ref<PendingApproval | null>(null);
+const approvalDetailLoading = ref(false);
+const approvalDetailRows = ref<HumanRow[]>([]);
+
+const tools = ref<AiToolMeta[]>([]);
+const toolsLoading = ref(false);
+
+let seq = 1;
+let healthTimer: number | null = null;
+
+const nowTime = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
+const welcome = (): ChatMessage => ({
+	id: seq++,
+	role: 'assistant',
+	text: '你好，我是仓储 AI Copilot。\n我可以查询真实库存、分析异常、预测需求，并给出可审批的仓储优化建议。\n点击下方快捷问题，或直接输入你的问题。',
+	toolCalls: [],
+	time: nowTime(),
+});
+const messages = ref<ChatMessage[]>([welcome()]);
+
+const healthState = computed<'online' | 'degraded' | 'offline'>(() => {
+	const h = healthInfo.value;
+	if (!h) return 'offline';
+	if (h.status === 'ok' && h.db?.ok && h.ollama?.ok) return 'online';
+	return 'degraded';
+});
+const healthLabel = computed(() => ({ online: '在线', degraded: '降级', offline: '离线' }[healthState.value]));
+const lastMode = computed(() => {
+	for (let i = messages.value.length - 1; i >= 0; i--) {
+		const m = messages.value[i];
+		if (m.role === 'assistant' && m.mode) return m.mode;
+	}
+	return '';
+});
+
+function friendlyError(e: any, fallback: string): string {
+	const status = e?.response?.status ?? e?.status;
+	const detail = e?.response?.data?.detail || e?.response?.data?.message || e?.detail;
+	// 409 保留后端真实原因（后端已带中文状态说明），不再用笼统文案掩盖真实状态
+	if (status === 409) {
+		const backendDetail = String(detail || '').trim();
+		return backendDetail
+			? `该建议状态已变化：${backendDetail}。列表已为你刷新，请按最新状态操作`
+			: '该建议已被处理过，列表已刷新，请按最新状态操作';
+	}
+	if (status === 502) return `AI 推理服务暂时不可用（502）${detail ? `：${detail}` : '，请稍后重试'}`;
+	if (status === 404) return '当前 AI 服务版本未提供该接口，请确认服务已更新';
+	if (status === 422 || status === 400) return `请求参数与当前 AI 服务版本不兼容${detail ? `：${detail}` : ''}`;
+	if (status === 408 || e?.code === 'ECONNABORTED' || /timeout/i.test(e?.message || '')) return 'AI 服务响应超时（本地模型推理较慢），请稍后重试';
+	if (status && status >= 500) return `AI 服务异常（${status}），请稍后重试`;
+	if (!status && detail) return String(detail);
+	if (e?.message === 'Network Error' || !status) return '无法连接 AI 服务（8100），请确认服务已启动';
+	return detail ? String(detail) : fallback;
+}
+
+function scrollToBottom() {
+	nextTick(() => {
+		const el = messageListRef.value;
+		if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+	});
+}
+
+async function loadHealth(silent = false) {
+	healthLoading.value = true;
+	try {
+		const res = await aiApi.health();
+		healthInfo.value = res.data as Record<string, any>;
+	} catch (e: any) {
+		healthInfo.value = null;
+		if (!silent) ElMessage.error(friendlyError(e, 'AI 服务健康检查失败'));
+	} finally {
+		healthLoading.value = false;
+	}
+}
+
+async function loadSuggestions(silent = false) {
+	suggestionLoading.value = true;
+	try {
+		const res = await aiApi.suggestions({ limit: 50, ...(statusFilter.value ? { status: statusFilter.value } : {}) });
+		const items = (res.data as any)?.items;
+		suggestions.value = Array.isArray(items) ? items : [];
+		suggestions.value.forEach((s) => {
+			if (issueWaveMap[s.id] === undefined) issueWaveMap[s.id] = true;
+		});
+		hydrateTraces();
+	} catch (e: any) {
+		suggestions.value = [];
+		if (!silent) ElMessage.error(friendlyError(e, '加载建议列表失败'));
+	} finally {
+		suggestionLoading.value = false;
+	}
+}
+
+async function loadTools(silent = false) {
+	toolsLoading.value = true;
+	try {
+		const res = await aiApi.tools();
+		const items = (res.data as any)?.tools;
+		tools.value = Array.isArray(items) ? items : [];
+	} catch (e: any) {
+		tools.value = [];
+		if (!silent) ElMessage.error(friendlyError(e, '加载工具清单失败'));
+	} finally {
+		toolsLoading.value = false;
+	}
+}
+
+function refreshAll() {
+	void loadHealth();
+	void loadSuggestions(true);
+	void loadTools(true);
+}
+
+async function sendMessage(preset?: string) {
+	const text = (preset ?? inputText.value).trim();
+	if (!text || sending.value) return;
+	if (healthState.value === 'offline') {
+		ElMessage.warning('AI 服务当前离线，请确认 8100 服务已启动后再提问');
+		return;
+	}
+	const userMsg: ChatMessage = { id: seq++, role: 'user', text, toolCalls: [], time: nowTime() };
+	const aiMsg: ChatMessage = { id: seq++, role: 'assistant', text: '', toolCalls: [], time: nowTime(), pending: true };
+	messages.value.push(userMsg, aiMsg);
+	inputText.value = '';
+	sending.value = true;
+	scrollToBottom();
+	try {
+		const res = await aiApi.chat(text);
+		const data: AiChatResponse = res.data;
+		aiMsg.text = data?.answer || '（AI 未返回正文，请换个问法重试）';
+		// 后端 tool_calls 结构是 {name, arguments, result:{ok,error,data}}；
+		// 归一化成模板要的 {tool, ok, error}，否则工具卡会显示 unknown + 失败。
+		aiMsg.toolCalls = Array.isArray(data?.tool_calls)
+			? data.tool_calls.map((t: any) => ({
+					tool: String(t?.name ?? t?.result?.tool ?? t?.tool ?? 'unknown'),
+					ok: Boolean(t?.result?.ok ?? t?.ok),
+					error: t?.result?.error ?? t?.error ?? null,
+					result: t?.result,
+				}))
+			: [];
+		aiMsg.mode = data?.mode;
+		aiMsg.pending = false;
+		if (aiMsg.toolCalls.length) void loadSuggestions(true);
+	} catch (e: any) {
+		aiMsg.pending = false;
+		aiMsg.error = true;
+		aiMsg.text = friendlyError(e, 'AI 对话失败');
+	} finally {
+		sending.value = false;
+		scrollToBottom();
+	}
+}
+
+function onEnter(e: KeyboardEvent) {
+	if (e.shiftKey || (e as any).isComposing) return;
+	e.preventDefault();
+	void sendMessage();
+}
+
+function clearChat() {
+	if (sending.value) return;
+	messages.value = [welcome()];
+}
+
+/** 弹窗顶栏的“清空对话”按钮通过 mitt 触发，仅弹窗模式响应 */
+function handleClearFromDialog() {
+	if (dialogMode.value) clearChat();
+}
+
+function toolSummary(tc: AiToolCall): string {
+	if (tc?.error) return String(tc.error).slice(0, 90);
+	const r: any = tc?.result;
+	if (r == null) return '无返回内容';
+	if (typeof r === 'string') return r.slice(0, 90);
+	if (typeof r === 'number' || typeof r === 'boolean') return String(r);
+	if (Array.isArray(r)) return `${r.length} 条结果`;
+	if (r.count !== undefined) return `${r.count} 条结果${r.tool ? ` · ${r.tool}` : ''}`;
+	if (r.summary) return String(r.summary).slice(0, 90);
+	if (r.data && Array.isArray(r.data)) return `${r.data.length} 条数据`;
+	// 兜底也只给中文摘要，绝不把 JSON 代码展示给业务用户
+	const h = humanizeContent(r);
+	if (h.rows.length) return h.rows.slice(0, 2).map((x) => `${x.label}：${x.value}`).join('，').slice(0, 90);
+	return '已返回查询结果';
+}
+
+/** 物料展示：编码 + 名称同时出现，绝不让客户只看编码猜物料 */
+function skuLabel(item: any): string {
+	const code = item?.sku_code ?? item?.code ?? item?.skuCode;
+	const name = item?.sku_name ?? item?.name ?? item?.skuName;
+	if (code && name && String(code) !== String(name)) return `${code}（${name}）`;
+	return String(code || name || '物料');
+}
+
+/**
+ * 把 AI 回答清洗成客户看得懂的中文结论：
+ * 1) 查询/汇总类：从工具结果确定性生成一句结论（数字逐字照抄，物料带编码+名称）；
+ * 2) 建议/预测类：优先用工具结果里的 summary/reason 与关键字段，转成中文；
+ * 3) 其余含技术字段名/JSON 的兜底文本：抹掉字段名与代码块，保留中文叙述。
+ */
+function humanizeAnswer(text: string, toolCalls: AiToolCall[]): string {
+	const raw = String(text || '').trim();
+	if (!raw) return '（AI 未返回正文，请换个问法重试）';
+
+	// 检测技术字段堆叠 / JSON 原文 / 工具兜底文本
+	const looksTechnical = /工具返回结果|工具：|明细：|^\s*[{[]/.test(raw) || /[a-z][a-z0-9_]{2,}\s*[:：]/.test(raw);
+
+	// 后端对查询类工具已做确定性中文渲染（逐条明细 + 物料编码名称），直接展示原文，
+	// 绝不再用前端"前3条+等"覆盖——那会把用户要的"每种物料"重新变笼统。
+	const allQuery = toolCalls.length > 0 && toolCalls.every(
+		(tc) => tc?.ok && ['query_inventory', 'inventory_summary', 'stock_movements'].includes(String(tc.tool || ''))
+	);
+	if (allQuery && !looksTechnical) return raw;
+
+	// 兜底：仅当后端回答含技术字段堆叠时，才用工具结果生成简洁中文结论
+	const conclusion = conclusionFromTools(toolCalls);
+	if (conclusion) return conclusion;
+	return looksTechnical ? sanitizeText(raw) : raw;
+}
+
+/** 从成功查询的工具结果生成中文结论（物料编码+名称同时展示） */
+function conclusionFromTools(toolCalls: AiToolCall[]): string {
+	const parts: string[] = [];
+	for (const tc of toolCalls || []) {
+		if (!tc?.ok || !tc?.result?.data) continue;
+		const tool = String(tc.tool || '');
+		const data: any = tc.result.data;
+		if (tool === 'inventory_summary' && typeof data === 'object' && !Array.isArray(data)) {
+			const seg: string[] = [];
+			if (data.total_items != null) seg.push(`库存记录 ${data.total_items} 条`);
+			if (data.total_skus != null) seg.push(`涉及物料 ${data.total_skus} 种`);
+			if (data.on_hand_qty != null) seg.push(`账面总量 ${data.on_hand_qty}`);
+			if (data.available_qty != null) seg.push(`可用量 ${data.available_qty}`);
+			if (seg.length) parts.push(`库存汇总：${seg.join('，')}。`);
+		} else if (tool === 'query_inventory' && Array.isArray(data)) {
+			if (!data.length) { parts.push('当前没有查询到库存记录。'); continue; }
+			const rows = data.slice(0, 3).map((it: any) => {
+				const seg: string[] = [skuLabel(it)];
+				if (it?.on_hand_qty != null) seg.push(`账面 ${it.on_hand_qty}`);
+				if (it?.available_qty != null) seg.push(`可用 ${it.available_qty}`);
+				if (it?.unit) seg.push(String(it.unit));
+				return seg.join('，');
+			});
+			parts.push(`共查询到 ${data.length} 条库存记录：${rows.join('；')}${data.length > 3 ? ' 等' : ''}。`);
+		} else if (tool === 'stock_movements' && Array.isArray(data)) {
+			if (!data.length) { parts.push('当前没有查询到库存流水。'); continue; }
+			const rows = data.slice(0, 3).map((it: any) => {
+				const seg: string[] = [skuLabel(it)];
+				if (it?.quantity != null) seg.push(`数量 ${it.quantity}`);
+				if (it?.movement_type) seg.push(String(valueText(it.movement_type)));
+				return seg.join('，');
+			});
+			parts.push(`共查询到 ${data.length} 条库存流水：${rows.join('；')}${data.length > 3 ? ' 等' : ''}。`);
+		}
+	}
+	return parts.join('\n');
+}
+
+/** 抹掉技术字段名、JSON 与代码块，保留中文叙述（最后的兜底） */
+function sanitizeText(raw: string): string {
+	return raw
+		.replace(/```[\s\S]*?```/g, '')
+		.replace(/^[ \t]*[{[][\s\S]*?[}\]][ \t]*$/gm, '')
+		.replace(/[a-z][a-z0-9_]{2,}\s*[:=]\s*/g, '')
+		.replace(/工具返回结果[^\n]*[:：]?/g, '')
+		.replace(/\n{3,}/g, '\n\n')
+		.trim();
+}
+
+type HumanRow = { label: string; value: string; strong?: boolean };
+
+/** 解析 content：可能是 JSON 字符串或对象 */
+function parseContent(c: any): any {
+	if (c === null || c === undefined) return null;
+	if (typeof c === 'string') {
+		try { return JSON.parse(c); } catch { return c; }
+	}
+	return c;
+}
+
+/**
+ * 把 AI 建议内容转成用户看得懂的中文行。
+ * 递归收集 data/suggestions 里的业务字段，跳过工具信封元字段，字段值逐字来自工具结果（不做算术）。
+ */
+function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] } {
+	const parsed = parseContent(content);
+	const rows: HumanRow[] = [];
+	const warnings: string[] = [];
+	if (parsed === null) return { rows, warnings };
+	if (typeof parsed !== 'object') {
+		rows.push({ label: '内容', value: String(parsed) });
+		return { rows, warnings };
+	}
+
+	// 顶层摘要
+	if (parsed.summary) rows.push({ label: '说明', value: String(parsed.summary), strong: true });
+	else if (parsed.reason) rows.push({ label: '原因', value: String(parsed.reason), strong: true });
+	else if (parsed.description) rows.push({ label: '说明', value: String(parsed.description), strong: true });
+	if (parsed.error) rows.push({ label: '执行异常', value: String(parsed.error), strong: true });
+
+	// 收集警告（所有层级）
+	contentNodes(parsed).forEach((n) => {
+		const w = n.warnings;
+		const clean = (x: any) => String(x ?? '').trim()
+			.replace(/^(location_unavailable|location_available|no_location)\s*[:：]\s*/i, '');
+		if (Array.isArray(w)) w.forEach((x: any) => { const s = clean(x); if (s && !warnings.includes(s)) warnings.push(s); });
+		else if (typeof w === 'string' && clean(w) && !warnings.includes(clean(w))) warnings.push(clean(w));
+	});
+
+	// 递归展开业务字段（data/suggestions 节点优先，去重）
+	const seen = new Set<string>();
+	const addRow = (key: string, raw: any, overrideLabel?: string) => {
+		if (SKIP_KEYS.has(key) || key === 'warnings' || key.startsWith('_')) return;
+		// 未登记的技术键一律不直接展示，避免界面出现 value / congestion_factor 这类代码
+		if (!overrideLabel && isTechnicalKey(key)) return;
+		const label = overrideLabel || labelOf(key);
+		const value = displayValue(raw);
+		if (value === '—' || value === '无') return;
+		const sig = `${label}=${value}`;
+		if (seen.has(sig)) return;
+		seen.add(sig);
+		rows.push({ label, value });
+	};
+
+	/** value + unit 结构合并成一条完整中文值，例如“预估耗时：7.5 分钟” */
+	const addMeasure = (key: string, raw: any) => {
+		const val = displayValue(raw.value);
+		const unit = raw.unit ? String(raw.unit).trim() : '';
+		if (val !== '—') addRow(key, `${val}${unit ? ` ${unit}` : ''}`);
+		Object.keys(raw).forEach((k) => {
+			if (k === 'value' || k === 'unit' || SKIP_KEYS.has(k) || !FIELD_LABELS[k]) return;
+			addRow(k, raw[k]);
+		});
+	};
+
+	/** 物料编码+名称合并：避免只显示编码让客户猜物料 */
+	const skuCodeSeen = new Set<string>();
+	const addSkuPair = (node: any) => {
+		const code = pickField(node, 'sku_code', 'skuCode', 'code');
+		const name = pickField(node, 'sku_name', 'skuName', 'item_name', 'product_name');
+		if (code && code !== name && !skuCodeSeen.has(code)) {
+			skuCodeSeen.add(code);
+			rows.push({ label: '物料', value: name ? `${code}（${name}）` : code });
+		}
+	};
+
+	const walk = (node: any, depth: number) => {
+		if (depth > 4 || rows.length > 40) return;
+		if (Array.isArray(node)) {
+			// 对象数组：只展开前 5 项，用序号区分
+			node.slice(0, 5).forEach((item, i) => {
+				if (item && typeof item === 'object' && ('value' in item || 'unit' in item)) {
+					addMeasure(`第${i + 1}项`, item);
+				} else if (item && typeof item === 'object') {
+					addSkuPair(item);
+					Object.keys(item).forEach((k) => addRow(k, item[k]));
+				} else if (item !== null && item !== undefined) {
+					addRow(`第${i + 1}项`, item);
+				}
+			});
+			return;
+		}
+		if (!node || typeof node !== 'object') return;
+		if (depth > 0) addSkuPair(node);
+		Object.keys(node).forEach((k) => {
+			if (SKIP_KEYS.has(k)) return;
+			// 物料名称已并入 addSkuPair，单独行跳过避免重复
+			if (k === 'sku_name' || k === 'skuName' || k === 'item_name' || k === 'product_name') return;
+			const v = node[k];
+			if (v && typeof v === 'object' && !Array.isArray(v) && ('value' in v || 'unit' in v)) {
+				addMeasure(k, v);
+			} else if (v && typeof v === 'object') {
+				// 容器字段（data/suggestions/rows/items 等）继续下钻，不自身展示
+				walk(v, depth + 1);
+			} else {
+				addRow(k, v);
+			}
+		});
+	};
+
+	// 优先 data / suggestions，其次整个对象
+	const body = parsed.data ?? parsed.suggestions;
+	if (body) walk(body, 0);
+	walk(parsed, 0);
+
+	return { rows, warnings };
+}
+
+/** 把审批日志里的 detail（可能是 JSON 字符串）转成人话 */
+function humanizeLogDetail(raw: any): string {
+	if (raw === null || raw === undefined) return '';
+	if (typeof raw !== 'object' && typeof raw !== 'string') return String(raw);
+	let obj: any = raw;
+	if (typeof raw === 'string') {
+		try { obj = JSON.parse(raw); } catch { return raw; }
+	}
+	if (!obj || typeof obj !== 'object') return String(obj);
+	const parts: string[] = [];
+	// 这些字段已在日志顶部单独展示，detail 里跳过避免重复
+	const topShown = new Set([
+		'action', 'event', 'status', 'from_status', 'to_status', 'from', 'to',
+		'actor', 'approver', 'created_at', 'timestamp', 'note', 'reason', 'detail',
+		'suggestion_id', 'log_id', 'recorded_at',
+		// 这些字段在卡片顶部已有中文语义，不再重复；尤其 suggestion_type 曾暴露 suggest_pick_path
+		'suggestion_type', 'execution_type', 'external_id', 'external_no',
+	]);
+	Object.keys(obj).forEach((k) => {
+		if (SKIP_KEYS.has(k) || topShown.has(k) || k.startsWith('_') || isTechnicalKey(k)) return;
+		parts.push(`${labelOf(k)}：${displayValue(obj[k])}`);
+	});
+	return parts.join('；');
+}
+
+/** 审批动作中文标签 */
+function logActionLabel(l: any): string {
+	const a = String(l?.action || l?.event || '').toLowerCase();
+	return ({
+		create: '创建建议', approve: '批准', approved: '批准', reject: '驳回', rejected: '驳回',
+		execute: '执行', executed: '执行', rollback: '回滚', rolled_back: '回滚',
+		trace: '执行留痕', execution_trace: '执行留痕', fail: '执行失败', failed: '执行失败',
+	} as Record<string, string>)[a] || l?.action || l?.event || '操作';
+}
+
+/** 建议内容的中文渲染结果（随 detail 变化） */
+const humanDetail = computed(() => {
+	const d: any = detail.value;
+	if (!d) return { rows: [] as HumanRow[], warnings: [] as string[] };
+	return humanizeContent(d.content ?? d.content_json ?? d);
+});
+
+/** 执行留痕的中文展示（空数据时返回空数组，显示人话提示，不展示空 JSON） */
+const humanTraces = computed(() => {
+	const raw: any = traceData.value;
+	const list: any[] = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+	return list.filter(Boolean).map((t: any) => {
+		const d: any = t.detail && typeof t.detail === 'object' ? t.detail : {};
+		const titleMap: Record<string, string> = {
+			wave_created: '创建波次', wave_issued: '下发拣货任务',
+			location_assigned: '分配库位', reslot_done: '库位优化任务',
+			ai_order_created: '生成执行工单',
+		};
+		const et = String(t.execution_type || '');
+		return {
+			title: titleMap[et] || '执行操作',
+			no: pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '—'),
+			actor: t.actor || t.approver || '—',
+			time: formatTime(t.recorded_at || t.created_at || t.executed_at),
+			extra: pickField(d, 'message', 'waveNo', 'orderNo') || '',
+		};
+	});
+});
+
+/** 全局操作日志：加载所有 AI 执行过的任务（来自审计库） */
+async function loadOperationLog(silent = false) {
+	operationLogLoading.value = true;
+	try {
+		const res: any = await aiApi.allExecutionTraces();
+		const items: any[] = Array.isArray(res?.data?.items) ? res.data.items : [];
+		operationLog.value = items.map((t: any) => {
+			const d: any = t.detail && typeof t.detail === 'object' ? t.detail : {};
+			const et = String(t.execution_type || '');
+			const titleMap: Record<string, string> = {
+				wave_created: '创建波次', wave_issued: '下发拣货任务',
+				location_assigned: '分配库位', reslot_done: '库位优化任务',
+				ai_order_created: '生成执行工单',
+			};
+			return {
+				log_id: t.log_id,
+				title: titleMap[et] || '执行操作',
+				no: pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '—'),
+				suggestionLabel: typeLabel(t.suggestion_type || ''),
+				actor: t.actor || '—',
+				time: formatTime(t.created_at || t.recorded_at),
+				message: pickField(d, 'message', 'waveNo', 'orderNo') || '',
+			};
+		});
+	} catch (e: any) {
+		if (!silent) ElMessage.error(friendlyError(e, '加载操作日志失败'));
+	} finally {
+		operationLogLoading.value = false;
+	}
+}
+
+/** 切到操作日志 tab 时即时加载 */
+function switchToOperations() {
+	activeSideTab.value = 'operations';
+	void loadOperationLog(true);
+}
+
+function formatTime(v: any): string {
+	if (!v) return '—';
+	const d = new Date(v);
+	return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString('zh-CN', { hour12: false });
+}
+
+function statusLabel(s: string): string {
+	return ({ pending: '待审批', approved: '已批准', executed: '已执行', failed: '执行失败', rejected: '已驳回', rolled_back: '已回滚' } as Record<string, string>)[s] || s || '未知';
+}
+
+function typeLabel(s: string): string {
+	return ({ query_inventory: '库存查询', inventory_summary: '库存汇总', detect_anomalies: '异常检测', forecast_demand: '需求预测', forecast_labor: '人力预测', predict_stockout: '缺货预测', predict_fulfillment_risk: '履约风险', predict_maintenance: '设备维护预测', suggest_locations: '货位建议', suggest_pick_path: '拣货路径', suggest_replenishment: '补货建议', suggest_reslot: '库位优化', suggest_transfer: '跨仓调拨', suggest_waves: '波次建议' } as Record<string, string>)[s] || s || 'AI 建议';
+}
+
+function summaryOf(s: AiSuggestion): string {
+	const c: any = s?.content;
+	if (!c) return '暂无摘要';
+	// 摘要一律给人话，绝不返回 JSON 代码（客户看不懂也不关心）
+	const parsed = parseContent(c);
+	if (parsed && typeof parsed === 'object') {
+		if (parsed.summary) return String(parsed.summary).slice(0, 90);
+		if (parsed.reason || parsed.description) return String(parsed.reason || parsed.description).slice(0, 90);
+		if (parsed.error) return `执行异常：${parsed.error}`;
+		const arr = parsed.data ?? parsed.suggestions ?? parsed.rows;
+		if (Array.isArray(arr)) return `${typeLabel(s.suggestion_type)} · ${arr.length} 条结果`;
+		const h = humanizeContent(parsed);
+		if (h.rows.length) return h.rows.slice(0, 2).map((r) => `${r.label}：${r.value}`).join('，').slice(0, 100);
+		return `${typeLabel(s.suggestion_type)} · 已生成建议`;
+	}
+	const text = String(c).trim();
+	if (text.startsWith('{') || text.startsWith('[')) return `${typeLabel(s.suggestion_type)} · 已生成建议`;
+	return text.slice(0, 100);
+}
+
+function paramNames(t: AiToolMeta): string {
+	const props = t?.parameters?.properties;
+	const names = props && typeof props === 'object' ? Object.keys(props) : [];
+	return names.length ? `参数：${names.join(' / ')}` : '无入参';
+}
+
+async function reloadDetail(id: number) {
+	try {
+		const [d, l] = await Promise.all([aiApi.suggestion(id), aiApi.suggestionLog(id)]);
+		const dd: any = d.data as any;
+		detail.value = dd?.suggestion ?? dd;
+		const ll: any = l.data as any;
+		approvalLog.value = Array.isArray(ll?.items) ? ll.items : [];
+	} catch (e: any) {
+		ElMessage.error(friendlyError(e, '加载建议详情失败'));
+	}
+}
+
+async function toggleDetail(row: AiSuggestion) {
+	if (expandedId.value === row.id) {
+		expandedId.value = null;
+		return;
+	}
+	expandedId.value = row.id;
+	detail.value = null;
+	approvalLog.value = [];
+	detailLoading.value = true;
+	try {
+		await reloadDetail(row.id);
+	} finally {
+		detailLoading.value = false;
+	}
+}
+
+function isBusy(id: number): boolean {
+	return busyIds.value.includes(id);
+}
+
+/**
+ * 兼容层：ai.ts 已按线上 8100 服务要求发送 approver/actor，路径也来自统一契约。
+ * 这里保留原生 fetch 兜底，仅用于 axios 版本不一致导致 400/422 时补发必填字段；
+ * 所有路径仍由 aiApi.path.* 提供，不在页面内硬编码。
+ */
+async function postFallback(path: string, body: Record<string, unknown>) {
+	const response = await fetch(`${AI_BASE}${path}`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(body),
+	});
+	let payload: any = null;
+	try {
+		payload = await response.json();
+	} catch {
+		/* 非 JSON 响应忽略 */
+	}
+	if (!response.ok) {
+		const err: any = new Error(payload?.detail || `HTTP ${response.status}`);
+		err.status = response.status;
+		throw err;
+	}
+	return payload;
+}
+
+function needsFallback(e: any): boolean {
+	return e?.response?.status === 422 || e?.response?.status === 400;
+}
+
+function track(id: number, on: boolean) {
+	busyIds.value = on ? [...busyIds.value, id] : busyIds.value.filter((x) => x !== id);
+}
+
+async function approve(row: AiSuggestion) {
+	let note = '';
+	try {
+		const r = await ElMessageBox.prompt('可填写审批备注（可选），确认后将按审计模式执行建议。', `批准建议 #${row.id}`, {
+			confirmButtonText: '确认批准',
+			cancelButtonText: '取消',
+			inputPlaceholder: '例如：同意，按只读审计模式执行',
+			inputType: 'textarea',
+		});
+		note = r.value || '';
+	} catch {
+		return;
+	}
+	track(row.id, true);
+	try {
+		try {
+			await aiApi.approveSuggestion(row.id, APPROVER, note);
+		} catch (e: any) {
+			if (!needsFallback(e)) throw e;
+			await postFallback(aiApi.path.approve(row.id), { approver: APPROVER, note });
+		}
+		ElMessage.success('已批准，执行结果可在建议详情中查看');
+		await loadSuggestions(true);
+		if (expandedId.value === row.id) await reloadDetail(row.id);
+	} catch (e: any) {
+		ElMessage.error(friendlyError(e, '批准建议失败'));
+	} finally {
+		track(row.id, false);
+	}
+}
+
+async function reject(row: AiSuggestion) {
+	let reason = '';
+	try {
+		const r = await ElMessageBox.prompt('请填写驳回原因，驳回后该建议不可再次审批。', `驳回建议 #${row.id}`, {
+			confirmButtonText: '确认驳回',
+			cancelButtonText: '取消',
+			inputPlaceholder: '例如：与当前库存策略冲突',
+			inputType: 'textarea',
+			inputPattern: /\S+/,
+			inputErrorMessage: '请填写驳回原因',
+		});
+		reason = r.value || '';
+	} catch {
+		return;
+	}
+	track(row.id, true);
+	try {
+		try {
+			await aiApi.rejectSuggestion(row.id, reason, APPROVER);
+		} catch (e: any) {
+			if (!needsFallback(e)) throw e;
+			await postFallback(aiApi.path.reject(row.id), { approver: APPROVER, reason });
+		}
+		ElMessage.success('已驳回该建议');
+		await loadSuggestions(true);
+		if (expandedId.value === row.id) await reloadDetail(row.id);
+	} catch (e: any) {
+		ElMessage.error(friendlyError(e, '驳回建议失败'));
+	} finally {
+		track(row.id, false);
+	}
+}
+
+async function rollback(row: AiSuggestion) {
+	try {
+		await ElMessageBox.confirm(`确认回滚建议 #${row.id}？将按执行前快照反向写回业务库。`, '回滚建议', {
+			confirmButtonText: '确认回滚',
+			cancelButtonText: '取消',
+			type: 'warning',
+		});
+	} catch {
+		return;
+	}
+	track(row.id, true);
+	try {
+		try {
+			await aiApi.rollbackSuggestion(row.id, APPROVER);
+		} catch (e: any) {
+			if (!needsFallback(e)) throw e;
+			await postFallback(aiApi.path.rollback(row.id), { actor: APPROVER, note: '测评台回滚' });
+		}
+		ElMessage.success('已回滚');
+		await loadSuggestions(true);
+		if (expandedId.value === row.id) await reloadDetail(row.id);
+	} catch (e: any) {
+		// 状态冲突：后端已是终态（如已回滚/未处于可执行态），前端列表是旧状态。
+		// 主动刷新列表与详情，让用户立即看到真实状态，而不是停在一个点了没反应的旧按钮上。
+		const status = e?.response?.status ?? e?.status;
+		if (status === 409) {
+			await loadSuggestions(true);
+			if (expandedId.value === row.id) await reloadDetail(row.id);
+			// 刷新后取回真实状态，给出明确中文结论
+			const fresh = suggestions.value.find((s) => s.id === row.id);
+			ElMessage.warning(fresh?.status === 'rolled_back'
+				? '该建议此前已回滚，无需重复操作，列表已更新为最新状态'
+				: friendlyError(e, '回滚失败'));
+		} else {
+			ElMessage.error(friendlyError(e, '回滚失败'));
+		}
+	} finally {
+		track(row.id, false);
+	}
+}
+
+// ============================================================================
+// AI 建议 → 真实 WMS 业务库写入（闭环）
+// 真实写库走 /@/utils/request（自动带登录 token）；AI 服务 8100 只出建议与留痕。
+// ============================================================================
+type ExecResult = {
+	externalId: string | number;
+	externalNo: string;
+	executionType: string;
+	detail: Record<string, any>;
+	message: string;
+	warning?: string;
+};
+
+/** 执行前校验发现的可审批对象（当前为待审核出库订单） */
+type PendingApproval = {
+	id: number;
+	label: string;          // 单号/库位等展示标识
+	status?: number;        // 当前状态码
+	statusText?: string;    // 当前状态中文
+	warehouse?: string;
+	reason: string;         // 为什么需要先处理
+	approved?: boolean;     // 本地审批完成标记
+	message?: string;       // 审批结果提示
+};
+type BlockedError = Error & { blocked?: boolean; reasons?: string[]; pending?: PendingApproval[] };
+
+function blocked(reasons: string[], pending?: PendingApproval[]): BlockedError {
+	const e: BlockedError = new Error(reasons.join('；'));
+	e.blocked = true;
+	e.reasons = reasons;
+	e.pending = pending;
+	return e;
+}
+
+function escHtml(v: any): string {
+	return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c] || c);
+}
+
+/** 建议 content 是 AI 工具结果，可能为 {data:[...]} 多层嵌套；做有界展开避免异常数据卡死 */
+function contentNodes(value: any, depth = 0, out: any[] = []): any[] {
+	if (depth > 6 || out.length > 200) return out;
+	if (Array.isArray(value)) {
+		value.slice(0, 100).forEach((v) => contentNodes(v, depth + 1, out));
+		return out;
+	}
+	if (value && typeof value === 'object') {
+		out.push(value);
+		Object.values(value).slice(0, 30).forEach((v) => {
+			if (v && typeof v === 'object') contentNodes(v, depth + 1, out);
+		});
+	}
+	return out;
+}
+
+function pickField(node: any, ...keys: string[]): string {
+	for (const k of keys) {
+		const v = node?.[k];
+		if (v !== undefined && v !== null && String(v).trim()) return String(v).trim();
+	}
+	return '';
+}
+
+/** AI 建议 content 中的业务键：order_numbers（单号字符串数组） */
+function collectOrderNumbers(row: AiSuggestion): string[] {
+	const nums: string[] = [];
+	contentNodes(row?.content).forEach((n) => {
+		const raw = n.order_numbers ?? n.orderNumbers ?? n.order_nos;
+		if (Array.isArray(raw)) raw.forEach((v) => { const s = String(v ?? '').trim(); if (s) nums.push(s); });
+		else if (typeof raw === 'string' && raw.trim()) nums.push(raw.trim());
+	});
+	return Array.from(new Set(nums));
+}
+
+/** 只有建议类工具 + pending/approved 才显示确认执行；查询类不显示 */
+function canShowExecute(row: AiSuggestion): boolean {
+	return (row.status === 'pending' || row.status === 'approved') && SUGGESTION_TYPES.has(row.suggestion_type);
+}
+
+function canShowTrace(row: AiSuggestion): boolean {
+	return SUGGESTION_TYPES.has(row.suggestion_type);
+}
+
+function executionAvailability(row: AiSuggestion): { ok: boolean; reason: string } {
+	const t = row?.suggestion_type || '';
+	if (!SUGGESTION_TYPES.has(t)) return { ok: false, reason: '查询/其它非建议类记录不提供确认执行' };
+	if (t === 'suggest_waves') {
+		return collectOrderNumbers(row).length
+			? { ok: true, reason: '' }
+			: { ok: false, reason: '建议内容未包含 order_numbers，无法解析出库订单' };
+	}
+	const nodes = contentNodes(row?.content);
+	if (t === 'suggest_reslot') {
+		const ok = nodes.some((n) =>
+			pickField(n, 'suggested_location', 'suggestedLocation', 'to_location', 'target_location') &&
+			pickField(n, 'current_location', 'currentLocation', 'from_location', 'source_location'));
+		return ok ? { ok: true, reason: '' } : { ok: false, reason: '缺少 current_location / suggested_location，无法生成移库任务' };
+	}
+	if (t === 'suggest_locations') {
+		const ok = nodes.some((n) =>
+			pickField(n, 'location_code', 'locationCode', 'to_location_code') &&
+			pickField(n, 'container_code', 'containerCode', 'pallet_code', 'palletCode'));
+		return ok ? { ok: true, reason: '' } : { ok: false, reason: '缺少托盘/容器编码（container_code），无法安全生成入库设备任务' };
+	}
+	// 其余 9 类建议统一生成 AI 执行工单，只要建议内容非空即可确认。
+	if (AI_ORDER_META[t]) {
+		return row?.content != null
+			? { ok: true, reason: '' }
+			: { ok: false, reason: '建议内容为空，无法生成执行工单' };
+	}
+	return { ok: false, reason: '该类型未登记执行策略，禁止确认写入' };
+}
+
+function executionMark(id: number): string {
+	const t = executionTraces[id];
+	if (!t) return '';
+	return pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '');
+}
+
+/** Admin.NET 鉴权/业务失败也是 HTTP 200，必须判 body.code */
+function wmsPayload(res: any): any {
+	const body = res?.data !== undefined ? res.data : res;
+	if (body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'code') && body.code !== 200) {
+		const msg = body.message && typeof body.message === 'object' ? JSON.stringify(body.message) : body.message;
+		throw new Error(`WMS 返回 code=${body.code}：${msg || '业务失败'}`);
+	}
+	return body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'result') ? body.result : body;
+}
+
+function wmsErrorText(e: any): string {
+	const d = e?.response?.data;
+	if (d && typeof d === 'object') return String(d.message || d.detail || JSON.stringify(d.errors || '') || e?.message || '未知错误');
+	return String(e?.message || e || '未知错误');
+}
+
+function showBlockedReasons(title: string, reasons: string[]) {
+	void ElMessageBox.alert(reasons.map((r) => `• ${escHtml(r)}`).join('<br/>'), title, {
+		dangerouslyUseHTMLString: true,
+		type: 'error',
+		confirmButtonText: '我知道了',
+	});
+}
+
+/** 出库订单状态码 → 中文 */
+function outboundStatusText(st: number): string {
+	return ({
+		0: '草稿', 1: '待审核', 2: '已审核', 3: '拣货中', 4: '复核中',
+		5: '已出库', 6: '已完成', 7: '已取消', 8: '已作废',
+	} as Record<number, string>)[st] || `状态 ${st}`;
+}
+
+/**
+ * 单号 → 出库订单 id；前置校验已审核(2)、同仓。
+ * 待审核订单不再只是错误文案，而是作为可审批对象随 blocked 抛出，供弹窗内直接审批。
+ */
+async function resolveOrderIds(orderNos: string[]): Promise<{ ids: number[]; orders: any[] }> {
+	const reasons: string[] = [];
+	const pending: PendingApproval[] = [];
+	const ids: number[] = [];
+	const orders: any[] = [];
+	const warehouses = new Set<string>();
+	for (const no of orderNos) {
+		try {
+			const page = wmsPayload(await wmsOutboundOrderApi.getPage({ keyword: no, page: 1, pageSize: 20 }));
+			const items: any[] = Array.isArray(page?.items) ? page.items : [];
+			const hit = items.find((o) => String(o?.orderNo ?? '').trim().toUpperCase() === no.toUpperCase());
+			if (!hit) { reasons.push(`单号 ${no}：未查到出库订单`); continue; }
+			const st = Number(hit.status);
+			if (st !== 2) {
+				const id = Number(hit.id);
+				pending.push({
+					id: Number.isFinite(id) ? id : 0,
+					label: no,
+					status: st,
+					statusText: outboundStatusText(st),
+					warehouse: hit.warehouseName ? String(hit.warehouseName) : (hit.warehouseCode ? String(hit.warehouseCode) : ''),
+					reason: st === 1 ? '该订单尚未审核，审核通过后即可入波' : `当前状态不允许入波（需已审核）`,
+				});
+				reasons.push(`单号 ${no}：当前 ${outboundStatusText(st)}，需先审核`);
+				continue;
+			}
+			const id = Number(hit.id);
+			if (!Number.isFinite(id) || id <= 0) { reasons.push(`单号 ${no}：返回无效订单ID`); continue; }
+			if (!ids.includes(id)) {
+				ids.push(id);
+				orders.push(hit);
+				if (hit.warehouseId != null) warehouses.add(String(hit.warehouseId));
+			}
+		} catch (e: any) {
+			reasons.push(`单号 ${no}：查询失败（${wmsErrorText(e)}）`);
+		}
+	}
+	if (warehouses.size > 1) reasons.push('建议包含多个仓库的订单，WMS 要求同一波次必须同仓，请拆分后执行');
+	if (reasons.length) throw blocked(reasons, pending.length ? pending : undefined);
+	return { ids, orders };
+}
+
+/** 库位编码 → 库位 id（精确匹配，避免误写到相邻库位） */
+async function resolveLocationId(code: string): Promise<number> {
+	const page = wmsPayload(await wmsLocationApi.getPage({ keyword: code, page: 1, pageSize: 20 }));
+	const items: any[] = Array.isArray(page?.items) ? page.items : [];
+	const hit = items.find((l) => String(l?.code ?? '').trim().toUpperCase() === code.toUpperCase());
+	if (!hit) throw blocked([`库位 ${code}：未查到匹配库位`]);
+	const id = Number(hit.id);
+	if (!Number.isFinite(id) || id <= 0) throw blocked([`库位 ${code}：返回无效库位ID`]);
+	return id;
+}
+
+async function executeWave(row: AiSuggestion): Promise<ExecResult> {
+	const orderNumbers = collectOrderNumbers(row);
+	const { ids: orderIds } = await resolveOrderIds(orderNumbers);
+	const name = `AI-${row.id}`;
+	const waveId = Number(wmsPayload(await wmsWaveApi.addWave({ Name: name, OrderIds: orderIds })));
+	if (!Number.isFinite(waveId) || waveId <= 0) throw new Error('波次已提交但未返回有效波次ID，请到波次管理核实后重试');
+	let waveNo = `W${waveId}`;
+	try {
+		const d = wmsPayload(await wmsWaveApi.getDetail(waveId));
+		waveNo = pickField(d, 'orderNo', 'waveNo', 'no') || waveNo;
+	} catch { /* 详情读取失败不影响已创建的波次，回退 W+Id */ }
+
+	let issued = false;
+	let warning = '';
+	if (issueWaveMap[row.id] !== false) {
+		try {
+			wmsPayload(await wmsWaveApi.issue(waveId));
+			issued = true;
+		} catch (e: any) {
+			warning = `波次 ${waveNo} 已创建，但下发拣货任务失败：${wmsErrorText(e)}。请到波次管理手动下发，勿重复点确认执行。`;
+		}
+	}
+	return {
+		externalId: waveId,
+		externalNo: waveNo,
+		executionType: 'wave_created',
+		detail: { suggestionId: row.id, name, orderNumbers, orderIds, waveId, waveNo, issued },
+		message: `已创建波次 ${waveNo}${issued ? '并下发拣货任务' : ''}`,
+		warning,
+	};
+}
+
+async function executeReslot(row: AiSuggestion): Promise<ExecResult> {
+	const nodes = contentNodes(row?.content).filter((n) =>
+		pickField(n, 'suggested_location', 'suggestedLocation', 'to_location', 'target_location') &&
+		pickField(n, 'current_location', 'currentLocation', 'from_location', 'source_location'));
+	if (!nodes.length) throw blocked(['建议内容缺少 current_location / suggested_location']);
+	const tasks: any[] = [];
+	const failed: string[] = [];
+	const seen = new Set<string>();
+	for (const n of nodes.slice(0, 10)) {
+		const from = pickField(n, 'current_location', 'currentLocation', 'from_location', 'source_location');
+		const to = pickField(n, 'suggested_location', 'suggestedLocation', 'to_location', 'target_location');
+		const key = `${from}>${to}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		try {
+			const locationId = await resolveLocationId(from);
+			const targetLocationId = await resolveLocationId(to);
+			const res = wmsPayload(await wmsRack3DApi.createTask({
+				locationId, optType: 'Move', targetLocationId, remark: `AI Copilot 建议 #${row.id} 库位优化`,
+			}));
+			tasks.push({ from, to, taskId: res?.taskId ?? null, taskNo: pickField(res, 'taskNo', 'orderNo') });
+		} catch (e: any) {
+			failed.push(`${from} → ${to}：${e?.blocked ? (e.reasons || []).join('；') : wmsErrorText(e)}`);
+		}
+	}
+	if (!tasks.length) throw blocked(failed.length ? failed : ['未能创建任何移库任务']);
+	const first = tasks[0];
+	return {
+		externalId: first.taskId || first.taskNo || `suggestion-${row.id}`,
+		externalNo: first.taskNo || (first.taskId ? `TASK-${first.taskId}` : `LOCAL-${row.id}`),
+		executionType: 'location_task_created',
+		detail: { suggestionId: row.id, tasks, reason: pickField(nodes[0], 'reason', 'expected_gain') },
+		message: `已生成 ${tasks.length} 个移库设备任务`,
+		warning: failed.length ? `部分库位任务未创建：${failed.join('；')}` : undefined,
+	};
+}
+
+async function executeLocation(row: AiSuggestion): Promise<ExecResult> {
+	const nodes = contentNodes(row?.content).filter((n) =>
+		pickField(n, 'location_code', 'locationCode', 'to_location_code') &&
+		pickField(n, 'container_code', 'containerCode', 'pallet_code', 'palletCode'));
+	if (!nodes.length) throw blocked(['建议内容缺少库位编码或托盘/容器编码']);
+	const tasks: any[] = [];
+	const failed: string[] = [];
+	const seen = new Set<string>();
+	for (const n of nodes.slice(0, 10)) {
+		const code = pickField(n, 'location_code', 'locationCode', 'to_location_code');
+		const containerCode = pickField(n, 'container_code', 'containerCode', 'pallet_code', 'palletCode');
+		const key = `${code}>${containerCode}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		try {
+			const locationId = await resolveLocationId(code);
+			const res = wmsPayload(await wmsRack3DApi.createTask({
+				locationId, optType: 'In', containerCode, remark: `AI Copilot 建议 #${row.id} 货位上架`,
+			}));
+			tasks.push({ location: code, containerCode, taskId: res?.taskId ?? null, taskNo: pickField(res, 'taskNo', 'orderNo') });
+		} catch (e: any) {
+			failed.push(`${code}/${containerCode}：${e?.blocked ? (e.reasons || []).join('；') : wmsErrorText(e)}`);
+		}
+	}
+	if (!tasks.length) throw blocked(failed.length ? failed : ['未能创建任何入库设备任务']);
+	const first = tasks[0];
+	return {
+		externalId: first.taskId || first.taskNo || `suggestion-${row.id}`,
+		externalNo: first.taskNo || (first.taskId ? `TASK-${first.taskId}` : `LOCAL-${row.id}`),
+		executionType: 'location_task_created',
+		detail: { suggestionId: row.id, tasks, skuCode: pickField(nodes[0], 'sku_code', 'skuCode') },
+		message: `已生成 ${tasks.length} 个入库设备任务`,
+		warning: failed.length ? `部分上架任务未创建：${failed.join('；')}` : undefined,
+	};
+}
+
+/** AI 建议 → 业务工单键：优先用建议内容里的业务标识，保证同一建议重复确认幂等 */
+function aiOrderBusinessKey(row: AiSuggestion): string {
+	const nodes = contentNodes(row?.content);
+	const n = nodes[0] || {};
+	const key = pickField(n, 'sku_code', 'skuCode', 'order_no', 'orderNo', 'doc_no', 'docNo', 'device_code', 'deviceCode', 'wave_no', 'waveNo', 'warehouse_code', 'warehouseCode');
+	return key || `suggestion-${row.id}`;
+}
+
+/**
+ * 预测/预警/补货/调拨/异常/维护/路径类建议没有可直接改库存的 API。
+ * 确认后调用后端新增 /api/wmsAiExecution/create 生成真实待处理工单，
+ * 后端 idem_key 唯一保证重复点击不会产生重复工单。
+ */
+async function executeAiOrder(row: AiSuggestion): Promise<ExecResult> {
+	const meta = AI_ORDER_META[row.suggestion_type];
+	if (!meta) throw blocked([`建议类型 ${row.suggestion_type} 未登记执行工单策略`]);
+	const businessKey = aiOrderBusinessKey(row).slice(0, 64);
+	const idemKey = `${row.id}:${meta.executionType}:${businessKey}`.slice(0, 128);
+	const payload = {
+		suggestionId: row.id,
+		suggestionType: row.suggestion_type,
+		executionType: meta.executionType,
+		source: 'ai-copilot',
+		summary: summaryOf(row),
+		content: row.content,
+		confirmedAt: new Date().toISOString(),
+	};
+	const result = wmsPayload(await wmsAiExecutionApi.create({
+		IdemKey: idemKey,
+		SuggestionId: row.id,
+		SuggestionType: row.suggestion_type,
+		ExecutionType: meta.executionType,
+		WarehouseId: Number(row.input_params?.warehouse_id ?? row.input_params?.warehouseId ?? 0) || null,
+		SkuCode: aiOrderBusinessKey(row).slice(0, 64),
+		Qty: null,
+		Payload: payload,
+		CreatedBy: APPROVER,
+		Remark: `AI Copilot 建议 #${row.id} 确认生成${meta.title}`,
+	}));
+	const orderNo = pickField(result, 'orderNo', 'order_no') || `AIE-${row.id}`;
+	return {
+		externalId: pickField(result, 'id') || idemKey,
+		externalNo: orderNo,
+		executionType: meta.executionType,
+		detail: { suggestionId: row.id, orderNo, idemKey, title: meta.title, businessKey, created: true },
+		message: `已创建${meta.title} ${orderNo}（待处理，需业务人员按单执行）`,
+	};
+}
+
+function executeSuggestion(row: AiSuggestion): Promise<ExecResult> {
+	switch (row.suggestion_type) {
+		case 'suggest_waves': return executeWave(row);
+		case 'suggest_reslot': return executeReslot(row);
+		case 'suggest_locations': return executeLocation(row);
+		default: return executeAiOrder(row);
+	}
+}
+
+/** AI 留痕：独立 fetch，不走 ai.ts；端点暂未就绪(404)只记日志，绝不回滚真实执行结果 */
+async function postExecutionTrace(row: AiSuggestion, result: ExecResult): Promise<any | null> {
+	const body = {
+		actor: APPROVER,
+		execution_type: result.executionType,
+		external_id: result.externalId,
+		external_no: result.externalNo,
+		detail: { ...result.detail, message: result.message, warning: result.warning || '', executed_at: new Date().toISOString() },
+	};
+	const send = () => fetch(`${AI_BASE}${aiApi.path.executionTrace(row.id)}`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(body),
+	});
+	try {
+		let response = await send();
+		// 8100 端点只接受 approved/executed；pending 返回 409 时补一次审批再重试（仍不影响真实执行结果）
+		if (response.status === 409 && row.status === 'pending') {
+			try {
+				try {
+					await aiApi.approveSuggestion(row.id, APPROVER, '前端真实写库成功后登记执行留痕');
+				} catch (e: any) {
+					if (!needsFallback(e)) throw e;
+					await postFallback(aiApi.path.approve(row.id), { approver: APPROVER, note: '前端真实写库成功后登记执行留痕' });
+				}
+				response = await send();
+			} catch (e: any) {
+				console.warn('[AI Copilot] 补审批失败，留痕降级为本地记录', row.id, e?.message || e);
+			}
+		}
+		let payload: any = null;
+		try { payload = await response.json(); } catch { /* 非 JSON 响应忽略 */ }
+		if (!response.ok) throw new Error(payload?.detail || `HTTP ${response.status}`);
+		console.info('[AI Copilot] 执行留痕成功', row.id, payload);
+		return payload;
+	} catch (e: any) {
+		console.warn('[AI Copilot] 留痕失败但真实执行已成功', row.id, e?.message || e);
+		return null;
+	}
+}
+
+function saveLocalTrace(row: AiSuggestion, result: ExecResult, remote: any | null) {
+	const trace = {
+		id: row.id,
+		suggestion_id: row.id,
+		actor: APPROVER,
+		execution_type: result.executionType,
+		external_id: result.externalId,
+		external_no: result.externalNo,
+		detail: result.detail,
+		created_at: new Date().toISOString(),
+		source: remote ? 'ai-service' : 'local',
+	};
+	executionTraces[row.id] = trace;
+	try { localStorage.setItem(`${TRACE_KEY_PREFIX}${row.id}`, JSON.stringify(trace)); } catch { /* 隐私模式忽略 */ }
+}
+
+function hydrateTraces() {
+	try {
+		for (let i = 0; i < localStorage.length; i++) {
+			const key = localStorage.key(i);
+			if (!key || !key.startsWith(TRACE_KEY_PREFIX)) continue;
+			const id = Number(key.slice(TRACE_KEY_PREFIX.length));
+			const trace = JSON.parse(localStorage.getItem(key) || 'null');
+			if (Number.isFinite(id) && trace) executionTraces[id] = trace;
+		}
+	} catch { /* 本地缓存不可用不影响主流程 */ }
+}
+
+async function confirmExecute(row: AiSuggestion) {
+	if (isBusy(row.id)) return;
+	const availability = executionAvailability(row);
+	if (!availability.ok) { ElMessage.warning(availability.reason); return; }
+	const orderNos = row.suggestion_type === 'suggest_waves' ? collectOrderNumbers(row) : [];
+	const lines = [
+		`确认执行建议 #${row.id}（${typeLabel(row.suggestion_type)}）？`,
+		'将真实写入 WMS 业务库（新建波次/设备任务/AI执行工单），此操作不可自动撤销。',
+		...(orderNos.length ? [`涉及订单：${orderNos.join('、')}`] : []),
+		...(row.suggestion_type === 'suggest_waves' ? [`同时下发拣货任务：${issueWaveMap[row.id] !== false ? '是' : '否'}`] : []),
+	];
+	try {
+		await ElMessageBox.confirm(lines.map((l, i) => (i === 0 ? `<b>${escHtml(l)}</b>` : escHtml(l))).join('<br/>'), '二次确认 · 真实写入', {
+			dangerouslyUseHTMLString: true,
+			confirmButtonText: '确认执行',
+			cancelButtonText: '取消',
+			type: 'warning',
+			customClass: 'copilot__confirm',
+		});
+	} catch { return; }
+
+	track(row.id, true);
+	try {
+		const result = await executeSuggestion(row);
+		const remote = await postExecutionTrace(row, result);
+		saveLocalTrace(row, result, remote);
+		if (result.warning) ElMessage.warning(result.warning);
+		else ElMessage.success(result.message);
+		await loadSuggestions(true);
+		if (expandedId.value === row.id) await reloadDetail(row.id);
+	} catch (e: any) {
+		if (e?.blocked && Array.isArray(e.reasons)) {
+			// 有待审核对象：打开表单弹窗，在当前流程内查看详情 + 审批 + 重新执行
+			if (Array.isArray(e.pending) && e.pending.length) {
+				openApprovalDialog(row, e.pending, e.reasons);
+			} else {
+				showBlockedReasons('执行前校验未通过', e.reasons);
+			}
+		} else {
+			ElMessage.error(`真实执行失败：${wmsErrorText(e)}`);
+		}
+	} finally {
+		track(row.id, false);
+	}
+}
+
+/** 打开执行前审核弹窗 */
+function openApprovalDialog(row: AiSuggestion, pending: PendingApproval[], reasons: string[]) {
+	approvalRow.value = row;
+	approvalItems.value = pending.map((p) => ({ ...p, approved: false, message: '' }));
+	approvalReasonText.value = reasons.join('；');
+	approvalVisible.value = true;
+}
+
+/** 单条审批：调用真实出库单审核接口（含库存预检），成功后本地标记并提示 */
+async function approvePending(item: PendingApproval) {
+	if (!item.id) { ElMessage.error('该单据缺少有效ID，无法审核'); return; }
+	approvalBusyIds.value = [...approvalBusyIds.value, item.id];
+	try {
+		wmsPayload(await wmsOutboundOrderApi.approve(item.id));
+		item.approved = true;
+		item.status = 2;
+		item.statusText = '已审核';
+		item.message = '审核通过，已具备入波条件';
+		ElMessage.success(`${item.label} 审核通过`);
+	} catch (e: any) {
+		item.message = `审核失败：${wmsErrorText(e)}`;
+		ElMessage.error(item.message);
+	} finally {
+		approvalBusyIds.value = approvalBusyIds.value.filter((x) => x !== item.id);
+	}
+}
+
+/** 待审核项详情：读出库单详情并转成中文行（物料编码+名称） */
+async function viewApprovalDetail(item: PendingApproval) {
+	approvalDetailOrder.value = item;
+	approvalDetailVisible.value = true;
+	approvalDetailLoading.value = true;
+	approvalDetailRows.value = [];
+	try {
+		const d: any = wmsPayload(await wmsOutboundOrderApi.getDetail(item.id));
+		const rows: HumanRow[] = [];
+		const top = (k: string, v: any) => {
+			if (v !== undefined && v !== null && String(v).trim()) rows.push({ label: k, value: String(v) });
+		};
+		top('单据编号', d?.orderNo ?? d?.order_no);
+		top('当前状态', d?.status != null ? outboundStatusText(Number(d.status)) : '');
+		top('仓库', d?.warehouseName ?? d?.warehouseCode);
+		top('计划时间', formatTime(d?.planTime ?? d?.plan_time));
+		top('承运商', d?.carrierCode ?? d?.carrier_code);
+		top('创建时间', formatTime(d?.createTime ?? d?.create_time));
+		const details: any[] = Array.isArray(d?.details) ? d.details : (Array.isArray(d?.items) ? d.items : []);
+		details.slice(0, 12).forEach((line: any, i: number) => {
+			const code = pickField(line, 'sku_code', 'skuCode', 'code');
+			const name = pickField(line, 'sku_name', 'skuName', 'itemName', 'productName');
+			const label = code ? `物料${i + 1}` : `明细${i + 1}`;
+			const val = name ? `${code}（${name}）` : code;
+			if (val) rows.push({ label, value: `${val}，数量 ${pickField(line, 'expect_qty', 'expectQty', 'qty') || '—'}` });
+		});
+		approvalDetailRows.value = rows;
+	} catch (e: any) {
+		approvalDetailRows.value = [{ label: '提示', value: `详情加载失败：${wmsErrorText(e)}` }];
+	} finally {
+		approvalDetailLoading.value = false;
+	}
+}
+
+/** 审核完成后重新执行原建议（不再弹二次确认，避免重复打扰） */
+async function retryAfterApproval() {
+	const unapproved = approvalItems.value.filter((x) => !x.approved);
+	if (unapproved.length) {
+		ElMessage.warning(`还有 ${unapproved.length} 项未审核通过，请先完成审核`);
+		return;
+	}
+	const row = approvalRow.value;
+	if (!row) { approvalVisible.value = false; return; }
+	approvalVisible.value = false;
+	approvalRetrying.value = true;
+	track(row.id, true);
+	try {
+		const result = await executeSuggestion(row);
+		const remote = await postExecutionTrace(row, result);
+		saveLocalTrace(row, result, remote);
+		if (result.warning) ElMessage.warning(result.warning);
+		else ElMessage.success(result.message);
+		await loadSuggestions(true);
+		if (expandedId.value === row.id) await reloadDetail(row.id);
+	} catch (e: any) {
+		if (e?.blocked && Array.isArray(e.pending) && e.pending.length) {
+			openApprovalDialog(row, e.pending, e.reasons);
+		} else if (e?.blocked && Array.isArray(e.reasons)) {
+			showBlockedReasons('执行前校验未通过', e.reasons);
+		} else {
+			ElMessage.error(`真实执行失败：${wmsErrorText(e)}`);
+		}
+	} finally {
+		approvalRetrying.value = false;
+		track(row.id, false);
+	}
+}
+
+async function viewTrace(row: AiSuggestion) {
+	traceSuggestionId.value = row.id;
+	traceVisible.value = true;
+	traceLoading.value = true;
+	traceData.value = executionTraces[row.id] || null;
+	traceError.value = '';
+	try {
+		const response = await fetch(`${AI_BASE}${aiApi.path.executionTrace(row.id)}`);
+		if (response.status === 404) {
+			traceError.value = 'AI 服务尚未提供执行留痕接口（404），当前显示本地执行记录';
+			return;
+		}
+		if (!response.ok) { traceError.value = `加载留痕失败（HTTP ${response.status}），当前显示本地执行记录`; return; }
+		let payload: any = null;
+		try { payload = await response.json(); } catch { /* 忽略非 JSON */ }
+		traceData.value = payload?.trace ?? payload?.items ?? payload ?? executionTraces[row.id] ?? null;
+	} catch {
+		traceError.value = '无法连接 AI 服务（8100），当前显示本地执行记录';
+	} finally {
+		traceLoading.value = false;
+	}
+}
+
+onMounted(() => {
+	void loadHealth(true);
+	void loadSuggestions(true);
+	void loadTools(true);
+	void loadOperationLog(true);
+	healthTimer = window.setInterval(() => void loadHealth(true), 60000);
+	void scrollToBottom();
+	mittBus.on('clearWmsAiConversation', handleClearFromDialog);
+});
+
+onBeforeUnmount(() => {
+	if (healthTimer !== null) window.clearInterval(healthTimer);
+	mittBus.off('clearWmsAiConversation', handleClearFromDialog);
+});
+</script>
+
+<style scoped>
+/* 深蓝黑底 + 青蓝/琥珀强调色，玻璃拟态与克制发光（与 3D 立体库视觉一致） */
+.copilot {
+	--bg: #050a12;
+	--panel: rgba(10, 18, 31, 0.86);
+	--panel-solid: rgba(7, 13, 23, 0.94);
+	--panel-border: rgba(122, 182, 232, 0.14);
+	--panel-border-strong: rgba(97, 215, 255, 0.34);
+	--line: rgba(122, 182, 232, 0.1);
+	--text: #dce8f7;
+	--text-dim: #8397ac;
+	--text-mute: #65788e;
+	--accent: #61d7ff;
+	--accent-2: #4d8dff;
+	--mint: #35e0b0;
+	--warn: #f2b21c;
+	--danger: #ff6b7d;
+	--ok: #3ddc84;
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	min-height: 620px;
+	overflow: hidden;
+	background: radial-gradient(ellipse 80% 55% at 50% -10%, rgba(29, 63, 104, 0.55) 0%, rgba(10, 18, 31, 0.96) 46%, #05080e 100%);
+	color: var(--text);
+	font-family: 'Barlow', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+	-webkit-font-smoothing: antialiased;
+	/* 弹窗模式：高度跟随弹窗，不强制 100vh */
+	&.is-dialog {
+		height: 100%;
+		min-height: 0;
+		border-radius: 12px;
+	}
+}
+
+.copilot :deep(.el-button) {
+	border-radius: 7px;
+	font-weight: 500;
+	transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+.copilot :deep(.el-button:not(.is-disabled):not(.is-loading):hover) {
+	transform: translateY(-1px);
+}
+.copilot :deep(.el-input__wrapper) {
+	background: rgba(4, 10, 19, 0.55);
+	box-shadow: 0 0 0 1px rgba(122, 182, 232, 0.16) inset;
+	transition: box-shadow 0.18s ease, background 0.18s ease;
+}
+.copilot :deep(.el-input__wrapper:hover) {
+	background: rgba(6, 14, 26, 0.72);
+	box-shadow: 0 0 0 1px rgba(97, 215, 255, 0.32) inset;
+}
+.copilot :deep(.el-input__wrapper.is-focus) {
+	background: rgba(6, 14, 26, 0.82);
+	box-shadow: 0 0 0 1px rgba(97, 215, 255, 0.55) inset, 0 0 0 3px rgba(97, 215, 255, 0.08);
+}
+.copilot :deep(.el-input__inner) {
+	color: var(--text);
+}
+.copilot :deep(.el-input__inner::placeholder) {
+	color: var(--text-mute);
+}
+.copilot :deep(.el-select__wrapper) {
+	background: rgba(8, 16, 28, 0.9);
+	box-shadow: 0 0 0 1px rgba(122, 182, 232, 0.18) inset;
+}
+.copilot :deep(.el-select__placeholder),
+.copilot :deep(.el-select__selected-item) {
+	color: var(--text);
+}
+.copilot :deep(.el-button--primary) {
+	background: linear-gradient(135deg, #1a8fc7, #3aa7ff);
+	border-color: rgba(97, 215, 255, 0.6);
+	color: #04121a;
+	font-weight: 600;
+	box-shadow: 0 4px 16px rgba(97, 215, 255, 0.24);
+}
+.copilot :deep(.el-button--primary:hover) {
+	background: linear-gradient(135deg, #38b4e8, #69c5ff);
+}
+
+/* 顶栏 */
+.copilot__bar {
+	position: relative;
+	z-index: 5;
+	height: 62px;
+	flex: 0 0 62px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 0 20px;
+	background: linear-gradient(180deg, rgba(9, 17, 30, 0.94), rgba(8, 15, 26, 0.78));
+	border-bottom: 1px solid rgba(122, 182, 232, 0.1);
+	backdrop-filter: blur(16px) saturate(140%);
+	flex-wrap: wrap;
+}
+.copilot__bar::after {
+	content: '';
+	position: absolute;
+	left: 16px;
+	right: 16px;
+	bottom: 0;
+	height: 1px;
+	background: linear-gradient(90deg, transparent, rgba(97, 215, 255, 0.55) 18%, rgba(77, 141, 255, 0.35) 55%, rgba(242, 178, 28, 0.28) 82%, transparent);
+	pointer-events: none;
+}
+.copilot__brand {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-width: 0;
+}
+.copilot__logo {
+	position: relative;
+	overflow: hidden;
+	width: 38px;
+	height: 38px;
+	flex: 0 0 38px;
+	display: grid;
+	place-items: center;
+	border-radius: 10px;
+	font-weight: 800;
+	font-size: 13px;
+	letter-spacing: 0.6px;
+	color: #04121a;
+	background: linear-gradient(140deg, #8ce9ff, #3aa7ff 70%);
+	box-shadow: 0 0 20px rgba(97, 215, 255, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.copilot__logo::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(135deg, rgba(255, 255, 255, 0.35), transparent 45%);
+	pointer-events: none;
+}
+.copilot__brand-text {
+	display: flex;
+	flex-direction: column;
+	line-height: 1.25;
+	min-width: 0;
+}
+.copilot__brand-text strong {
+	font-size: 15px;
+	letter-spacing: 0.4px;
+	color: #eaf4ff;
+}
+.copilot__brand-text small {
+	font-size: 11px;
+	color: var(--text-dim);
+	letter-spacing: 0.4px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.copilot__stats {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.copilot__chip {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	height: 28px;
+	padding: 0 11px;
+	border-radius: 20px;
+	font-size: 11.5px;
+	color: var(--text-dim);
+	background: rgba(97, 215, 255, 0.06);
+	border: 1px solid rgba(97, 215, 255, 0.14);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+	white-space: nowrap;
+}
+.copilot__chip[data-state='online'] .copilot__dot {
+	color: var(--ok);
+}
+.copilot__chip[data-state='degraded'] .copilot__dot {
+	color: var(--warn);
+}
+.copilot__dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	color: var(--danger);
+	background: currentColor;
+	box-shadow: 0 0 8px currentColor;
+}
+.copilot__num {
+	background: none;
+	box-shadow: none;
+	width: auto;
+	height: auto;
+	color: var(--accent);
+	font-weight: 700;
+	font-size: 12px;
+	font-style: normal;
+	text-shadow: 0 0 12px rgba(97, 215, 255, 0.38);
+	font-variant-numeric: tabular-nums;
+}
+.copilot__num.is-ok {
+	color: var(--mint);
+	text-shadow: 0 0 12px rgba(53, 224, 176, 0.34);
+}
+.copilot__num.is-warn {
+	color: var(--warn);
+	text-shadow: 0 0 12px rgba(242, 178, 28, 0.34);
+}
+
+/* 主体 */
+.copilot__body {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	gap: 16px;
+	padding: 16px;
+}
+.copilot__chat {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	border-radius: 12px;
+	background: linear-gradient(180deg, rgba(12, 21, 36, 0.86), rgba(7, 13, 24, 0.88));
+	border: 1px solid var(--panel-border);
+	box-shadow: 0 22px 50px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+	backdrop-filter: blur(16px) saturate(140%);
+	overflow: hidden;
+}
+.copilot__chat-head {
+	height: 50px;
+	flex: 0 0 50px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 0 16px;
+	border-bottom: 1px solid var(--line);
+}
+/* 弹窗模式：所有顶部操作统一收进外层标题栏，内层不再保留第二行工具条 */
+.copilot.is-dialog .copilot__chat-head {
+	display: none;
+}
+.copilot__chat-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.copilot__title-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--accent);
+	box-shadow: 0 0 10px var(--accent);
+}
+.copilot__chat-title strong {
+	font-size: 13px;
+	letter-spacing: 0.5px;
+	color: #eaf4ff;
+}
+.copilot__chat-sub {
+	font-size: 11px;
+	color: var(--text-mute);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.copilot__chat-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 0 0 auto;
+}
+.copilot__mode-pill {
+	padding: 3px 9px;
+	border-radius: 999px;
+	font-size: 10.5px;
+	color: #f7cf80;
+	background: rgba(242, 178, 28, 0.1);
+	border: 1px solid rgba(242, 178, 28, 0.3);
+}
+
+/* 消息列表 */
+.copilot__messages {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 18px 20px 8px;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(97, 215, 255, 0.24) transparent;
+	/* 科技感：网格 + 中心辉光，避免大片死黑 */
+	background-image:
+		radial-gradient(ellipse 60% 45% at 50% 30%, rgba(77, 141, 255, 0.10) 0%, transparent 72%),
+		linear-gradient(rgba(97, 215, 255, 0.035) 1px, transparent 1px),
+		linear-gradient(90deg, rgba(97, 215, 255, 0.035) 1px, transparent 1px);
+	background-size: 100% 100%, 36px 36px, 36px 36px;
+}
+.copilot__messages::-webkit-scrollbar,
+.copilot__side-body::-webkit-scrollbar,
+.copilot__raw::-webkit-scrollbar {
+	width: 6px;
+	height: 6px;
+}
+.copilot__messages::-webkit-scrollbar-track,
+.copilot__side-body::-webkit-scrollbar-track,
+.copilot__raw::-webkit-scrollbar-track {
+	background: transparent;
+}
+.copilot__messages::-webkit-scrollbar-thumb,
+.copilot__side-body::-webkit-scrollbar-thumb,
+.copilot__raw::-webkit-scrollbar-thumb {
+	background: rgba(97, 215, 255, 0.2);
+	border-radius: 999px;
+}
+.copilot__messages::-webkit-scrollbar-thumb:hover,
+.copilot__side-body::-webkit-scrollbar-thumb:hover,
+.copilot__raw::-webkit-scrollbar-thumb:hover {
+	background: rgba(97, 215, 255, 0.42);
+}
+.copilot__row {
+	display: flex;
+	gap: 10px;
+	margin-bottom: 18px;
+	align-items: flex-start;
+}
+.copilot__row.is-user {
+	flex-direction: row-reverse;
+}
+.copilot__avatar {
+	width: 30px;
+	height: 30px;
+	flex: 0 0 30px;
+	display: grid;
+	place-items: center;
+	border-radius: 9px;
+	font-size: 11px;
+	font-weight: 700;
+	color: #04121a;
+	background: linear-gradient(140deg, #8ce9ff, #3aa7ff 70%);
+	box-shadow: 0 0 14px rgba(97, 215, 255, 0.25);
+}
+.copilot__row.is-user .copilot__avatar {
+	background: linear-gradient(140deg, #ffd37a, #f2b21c 75%);
+	box-shadow: 0 0 14px rgba(242, 178, 28, 0.25);
+}
+.copilot__bubble {
+	max-width: min(820px, 86%);
+	min-width: 0;
+	padding: 11px 14px;
+	border-radius: 11px;
+	background: rgba(13, 24, 39, 0.82);
+	border: 1px solid rgba(122, 182, 232, 0.14);
+	box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+.copilot__row.is-user .copilot__bubble {
+	background: rgba(242, 178, 28, 0.08);
+	border-color: rgba(242, 178, 28, 0.22);
+}
+.copilot__meta {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 6px;
+	font-size: 10.5px;
+	color: var(--text-mute);
+}
+.copilot__meta b {
+	color: #a9c1e0;
+	font-size: 11px;
+}
+.copilot__mode {
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: rgba(97, 215, 255, 0.08);
+	border: 1px solid rgba(97, 215, 255, 0.16);
+	color: #9edcff;
+}
+.copilot__text {
+	white-space: pre-wrap;
+	word-break: break-word;
+	line-height: 1.75;
+	font-size: 13px;
+	color: var(--text);
+}
+.copilot__text.is-error {
+	color: #ff93a0;
+}
+.copilot__thinking {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	margin-top: 8px;
+	font-size: 11px;
+	color: var(--accent);
+}
+.copilot__thinking i {
+	width: 4px;
+	height: 4px;
+	border-radius: 50%;
+	background: var(--accent);
+	box-shadow: 0 0 8px var(--accent);
+	animation: copilot-pulse 1.1s infinite ease-in-out;
+}
+.copilot__thinking i:nth-child(2) {
+	animation-delay: 0.15s;
+}
+.copilot__thinking i:nth-child(3) {
+	animation-delay: 0.3s;
+	margin-right: 5px;
+}
+@keyframes copilot-pulse {
+	0%, 100% { opacity: 0.25; transform: translateY(0); }
+	50% { opacity: 1; transform: translateY(-2px); }
+}
+.copilot__tools {
+	margin-top: 10px;
+	padding-top: 9px;
+	border-top: 1px dashed rgba(122, 182, 232, 0.16);
+}
+.copilot__tools-title {
+	margin-bottom: 7px;
+	font-size: 10.5px;
+	letter-spacing: 1px;
+	color: var(--text-dim);
+}
+.copilot__tool {
+	margin-bottom: 6px;
+	border-radius: 7px;
+	background: rgba(4, 10, 19, 0.55);
+	border: 1px solid rgba(122, 182, 232, 0.12);
+	overflow: hidden;
+}
+.copilot__tool-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 7px 10px;
+	cursor: pointer;
+	transition: background 0.18s ease;
+}
+.copilot__tool-head:hover {
+	background: rgba(97, 215, 255, 0.06);
+}
+.copilot__tool-icon {
+	color: var(--accent);
+	font-size: 12px;
+}
+.copilot__tool-name {
+	font-size: 11.5px;
+	color: #cfe8ff;
+	white-space: nowrap;
+}
+.copilot__tool-flag {
+	flex: 0 0 auto;
+	font-size: 10px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: rgba(61, 220, 132, 0.12);
+	color: #6ce0a0;
+	border: 1px solid rgba(61, 220, 132, 0.3);
+}
+.copilot__tool-flag[data-ok='false'] {
+	background: rgba(255, 107, 125, 0.12);
+	color: #ff93a0;
+	border-color: rgba(255, 107, 125, 0.34);
+}
+.copilot__tool-sum {
+	flex: 1;
+	min-width: 0;
+	font-size: 10.5px;
+	color: var(--text-dim);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.copilot__tool-caret {
+	flex: 0 0 auto;
+	font-size: 10px;
+	color: var(--accent);
+}
+.copilot__raw {
+	margin: 0;
+	padding: 10px 12px;
+	max-height: 240px;
+	overflow: auto;
+	font-size: 10.5px;
+	line-height: 1.6;
+	color: #9fc7e8;
+	background: rgba(2, 7, 14, 0.88);
+	border-top: 1px solid rgba(122, 182, 232, 0.12);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+/* 输入区 */
+.copilot__composer {
+	flex: 0 0 auto;
+	padding: 10px 16px 14px;
+	border-top: 1px solid var(--line);
+	background: rgba(8, 15, 27, 0.62);
+}
+.copilot__quick {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	flex-wrap: wrap;
+	margin-bottom: 9px;
+}
+.copilot__quick-label {
+	font-size: 10.5px;
+	letter-spacing: 1px;
+	color: var(--text-mute);
+}
+.copilot__quick-chip {
+	padding: 5px 12px;
+	border-radius: 999px;
+	font-size: 11px;
+	color: #bcd6ef;
+	background: linear-gradient(180deg, rgba(97, 215, 255, 0.12), rgba(77, 141, 255, 0.06));
+	border: 1px solid rgba(97, 215, 255, 0.22);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+	cursor: pointer;
+	transition: all 0.18s ease;
+}
+.copilot__quick-chip:hover:not(:disabled) {
+	color: #dff3ff;
+	border-color: rgba(97, 215, 255, 0.5);
+	box-shadow: 0 0 12px rgba(97, 215, 255, 0.16);
+	transform: translateY(-1px);
+}
+.copilot__quick-chip:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.copilot__input-box {
+	position: relative;
+	border-radius: 12px;
+	background: linear-gradient(180deg, rgba(7, 17, 31, 0.78), rgba(4, 10, 19, 0.62));
+	border: 1px solid rgba(97, 215, 255, 0.18);
+	padding: 9px 12px 10px;
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.24);
+}
+.copilot__input-box::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 12px;
+	bottom: 12px;
+	width: 2px;
+	border-radius: 2px;
+	background: linear-gradient(180deg, transparent, var(--accent), transparent);
+	box-shadow: 0 0 10px rgba(97, 215, 255, 0.55);
+}
+.copilot__input-box:focus-within {
+	border-color: rgba(97, 215, 255, 0.62);
+	box-shadow: 0 0 0 3px rgba(97, 215, 255, 0.1), 0 0 24px rgba(97, 215, 255, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.copilot__input-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-bottom: 6px;
+}
+.copilot__input-head span {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: 0.8px;
+	color: #9fe9ff;
+}
+.copilot__input-head i {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--accent);
+	box-shadow: 0 0 10px var(--accent);
+}
+.copilot__input-head em {
+	font-style: normal;
+	font-size: 9.5px;
+	color: var(--text-mute);
+}
+.copilot :deep(.el-textarea__inner) {
+	min-height: 58px;
+	padding: 10px 12px;
+	border-radius: 9px;
+	background: linear-gradient(180deg, rgba(8, 18, 32, 0.94), rgba(5, 12, 22, 0.94));
+	box-shadow: 0 0 0 1px rgba(122, 182, 232, 0.16) inset;
+	color: #e8f5ff;
+	font-size: 12.5px;
+	line-height: 1.65;
+	transition: box-shadow 0.18s ease, background 0.18s ease;
+}
+.copilot :deep(.el-textarea__inner::placeholder) {
+	color: rgba(138, 165, 190, 0.72);
+}
+.copilot :deep(.el-textarea__inner:focus) {
+	background: linear-gradient(180deg, rgba(9, 22, 39, 0.98), rgba(6, 15, 27, 0.98));
+	box-shadow: 0 0 0 1px rgba(97, 215, 255, 0.55) inset, 0 0 0 3px rgba(97, 215, 255, 0.08);
+}
+.copilot__composer-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-top: 8px;
+}
+.copilot__composer-foot span {
+	font-size: 10.5px;
+	color: var(--text-mute);
+}
+.copilot__composer-foot :deep(.el-button--primary) {
+	height: 34px;
+	padding: 0 24px;
+	border-radius: 9px;
+	letter-spacing: 2px;
+	box-shadow: 0 0 0 1px rgba(97, 215, 255, 0.28) inset, 0 6px 22px rgba(97, 215, 255, 0.28);
+}
+.copilot__composer-foot :deep(.el-button--primary:not(.is-disabled):hover) {
+	box-shadow: 0 0 0 1px rgba(97, 215, 255, 0.5) inset, 0 8px 28px rgba(97, 215, 255, 0.4);
+}
+
+/* 侧栏 */
+.copilot__side {
+	width: 372px;
+	flex: 0 0 372px;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	border-radius: 12px;
+	overflow: hidden;
+	background: linear-gradient(180deg, rgba(12, 21, 36, 0.92), rgba(7, 13, 24, 0.9));
+	border: 1px solid rgba(97, 215, 255, 0.16);
+	box-shadow: 0 22px 50px rgba(0, 0, 0, 0.5), 0 0 24px rgba(97, 215, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+	backdrop-filter: blur(16px) saturate(140%);
+}
+.copilot__tabs {
+	display: flex;
+	flex: 0 0 44px;
+	height: 44px;
+	border-bottom: 1px solid var(--line);
+}
+.copilot__tabs button {
+	flex: 1;
+	position: relative;
+	background: transparent;
+	border: 0;
+	color: var(--text-dim);
+	font-size: 12px;
+	cursor: pointer;
+	transition: color 0.18s ease, background 0.18s ease;
+}
+.copilot__tabs button:hover {
+	color: #dff3ff;
+	background: rgba(97, 215, 255, 0.04);
+}
+.copilot__tabs button.is-active {
+	color: var(--accent);
+}
+.copilot__tabs button.is-active::after {
+	content: '';
+	position: absolute;
+	left: 18px;
+	right: 18px;
+	bottom: 0;
+	height: 2px;
+	border-radius: 2px;
+	background: var(--accent);
+	box-shadow: 0 0 10px var(--accent);
+}
+.copilot__tabs .copilot__tab-static {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	position: relative;
+	color: var(--accent);
+	font-size: 12.5px;
+	font-weight: 600;
+	letter-spacing: 0.5px;
+}
+.copilot__tabs .copilot__tab-static::after {
+	content: '';
+	position: absolute;
+	left: 18px;
+	right: 18px;
+	bottom: 0;
+	height: 2px;
+	border-radius: 2px;
+	background: var(--accent);
+	box-shadow: 0 0 10px var(--accent);
+}
+.copilot__tabs em {
+	font-style: normal;
+	font-size: 10px;
+	padding: 1px 5px;
+	margin-left: 5px;
+	border-radius: 999px;
+	background: rgba(97, 215, 255, 0.12);
+}
+.copilot__side-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 12px;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(97, 215, 255, 0.24) transparent;
+}
+.copilot__side-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 10px;
+}
+.copilot__toolbar-count {
+	flex: 1;
+	font-size: 10.5px;
+	color: var(--text-dim);
+}
+.copilot__empty {
+	padding: 22px 10px;
+	text-align: center;
+	font-size: 11.5px;
+	color: var(--text-mute);
+	line-height: 1.8;
+}
+.copilot__empty small {
+	display: block;
+	font-size: 10.5px;
+	color: var(--text-mute);
+}
+.copilot__suggestion {
+	margin-bottom: 9px;
+	border-radius: 9px;
+	overflow: hidden;
+	background: rgba(4, 10, 19, 0.5);
+	border: 1px solid rgba(122, 182, 232, 0.12);
+	transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.copilot__suggestion:hover {
+	border-color: rgba(97, 215, 255, 0.3);
+}
+.copilot__suggestion.is-open {
+	border-color: rgba(97, 215, 255, 0.42);
+	box-shadow: 0 0 18px rgba(97, 215, 255, 0.08);
+}
+.copilot__suggestion-head {
+	padding: 10px 11px 4px;
+	cursor: pointer;
+}
+.copilot__suggestion-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+}
+.copilot__suggestion-top b {
+	font-size: 11.5px;
+	color: #d6e9ff;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.copilot__status {
+	flex: 0 0 auto;
+	padding: 2px 7px;
+	border-radius: 999px;
+	font-size: 10px;
+	background: rgba(122, 182, 232, 0.1);
+	color: #a9c1e0;
+	border: 1px solid rgba(122, 182, 232, 0.22);
+}
+.copilot__status[data-status='pending'] {
+	background: rgba(242, 178, 28, 0.12);
+	color: #f7cf80;
+	border-color: rgba(242, 178, 28, 0.34);
+}
+.copilot__status[data-status='executed'],
+.copilot__status[data-status='approved'] {
+	background: rgba(61, 220, 132, 0.12);
+	color: #6ce0a0;
+	border-color: rgba(61, 220, 132, 0.32);
+}
+.copilot__status[data-status='failed'],
+.copilot__status[data-status='rejected'] {
+	background: rgba(255, 107, 125, 0.12);
+	color: #ff93a0;
+	border-color: rgba(255, 107, 125, 0.32);
+}
+.copilot__executed-mark {
+	flex: 0 1 auto;
+	min-width: 0;
+	padding: 2px 7px;
+	border-radius: 999px;
+	font-size: 10px;
+	color: #6ce0a0;
+	background: rgba(53, 224, 176, 0.1);
+	border: 1px solid rgba(53, 224, 176, 0.3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.copilot__suggestion-sum {
+	margin: 6px 0;
+	font-size: 11px;
+	line-height: 1.6;
+	color: var(--text-dim);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+.copilot__suggestion-meta {
+	display: flex;
+	justify-content: space-between;
+	font-size: 10px;
+	color: var(--text-mute);
+}
+.copilot__suggestion-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 5px 6px;
+	padding: 4px 11px 9px;
+}
+.copilot__suggestion-actions .el-button {
+	margin: 0;
+	white-space: nowrap;
+}
+.copilot__final {
+	font-size: 10px;
+	color: var(--text-mute);
+}
+.copilot__execute-check {
+	--el-checkbox-font-size: 10px;
+	white-space: nowrap;
+}
+.copilot__execute-check :deep(.el-checkbox__label) {
+	font-size: 10px;
+	color: var(--text-dim);
+	padding-left: 4px;
+}
+.copilot__trace-error {
+	margin-bottom: 8px;
+	padding: 8px 10px;
+	border-radius: 7px;
+	font-size: 11px;
+	line-height: 1.6;
+	color: #f7cf80;
+	background: rgba(242, 178, 28, 0.08);
+	border: 1px solid rgba(242, 178, 28, 0.24);
+}
+.copilot__trace-empty {
+	padding: 26px 12px;
+	text-align: center;
+	line-height: 1.8;
+}
+.copilot__trace-empty small {
+	display: block;
+	color: var(--text-mute);
+}
+/* 操作日志卡片 */
+.copilot__op-card {
+	padding: 9px 11px;
+	margin-bottom: 8px;
+	border-radius: 8px;
+	background: rgba(97, 215, 255, 0.04);
+	border: 1px solid rgba(97, 215, 255, 0.14);
+}
+.copilot__op-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	padding-bottom: 5px;
+	margin-bottom: 5px;
+	border-bottom: 1px dashed rgba(122, 182, 232, 0.14);
+}
+.copilot__op-top b { font-size: 11.5px; color: #cfe8ff; }
+.copilot__op-ok {
+	font-size: 9.5px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	color: #6ce0a0;
+	background: rgba(61, 220, 132, 0.1);
+	white-space: nowrap;
+}
+.copilot__op-line {
+	display: flex;
+	gap: 8px;
+	padding: 2px 0;
+	font-size: 10.5px;
+}
+.copilot__op-line span { flex: 0 0 52px; color: var(--text-mute); }
+.copilot__op-line em { flex: 1; font-style: normal; color: #dce8f7; word-break: break-word; }
+.copilot__trace-card {
+	max-width: 460px;
+	margin: 0 auto 10px;
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: rgba(97, 215, 255, 0.04);
+	border: 1px solid rgba(97, 215, 255, 0.16);
+}
+.copilot__trace-card-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding-bottom: 6px;
+	margin-bottom: 6px;
+	border-bottom: 1px dashed rgba(122, 182, 232, 0.14);
+}
+.copilot__trace-card-top b { font-size: 12px; color: #cfe8ff; }
+.copilot__trace-ok {
+	font-size: 10px;
+	padding: 1px 7px;
+	border-radius: 999px;
+	color: #6ce0a0;
+	background: rgba(61, 220, 132, 0.1);
+	border: 1px solid rgba(61, 220, 132, 0.28);
+}
+.copilot__trace-line {
+	display: flex;
+	gap: 10px;
+	padding: 3px 0;
+	font-size: 11px;
+}
+.copilot__trace-line span { flex: 0 0 60px; color: var(--text-mute); }
+.copilot__trace-line em { flex: 1; font-style: normal; color: #dce8f7; word-break: break-word; }
+/* 弹窗 append-to-body：需用 :global 命中 teleport 后的根节点 */
+:global(.copilot__trace-dialog) {
+	background: linear-gradient(180deg, rgba(12, 21, 36, 0.97), rgba(7, 13, 24, 0.97));
+	border: 1px solid rgba(97, 215, 255, 0.28);
+	box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 22px rgba(97, 215, 255, 0.1);
+}
+:global(.copilot__trace-dialog .el-dialog__title),
+:global(.copilot__confirm .el-message-box__title) {
+	color: #eaf4ff;
+}
+:global(.copilot__trace-dialog .el-dialog__body) {
+	color: #ffffff;
+}
+:global(.copilot__trace-dialog .copilot__empty),
+:global(.copilot__trace-dialog .copilot__empty small) {
+	color: #ffffff;
+}
+:global(.copilot__trace-dialog .copilot__empty small) {
+	opacity: 0.78;
+}
+:global(.copilot__trace-dialog .copilot__trace-card-top b),
+:global(.copilot__trace-dialog .copilot__trace-line em) {
+	color: #ffffff;
+}
+:global(.copilot__trace-dialog .copilot__trace-line span) {
+	color: rgba(255, 255, 255, 0.72);
+}
+:global(.copilot__confirm) {
+	background: linear-gradient(180deg, rgba(12, 21, 36, 0.97), rgba(7, 13, 24, 0.97));
+	border: 1px solid rgba(242, 178, 28, 0.34);
+}
+:global(.copilot__confirm .el-message-box__message) {
+	color: #dce8f7;
+	line-height: 1.9;
+	font-size: 12.5px;
+}
+/* 工具调用折叠成一行极简提示 */
+.copilot__tools-min {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 8px;
+	font-size: 10px;
+	color: var(--text-mute);
+}
+.copilot__tools-min i {
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--mint);
+	box-shadow: 0 0 8px var(--mint);
+}
+/* 执行前审核弹窗（teleport 到 body，用 :global 命中） */
+:global(.copilot__approval-dialog),
+:global(.copilot__approval-detail-dialog) {
+	background: linear-gradient(180deg, rgba(12, 21, 36, 0.98), rgba(7, 13, 24, 0.98));
+	border: 1px solid rgba(97, 215, 255, 0.3);
+	box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 24px rgba(97, 215, 255, 0.12);
+}
+:global(.copilot__approval-dialog .el-dialog__title),
+:global(.copilot__approval-detail-dialog .el-dialog__title) { color: #eaf4ff; }
+:global(.copilot__approval-dialog .el-dialog__body),
+:global(.copilot__approval-detail-dialog .el-dialog__body) { color: #e8f3ff; padding-top: 6px; }
+:global(.copilot__approval-dialog .el-dialog__footer) { padding-top: 4px; }
+.copilot__approval-intro {
+	display: flex;
+	gap: 11px;
+	align-items: flex-start;
+	padding: 11px 13px;
+	margin-bottom: 12px;
+	border-radius: 9px;
+	background: rgba(242, 178, 28, 0.08);
+	border: 1px solid rgba(242, 178, 28, 0.26);
+}
+.copilot__approval-intro > i {
+	flex: 0 0 8px;
+	width: 8px;
+	height: 8px;
+	margin-top: 6px;
+	border-radius: 50%;
+	background: #f2b21c;
+	box-shadow: 0 0 10px #f2b21c;
+}
+.copilot__approval-intro strong,
+.copilot__approval-intro span { display: block; font-style: normal; }
+.copilot__approval-intro strong { font-size: 12.5px; color: #f7cf80; margin-bottom: 3px; }
+.copilot__approval-intro span { font-size: 11px; color: #cbb894; line-height: 1.6; }
+.copilot__approval-reasons {
+	padding: 8px 11px;
+	margin-bottom: 10px;
+	border-radius: 7px;
+	font-size: 10.5px;
+	line-height: 1.7;
+	color: #e6b7bd;
+	background: rgba(255, 107, 125, 0.07);
+	border: 1px solid rgba(255, 107, 125, 0.18);
+}
+.copilot__approval-list { display: flex; flex-direction: column; gap: 8px; }
+.copilot__approval-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 12px;
+	border-radius: 9px;
+	background: rgba(97, 215, 255, 0.04);
+	border: 1px solid rgba(97, 215, 255, 0.14);
+}
+.copilot__approval-item-main { min-width: 0; }
+.copilot__approval-item-top { display: flex; align-items: center; gap: 8px; }
+.copilot__approval-item-top b { font-size: 12.5px; color: #dceeff; }
+.copilot__approval-status {
+	font-size: 9.5px;
+	padding: 1px 7px;
+	border-radius: 999px;
+	color: #f7cf80;
+	background: rgba(242, 178, 28, 0.12);
+	border: 1px solid rgba(242, 178, 28, 0.3);
+	white-space: nowrap;
+}
+.copilot__approval-status[data-ok='true'] { color: #6ce0a0; background: rgba(61, 220, 132, 0.12); border-color: rgba(61, 220, 132, 0.3); }
+.copilot__approval-item-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 10.5px; color: var(--text-mute); }
+.copilot__approval-item-msg { margin-top: 4px; font-size: 10px; color: #8fe9ff; }
+.copilot__approval-item-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.copilot__approval-item-actions .el-button { margin: 0; }
+.copilot__detail {
+	padding: 8px 11px 11px;
+	border-top: 1px dashed rgba(122, 182, 232, 0.14);
+}
+.copilot__detail-title {
+	display: flex;
+	justify-content: space-between;
+	font-size: 10.5px;
+	letter-spacing: 0.6px;
+	color: #9fb4cb;
+	margin: 6px 0;
+}
+.copilot__detail .copilot__raw {
+	max-height: 190px;
+}
+.copilot__human {
+	border: 1px solid rgba(122, 182, 232, 0.12);
+	border-radius: 7px;
+	overflow: hidden;
+}
+.copilot__human-row {
+	display: flex;
+	gap: 8px;
+	align-items: flex-start;
+	padding: 5px 8px;
+	font-size: 10.5px;
+	line-height: 1.5;
+	&:nth-child(odd) { background: rgba(97, 215, 255, 0.03); }
+	&.is-strong .copilot__human-value { color: #8fe9ff; font-weight: 600; }
+}
+.copilot__human-label {
+	flex: 0 0 88px;
+	color: #89a4bd;
+	white-space: nowrap;
+}
+.copilot__human-value {
+	flex: 1;
+	color: #e2efff;
+	word-break: break-word;
+	line-height: 1.65;
+}
+.copilot__human-warn {
+	margin-top: 6px;
+	padding: 6px 8px;
+	border-radius: 6px;
+	background: rgba(245, 173, 24, 0.08);
+	border: 1px solid rgba(245, 173, 24, 0.2);
+	color: #f5c26b;
+	font-size: 10px;
+	line-height: 1.6;
+}
+.copilot__raw-toggle {
+	margin: 6px 0 2px;
+	font-size: 10px;
+	color: #6d9fc4;
+	cursor: pointer;
+	user-select: none;
+	&:hover { color: #8fe9ff; }
+}
+.copilot__log {
+	padding: 7px 8px;
+	margin-bottom: 6px;
+	border-radius: 6px;
+	background: rgba(97, 215, 255, 0.04);
+	border: 1px solid rgba(97, 215, 255, 0.1);
+}
+.copilot__log-top {
+	display: flex;
+	justify-content: space-between;
+	gap: 6px;
+	font-size: 10.5px;
+	color: #cfe8ff;
+}
+.copilot__log-meta,
+.copilot__log small {
+	display: block;
+	margin-top: 3px;
+	font-size: 10px;
+	color: var(--text-mute);
+}
+.copilot__tool-card {
+	padding: 9px 10px;
+	margin-bottom: 8px;
+	border-radius: 8px;
+	background: rgba(4, 10, 19, 0.5);
+	border: 1px solid rgba(122, 182, 232, 0.12);
+}
+.copilot__tool-card-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+}
+.copilot__tool-card-top b {
+	font-size: 11.5px;
+	color: #cfe8ff;
+}
+.copilot__readonly {
+	font-size: 9.5px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: rgba(61, 220, 132, 0.1);
+	color: #6ce0a0;
+	border: 1px solid rgba(61, 220, 132, 0.28);
+}
+.copilot__readonly[data-ro='false'] {
+	background: rgba(242, 178, 28, 0.12);
+	color: #f7cf80;
+	border-color: rgba(242, 178, 28, 0.32);
+}
+.copilot__tool-card p {
+	margin: 5px 0;
+	font-size: 10.5px;
+	line-height: 1.6;
+	color: var(--text-dim);
+}
+.copilot__tool-params {
+	font-size: 9.5px;
+	color: var(--text-mute);
+	word-break: break-all;
+}
+
+@media (max-width: 1180px) {
+	.copilot__side {
+		width: 290px;
+		flex-basis: 290px;
+	}
+	.copilot__bubble {
+		max-width: 90%;
+	}
+}
+@media (max-width: 900px) {
+	.copilot__body {
+		flex-direction: column;
+	}
+	.copilot__side {
+		width: 100%;
+		flex: 0 0 38%;
+	}
+	.copilot__chat {
+		flex: 1;
+	}
+}
+@media (max-width: 640px) {
+	.copilot__bar {
+		height: auto;
+		flex: 0 0 auto;
+		padding: 10px 12px;
+	}
+	.copilot__stats {
+		width: 100%;
+	}
+	.copilot__body {
+		padding: 8px;
+		gap: 8px;
+	}
+	.copilot__messages {
+		padding: 12px 10px 6px;
+	}
+	.copilot__bubble {
+		max-width: 94%;
+	}
+	.copilot__chat-sub {
+		display: none;
+	}
+}
+</style>

@@ -1,0 +1,144 @@
+"""假 WMS 后端：仅用于 C/D 项隔离链路验证，写入 wms_ai_test.mock_write_probe。
+
+这不是真实 WMS 后端，也不代表真实接口可用。
+"""
+from __future__ import annotations
+
+import os
+import sys
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pymysql
+import uvicorn
+from fastapi import FastAPI, Request
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app.audit.config import ExecutionConfig  # noqa: E402
+from app.config import BASE_DIR, load_dotenv  # noqa: E402
+
+load_dotenv()
+TEST_DATABASE = "wms_ai_test"
+PROBE_TABLE = "mock_write_probe"
+CONFIG = ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.yaml")
+
+
+def _root_kwargs(database: str | None) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "host": os.environ["DB_HOST"],
+        "port": int(os.environ["DB_PORT"]),
+        "user": os.environ["DB_ROOT_USER"],
+        "password": os.environ["DB_ROOT_PASSWORD"],
+        "charset": "utf8mb4",
+        "autocommit": True,
+    }
+    if database:
+        kwargs["database"] = database
+    return kwargs
+
+
+def init_db() -> None:
+    connection = pymysql.connect(**_root_kwargs(None))
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"CREATE DATABASE IF NOT EXISTS `{TEST_DATABASE}` DEFAULT CHARSET utf8mb4"
+            )
+            cursor.execute(f"USE `{TEST_DATABASE}`")
+            cursor.execute(
+                f"""CREATE TABLE IF NOT EXISTS `{PROBE_TABLE}` (
+                    `id` BIGINT NOT NULL AUTO_INCREMENT,
+                    `suggestion_id` BIGINT NOT NULL,
+                    `suggestion_type` VARCHAR(64) NOT NULL,
+                    `content_json` TEXT NULL,
+                    `approved_by` VARCHAR(128) NULL,
+                    `status` VARCHAR(32) DEFAULT 'PROBE',
+                    `remark` VARCHAR(255) NULL,
+                    `created_at` DATETIME(6) NOT NULL,
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uk_suggestion` (`suggestion_id`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"""
+            )
+    finally:
+        connection.close()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="Mock WMS Backend (test only)", lifespan=lifespan)
+
+
+@app.get("/health")
+async def health() -> dict[str, Any]:
+    return {"ok": True, "service": "mock-wms-backend", "database": TEST_DATABASE}
+
+
+async def _write_probe(request: Request) -> dict[str, Any]:
+    payload = await request.json()
+    suggestion_id = int(payload.get("suggestion_id") or 0)
+    import json
+
+    connection = pymysql.connect(**_root_kwargs(TEST_DATABASE))
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""INSERT IGNORE INTO `{PROBE_TABLE}`
+                    (`suggestion_id`, `suggestion_type`, `content_json`, `approved_by`, `created_at`)
+                    VALUES (%s,%s,%s,%s,%s)""",
+                (
+                    suggestion_id,
+                    str(payload.get("suggestion_type") or ""),
+                    json.dumps(payload.get("content") or {}, ensure_ascii=False),
+                    str(payload.get("approved_by") or ""),
+                    datetime.now(),
+                ),
+            )
+    finally:
+        connection.close()
+    # 与 Admin.NET 业务接口保持一致：成功由 body.code=200 判定，HTTP 200 不足以证明成功。
+    return {
+        "code": 200,
+        "message": "ok",
+        "result": {
+            "ok": True,
+            "suggestion_id": suggestion_id,
+            "business_key": f"MOCK-{suggestion_id}",
+            "message": "mock write ok",
+        },
+    }
+
+
+# 兼容两类验证：
+#   1) execution.test_api.yaml 的历史 mock 路径（隔离链路验证用）
+#   2) execution.yaml 经统一契约展开后的真实路径（便于 dry_run/precheck 对照）
+_MOCK_CONFIGS = [
+    ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.yaml"),
+    ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.test_api.yaml"),
+]
+_registered_paths: set[str] = set()
+for _config_index, _config in enumerate(_MOCK_CONFIGS):
+    for _suggestion_type in (_config.raw.get("api", {}).get("endpoints") or {}):
+        # 端点可能是 dict（contract_ref 展开后含 path/http_method/body_template），
+        # 统一走 api_endpoint() 取真实 path，兼容旧的字符串写法。
+        path = _config.api_endpoint(_suggestion_type)
+        if not path or path == "/" or path in _registered_paths:
+            continue
+        _registered_paths.add(path)
+        app.add_api_route(
+            path,
+            _write_probe,
+            methods=["POST"],
+            name=f"mock_{_config_index}_{_suggestion_type}",
+        )
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=5599)

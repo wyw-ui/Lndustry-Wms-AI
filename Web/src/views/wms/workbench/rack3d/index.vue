@@ -417,6 +417,112 @@
 				</div>
 			</div>
 		</el-dialog>
+
+		<!-- AI 助手浮窗：纯 Vue DOM 覆盖层，不创建 three.js 对象、不监听画布事件 -->
+		<div class="rack3d-ai">
+			<!-- 收起态：右下角圆形悬浮按钮（小绿点 = 8100 服务在线） -->
+			<button
+				v-if="!aiOpen"
+				type="button"
+				class="rack3d-ai-fab"
+				:class="{ 'rack3d-ai-fab--offline': !aiOnline }"
+				:title="aiOnline ? 'AI 助手（在线）：查库存 / 问异常 / 要建议' : 'AI 助手（服务离线）'"
+				@click="openAiPanel"
+			>
+				<img class="rack3d-ai-fab-icon" :src="aiRobotUrl" alt="AI 助手" />
+				<i class="rack3d-ai-fab-dot"></i>
+			</button>
+
+			<!-- 展开态：标题栏 + 场景联动快捷提问 + 消息区 + 输入区 -->
+			<div v-else ref="aiPanelRef" class="rack3d-ai-panel" :style="aiPanelStyle">
+				<div class="rack3d-ai-head" @mousedown="onAiDragStart">
+					<div class="rack3d-ai-title">
+						<span class="rack3d-ai-title-mark">✦</span>
+						<span>AI 助手</span>
+						<span class="rack3d-ai-status" :class="aiOnline ? 'is-online' : 'is-offline'">
+							{{ aiOnline ? '在线' : '离线' }}
+						</span>
+					</div>
+					<div class="rack3d-ai-actions">
+						<button type="button" class="rack3d-ai-icon-btn" title="最小化" @click="closeAiPanel()">−</button>
+						<button type="button" class="rack3d-ai-icon-btn" title="关闭并清空对话" @click="closeAiPanel(true)">×</button>
+					</div>
+				</div>
+
+				<div class="rack3d-ai-chips">
+					<button
+						v-for="q in aiQuickQuestions"
+						:key="q.key"
+						type="button"
+						class="rack3d-ai-chip"
+						:disabled="aiSending"
+						:title="q.question"
+						@click="sendAiQuestion(q.key)"
+					>
+						{{ q.label }}
+					</button>
+				</div>
+
+				<div ref="aiMessagesRef" class="rack3d-ai-msgs">
+					<div v-if="!aiMessages.length" class="rack3d-ai-empty">
+						<div class="rack3d-ai-empty-icon">✦</div>
+						<div>问库存、问异常、要货位或波次建议</div>
+							<div class="rack3d-ai-empty-sub">场景信息仅在本地展示，不拼入问题，避免 LLM 误当仓库编码</div>
+					</div>
+					<div
+						v-for="(m, i) in aiMessages"
+						:key="`${i}-${m.role}`"
+						class="rack3d-ai-msg"
+						:class="[`rack3d-ai-msg--${m.role}`, { 'rack3d-ai-msg--error': m.error }]"
+					>
+						<div class="rack3d-ai-bubble">
+							<template v-if="m.role === 'assistant'">
+								<div v-for="(line, li) in m.lines" :key="li" class="rack3d-ai-line">{{ line }}</div>
+								<div v-if="m.toolCalls.length" class="rack3d-ai-tools">
+									<button type="button" class="rack3d-ai-tools-toggle" @click="m.toolsOpen = !m.toolsOpen">
+										<span class="rack3d-ai-tools-caret">{{ m.toolsOpen ? '▾' : '▸' }}</span>
+										工具调用 {{ m.toolCalls.length }} 项
+									</button>
+									<div v-if="m.toolsOpen" class="rack3d-ai-tool-list">
+										<div
+											v-for="(tc, ti) in m.toolCalls"
+											:key="ti"
+											class="rack3d-ai-tool"
+											:class="tc.ok ? 'is-ok' : 'is-bad'"
+										>
+											<span class="rack3d-ai-tool-name">{{ tc.tool }}</span>
+											<span class="rack3d-ai-tool-state">{{ tc.ok ? 'ok' : (tc.error || '失败') }}</span>
+										</div>
+									</div>
+								</div>
+							</template>
+							<template v-else>
+								<div class="rack3d-ai-line">{{ m.text }}</div>
+								<div v-if="m.context" class="rack3d-ai-msg-context">{{ m.context }}</div>
+							</template>
+						</div>
+					</div>
+					<div v-if="aiSending" class="rack3d-ai-msg rack3d-ai-msg--assistant">
+						<div class="rack3d-ai-bubble rack3d-ai-bubble--typing">
+							<i></i><i></i><i></i><span>正在思考…</span>
+						</div>
+					</div>
+				</div>
+
+				<form class="rack3d-ai-input" @submit.prevent="sendAiInput">
+					<input
+						v-model="aiInput"
+						class="rack3d-ai-input-text"
+						type="text"
+						:disabled="aiSending"
+						placeholder="问库存 / 问异常 / 要建议…"
+					/>
+					<button class="rack3d-ai-send" type="submit" :disabled="aiSending || !aiInput.trim()">
+						{{ aiSending ? '…' : '发送' }}
+					</button>
+				</form>
+			</div>
+		</div>
 	</div>
 </template>
 
@@ -460,10 +566,12 @@
 // 【实时同步】每 3 秒轮询匿名快照 /api/wmsBoard3D/state，只合并任务与库位占位；
 //   有待定/执行中任务时自动播放设备动作动画，并打印对应模式的执行日志。
 // ============================================================================
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { wmsBoard3DApi, wmsRack3DApi, wmsContainerApi, wmsTaskApi } from '/@/api/wms';
+import aiApi from '/@/api/wms/ai';
+import aiRobotUrl from '/@/assets/ai-robot-neon.svg';
 import { RackScene } from './threeScene';
 import type { ViewMode } from './threeScene';
 import type { PalletStyle } from './instanceLayers';
@@ -1799,9 +1907,10 @@ async function runDemoInOut(direction: 'In' | 'Out', cell: Board3DCell): Promise
 			task.loadLevel = pallet.level;
 			task.hasCargo = pallet.level > 0;
 			task.containerType = pallet.style?.type;
-			task.containerLong = pallet.style?.long;
-			task.containerWide = pallet.style?.wide;
-			task.containerHeight = pallet.style?.height;
+			// Board3DTask 的尺寸字段约定用 undefined 表示缺失（回退默认尺寸），不接受 null
+			task.containerLong = pallet.style?.long ?? undefined;
+			task.containerWide = pallet.style?.wide ?? undefined;
+			task.containerHeight = pallet.style?.height ?? undefined;
 		} else {
 			inboundInfo.value = null;
 		}
@@ -2315,24 +2424,207 @@ async function copyPublicLink(): Promise<void> {
 		ElMessage.info(url);
 	}
 }
+
+// ============================================================================
+// AI 助手浮窗（增量叠加）：纯 Vue DOM，不创建 three.js 对象、不订阅画布事件，
+// 因此不参与 3D 渲染、拾取与动画循环。快捷提问会把当前仓库名/仓库ID/选中库位
+// 拼进请求文本，实现「边看立体库边问」的场景联动。
+// ============================================================================
+interface AiToolCallView {
+	tool: string;
+	ok: boolean;
+	error?: string | null;
+}
+interface AiMessageView {
+	role: 'user' | 'assistant';
+	text: string;
+	lines: string[];
+	toolCalls: AiToolCallView[];
+	toolsOpen: boolean;
+	context?: string;
+	error?: boolean;
+}
+
+const aiOpen = ref(false);
+const aiOnline = ref(false);
+const aiSending = ref(false);
+const aiInput = ref('');
+const aiMessages = ref<AiMessageView[]>([]);
+const aiPanelRef = ref<HTMLElement>();
+const aiMessagesRef = ref<HTMLElement>();
+const aiPanelOffset = ref<{ x: number; y: number } | null>(null);
+let aiDragCleanup: (() => void) | null = null;
+
+const aiQuickQuestions: { key: string; label: string; question: string }[] = [
+	{ key: 'stock', label: '当前仓库库存数量', question: '当前仓库库存数量是多少？' },
+	{ key: 'abnormal', label: '最近库存异常', question: '最近有哪些库存异常？' },
+	{ key: 'location', label: '货位优化建议', question: '给我货位优化建议' },
+	{ key: 'wave', label: '波次组合建议', question: '给我波次组合建议' },
+];
+
+/** 面板位置：默认右下角，拖拽后改用 left/top 绝对定位 */
+const aiPanelStyle = computed(() => {
+	const p = aiPanelOffset.value;
+	return p ? { left: `${p.x}px`, top: `${p.y}px`, right: 'auto', bottom: 'auto' } : {};
+});
+
+/** 从页面现有响应式变量取场景上下文：仓库名 / 仓库ID / 当前选中库位 */
+// 【设计说明】不再向 LLM 拼场景上下文：实测 3B 会把"仓库1"/库位号误当 warehouse_code
+// 过滤条件查出全 0（真实仓库 code 是 ck1）。仓库信息仅在消息旁注里给人看。
+
+async function checkAiHealth(): Promise<void> {
+	try {
+		const res: any = await aiApi.health();
+		aiOnline.value = (res?.status ?? 200) < 400;
+	} catch {
+		aiOnline.value = false;
+	}
+}
+
+function openAiPanel(): void {
+	aiOpen.value = true;
+	if (!aiOnline.value) void checkAiHealth();
+}
+
+/** minimize=true 时同时清空对话；两者都只把面板收起，不改变 3D 视角与选中库位 */
+function closeAiPanel(clear = false): void {
+	aiOpen.value = false;
+	aiDragCleanup?.();
+	aiDragCleanup = null;
+	if (clear) aiMessages.value = [];
+}
+
+function pushAiMessage(msg: AiMessageView): void {
+	aiMessages.value.push(msg);
+	if (aiMessages.value.length > 40) aiMessages.value.shift();
+	void nextTick(() => {
+		const el = aiMessagesRef.value;
+		if (el) el.scrollTop = el.scrollHeight;
+	});
+}
+
+/** displayText 是气泡里看到的文本，payloadText 是真正发给 AI 的文本（含场景上下文） */
+async function sendAiMessage(displayText: string, payloadText = displayText, context?: string): Promise<void> {
+	if (aiSending.value || !displayText.trim()) return;
+	aiSending.value = true;
+	pushAiMessage({ role: 'user', text: displayText.trim(), lines: [], toolCalls: [], toolsOpen: false, context });
+	aiInput.value = '';
+	try {
+		// 离线时先快速复检，避免用户干等 chat 的 240s 超时
+		if (!aiOnline.value) await checkAiHealth();
+		if (!aiOnline.value) throw new Error('AI 服务当前离线');
+		const res: any = await aiApi.chat(payloadText.trim());
+		const data: any = respData(res) ?? {};
+		const answer = String(data.answer ?? '').trim() || '暂无回答';
+		// 后端 /chat 的 tool_calls 结构是 {name, arguments, result:{ok,error,data}}，
+		// 成功标记在 result.ok 而不是顶层 ok；读错字段会把成功调用显示成 unknown+失败。
+		const calls: AiToolCallView[] = Array.isArray(data.tool_calls)
+			? data.tool_calls.map((t: any) => ({
+					tool: String(t?.name ?? t?.result?.tool ?? t?.tool ?? 'unknown'),
+					ok: Boolean(t?.result?.ok ?? t?.ok),
+					error: t?.result?.error ?? t?.error ?? null,
+				}))
+			: [];
+		pushAiMessage({
+			role: 'assistant',
+			text: answer,
+			lines: answer.split(/\r?\n/).filter((line) => line.trim()),
+			toolCalls: calls,
+			toolsOpen: false,
+		});
+	} catch (e: any) {
+		aiOnline.value = false;
+		pushAiMessage({
+			role: 'assistant',
+			text: '',
+			lines: [
+				`AI 服务暂时不可用：${e?.message || '连接失败'}`,
+				'请确认 8100 端口的 AI 服务已启动，重新展开助手后会再次检测。',
+			],
+			toolCalls: [],
+			toolsOpen: false,
+			error: true,
+		});
+	} finally {
+		aiSending.value = false;
+	}
+}
+
+/** 手动输入：同样带上场景上下文，让 AI 知道当前在看哪个仓库 */
+// 【不要给 LLM 拼场景上下文】实测 3B 模型会把"仓库名/库位号"误当 warehouse_code
+// 过滤条件（如把"仓库1"、库位"A-01-01"当编码），查出全 0。场景信息只在 UI 上
+// 作为旁注给人看（context 参数），请求正文一律只发用户的纯问题。
+function sendAiInput(): void {
+	const text = aiInput.value.trim();
+	if (!text) return;
+	void sendAiMessage(text, text, '当前仓库：' + (warehouseName.value || '未知'));
+}
+
+/** 快捷 chip：气泡显示干净问题，请求也只发纯问题，旁注给人看当前仓库 */
+function sendAiQuestion(key: string): void {
+	const q = aiQuickQuestions.find((item) => item.key === key);
+	if (!q) return;
+	void sendAiMessage(
+		q.question,
+		q.question,
+		'当前仓库：' + (warehouseName.value || '未知')
+	);
+}
+
+/** 标题栏拖拽：mousemove/mouseup 挂在 window，松手/卸载即移除；不监听 3D 画布 */
+function onAiDragStart(e: MouseEvent): void {
+	if ((e.target as HTMLElement)?.closest('button')) return;
+	const panel = aiPanelRef.value;
+	const root = panel?.closest('.rack3d') as HTMLElement | null;
+	if (!panel || !root) return;
+	e.preventDefault();
+	const rect = panel.getBoundingClientRect();
+	const rootRect = root.getBoundingClientRect();
+	const startX = e.clientX;
+	const startY = e.clientY;
+	const base = aiPanelOffset.value ?? { x: rect.left - rootRect.left, y: rect.top - rootRect.top };
+	aiPanelOffset.value = base;
+	const onMove = (ev: MouseEvent) => {
+		aiPanelOffset.value = {
+			x: Math.max(8, Math.min(rootRect.width - rect.width - 8, base.x + ev.clientX - startX)),
+			y: Math.max(8, Math.min(rootRect.height - rect.height - 8, base.y + ev.clientY - startY)),
+		};
+	};
+	const onUp = () => {
+		window.removeEventListener('mousemove', onMove);
+		window.removeEventListener('mouseup', onUp);
+		aiDragCleanup = null;
+	};
+	aiDragCleanup = onUp;
+	window.addEventListener('mousemove', onMove);
+	window.addEventListener('mouseup', onUp);
+}
+
+onMounted(() => void checkAiHealth());
+onBeforeUnmount(() => aiDragCleanup?.());
 </script>
 
 
 <style scoped>
 /* ============================================================================
-   深色科技风：配色与布局参考「WMS 立体库调度演示」示例页面
-   （顶部状态 chips / 悬浮玻璃面板 / 底部视角+进度胶囊 / 发光图例）
+   深色科技风：深蓝黑底 + 青蓝/琥珀强调色，玻璃拟态面板与克制发光。
+   仅调整视觉，保留全部 class、布局结构与响应式规则。
    ============================================================================ */
 .rack3d {
-	--bg: #070b12;
-	--panel: rgba(12, 20, 32, 0.86);
-	--panel-border: rgba(90, 160, 255, 0.16);
-	--text: #dbe7f5;
-	--text-dim: #7d90a8;
-	--accent: #35e0c8;
+	--bg: #050a12;
+	--panel: rgba(10, 18, 31, 0.86);
+	--panel-solid: rgba(7, 13, 23, 0.94);
+	--panel-border: rgba(122, 182, 232, 0.14);
+	--panel-border-strong: rgba(97, 215, 255, 0.34);
+	--line: rgba(122, 182, 232, 0.1);
+	--text: #dce8f7;
+	--text-dim: #8397ac;
+	--text-mute: #65788e;
+	--accent: #61d7ff;
 	--accent-2: #4d8dff;
-	--warn: #ffb648;
-	--danger: #ff5a6e;
+	--mint: #35e0b0;
+	--warn: #f2b21c;
+	--danger: #ff6b7d;
 	--cache: #b06bff;
 	--ok: #3ddc84;
 	position: relative;
@@ -2341,15 +2633,90 @@ async function copyPublicLink(): Promise<void> {
 	height: calc(100vh - 110px);
 	min-height: 620px;
 	overflow: hidden;
-	border-radius: 10px;
-	background: radial-gradient(ellipse at 50% 0%, #16233a 0%, #0a1018 45%, #05080d 100%);
+	border-radius: 12px;
+	background: radial-gradient(ellipse 80% 55% at 50% -10%, rgba(29, 63, 104, 0.55) 0%, rgba(10, 18, 31, 0.96) 46%, #05080e 100%);
 	color: var(--text);
 	font-family: 'Barlow', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
 	-webkit-font-smoothing: antialiased;
+	box-shadow: 0 24px 70px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(255, 255, 255, 0.02);
 }
 .rack3d--public {
 	height: 100vh;
 	border-radius: 0;
+}
+
+/* ---- Element Plus 基础控件：统一到深色玻璃语境 ---- */
+.rack3d :deep(.el-button) {
+	border-radius: 7px;
+	font-weight: 500;
+	transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+.rack3d :deep(.el-button:not(.is-disabled):not(.is-loading):hover) {
+	transform: translateY(-1px);
+}
+.rack3d :deep(.el-button.is-text) {
+	border-radius: 5px;
+}
+.rack3d :deep(.el-button.is-text:hover) {
+	transform: none;
+}
+.rack3d :deep(.el-input__wrapper),
+.rack3d :deep(.el-select__wrapper) {
+	min-height: 30px;
+	background: rgba(4, 10, 19, 0.55);
+	box-shadow: 0 0 0 1px rgba(122, 182, 232, 0.16) inset;
+	transition: box-shadow 0.18s ease, background 0.18s ease;
+}
+.rack3d :deep(.el-input__wrapper:hover),
+.rack3d :deep(.el-select__wrapper:hover) {
+	background: rgba(6, 14, 26, 0.72);
+	box-shadow: 0 0 0 1px rgba(97, 215, 255, 0.32) inset;
+}
+.rack3d :deep(.el-input__wrapper.is-focus),
+.rack3d :deep(.el-select__wrapper.is-focused) {
+	background: rgba(6, 14, 26, 0.82);
+	box-shadow: 0 0 0 1px rgba(97, 215, 255, 0.55) inset, 0 0 0 3px rgba(97, 215, 255, 0.08);
+}
+.rack3d :deep(.el-input__inner),
+.rack3d :deep(.el-select__placeholder) {
+	color: var(--text);
+}
+.rack3d :deep(.el-input__inner::placeholder),
+.rack3d :deep(.el-select__placeholder.is-transparent) {
+	color: var(--text-mute);
+}
+.rack3d :deep(.el-switch) {
+	--el-switch-on-color: var(--mint);
+	--el-switch-off-color: #3a4a60;
+}
+.rack3d :deep(.el-switch__core) {
+	box-shadow: 0 0 10px rgba(53, 224, 176, 0.22);
+}
+.rack3d :deep(.el-tag) {
+	height: 20px;
+	padding: 0 7px;
+	border-radius: 999px;
+	font-size: 10.5px;
+}
+.rack3d :deep(.el-tag--success) {
+	--el-tag-bg-color: rgba(61, 220, 132, 0.12);
+	--el-tag-border-color: rgba(61, 220, 132, 0.32);
+	--el-tag-text-color: #6ce0a0;
+}
+.rack3d :deep(.el-tag--warning) {
+	--el-tag-bg-color: rgba(242, 178, 28, 0.12);
+	--el-tag-border-color: rgba(242, 178, 28, 0.34);
+	--el-tag-text-color: #f7cf80;
+}
+.rack3d :deep(.el-tag--danger) {
+	--el-tag-bg-color: rgba(255, 107, 125, 0.12);
+	--el-tag-border-color: rgba(255, 107, 125, 0.34);
+	--el-tag-text-color: #ff93a0;
+}
+.rack3d :deep(.el-tag--info) {
+	--el-tag-bg-color: rgba(122, 182, 232, 0.1);
+	--el-tag-border-color: rgba(122, 182, 232, 0.26);
+	--el-tag-text-color: #a9c1e0;
 }
 
 /* ---- 顶栏 ---- */
@@ -2363,10 +2730,20 @@ async function copyPublicLink(): Promise<void> {
 	justify-content: space-between;
 	gap: 12px;
 	padding: 0 18px;
-	background: linear-gradient(180deg, rgba(8, 14, 24, 0.94), rgba(8, 14, 24, 0.35));
-	border-bottom: 1px solid rgba(90, 160, 255, 0.12);
-	backdrop-filter: blur(8px);
+	background: linear-gradient(180deg, rgba(9, 17, 30, 0.94), rgba(8, 15, 26, 0.78));
+	border-bottom: 1px solid rgba(122, 182, 232, 0.1);
+	backdrop-filter: blur(16px) saturate(140%);
 	flex-wrap: wrap;
+}
+.rack3d__bar::after {
+	content: '';
+	position: absolute;
+	left: 16px;
+	right: 16px;
+	bottom: 0;
+	height: 1px;
+	background: linear-gradient(90deg, transparent, rgba(97, 215, 255, 0.55) 18%, rgba(77, 141, 255, 0.35) 55%, rgba(242, 178, 28, 0.28) 82%, transparent);
+	pointer-events: none;
 }
 .rack3d__brand {
 	display: flex;
@@ -2375,18 +2752,27 @@ async function copyPublicLink(): Promise<void> {
 	min-width: 0;
 }
 .rack3d__logo {
+	position: relative;
+	overflow: hidden;
 	width: 38px;
 	height: 38px;
 	flex: 0 0 38px;
 	display: grid;
 	place-items: center;
-	border-radius: 9px;
+	border-radius: 10px;
 	font-weight: 800;
 	font-size: 13px;
-	letter-spacing: 0.5px;
+	letter-spacing: 0.6px;
 	color: #04121a;
-	background: linear-gradient(140deg, var(--accent), #2bb5ff);
-	box-shadow: 0 0 22px rgba(53, 224, 200, 0.45);
+	background: linear-gradient(140deg, #8ce9ff, #3aa7ff 70%);
+	box-shadow: 0 0 20px rgba(97, 215, 255, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.rack3d__logo::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(135deg, rgba(255, 255, 255, 0.35), transparent 45%);
+	pointer-events: none;
 }
 .rack3d__brand-text {
 	display: flex;
@@ -2397,6 +2783,7 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__brand-text strong {
 	font-size: 15px;
 	letter-spacing: 0.4px;
+	color: #eaf4ff;
 }
 .rack3d__brand-text small {
 	font-size: 11px;
@@ -2421,21 +2808,23 @@ async function copyPublicLink(): Promise<void> {
 	border-radius: 20px;
 	font-size: 11.5px;
 	color: var(--text-dim);
-	background: rgba(70, 120, 200, 0.1);
-	border: 1px solid rgba(90, 160, 255, 0.14);
+	background: rgba(97, 215, 255, 0.06);
+	border: 1px solid rgba(97, 215, 255, 0.14);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 	white-space: nowrap;
 }
 .rack3d__chip[data-state='online'] .rack3d__dot {
-	background: var(--ok);
+	color: var(--ok);
 }
 .rack3d__chip[data-state='mock'] .rack3d__dot {
-	background: var(--warn);
+	color: var(--warn);
 }
 .rack3d__dot {
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
-	background: var(--warn);
+	color: var(--warn);
+	background: currentColor;
 	box-shadow: 0 0 8px currentColor;
 }
 .rack3d__num {
@@ -2447,18 +2836,45 @@ async function copyPublicLink(): Promise<void> {
 	font-weight: 700;
 	font-size: 13px;
 	font-style: normal;
+	text-shadow: 0 0 12px rgba(97, 215, 255, 0.38);
+	font-variant-numeric: tabular-nums;
 }
 .rack3d__num--ok {
-	color: var(--ok);
+	color: var(--mint);
+	text-shadow: 0 0 12px rgba(53, 224, 176, 0.34);
 }
 .rack3d__num--warn {
 	color: var(--warn);
+	text-shadow: 0 0 12px rgba(242, 178, 28, 0.34);
 }
 .rack3d__clock {
 	font-size: 12px;
 	color: var(--text-dim);
 	font-variant-numeric: tabular-nums;
 	margin-left: 4px;
+}
+.rack3d__bar :deep(.el-button--warning) {
+	background: linear-gradient(135deg, #c98614, #f2b21c);
+	border-color: rgba(242, 178, 28, 0.7);
+	color: #1a1204;
+	font-weight: 600;
+	box-shadow: 0 4px 14px rgba(242, 178, 28, 0.22);
+}
+.rack3d__bar :deep(.el-button--warning:hover) {
+	background: linear-gradient(135deg, #d89319, #ffc247);
+	border-color: #ffc247;
+	box-shadow: 0 6px 18px rgba(242, 178, 28, 0.34);
+}
+.rack3d__bar :deep(.el-button--primary.is-plain) {
+	background: rgba(97, 215, 255, 0.08);
+	border-color: rgba(97, 215, 255, 0.32);
+	color: #9edcff;
+}
+.rack3d__bar :deep(.el-button--primary.is-plain:hover) {
+	background: rgba(97, 215, 255, 0.16);
+	border-color: rgba(97, 215, 255, 0.6);
+	color: #dff3ff;
+	box-shadow: 0 0 16px rgba(97, 215, 255, 0.2);
 }
 
 /* ---- 主体与画布 ---- */
@@ -2470,20 +2886,32 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__canvas {
 	position: absolute;
 	inset: 0;
+	z-index: 1;
 }
 .rack3d__canvas :deep(.el-loading-mask) {
-	background: rgba(10, 16, 28, 0.72);
+	background: rgba(7, 13, 24, 0.76);
+	backdrop-filter: blur(2px);
 }
 .rack3d__placeholder {
 	position: absolute;
 	inset: 0;
+	width: max-content;
+	height: max-content;
+	max-width: calc(100% - 48px);
+	margin: auto;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	padding: 24px;
+	padding: 18px 24px;
+	border-radius: 10px;
+	background: rgba(8, 16, 28, 0.72);
+	border: 1px solid rgba(122, 182, 232, 0.16);
+	box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
 	text-align: center;
 	color: var(--text-dim);
 	font-size: 14px;
+	line-height: 1.7;
+	backdrop-filter: blur(8px);
 }
 
 /* ---- 悬浮玻璃面板 ---- */
@@ -2494,21 +2922,46 @@ async function copyPublicLink(): Promise<void> {
 	width: 268px;
 	padding: 14px;
 	overflow-y: auto;
-	border-radius: 10px;
-	background: var(--panel);
+	border-radius: 12px;
+	background: linear-gradient(180deg, rgba(12, 21, 36, 0.9), rgba(7, 13, 24, 0.88));
 	border: 1px solid var(--panel-border);
-	box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
-	backdrop-filter: blur(10px);
+	box-shadow: 0 22px 50px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+	backdrop-filter: blur(16px) saturate(140%);
+	scrollbar-width: thin;
+	scrollbar-color: rgba(97, 215, 255, 0.24) transparent;
 	z-index: 5;
 }
+.rack3d__side::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	left: 14px;
+	right: 14px;
+	height: 1px;
+	background: linear-gradient(90deg, transparent, rgba(97, 215, 255, 0.32), transparent);
+	pointer-events: none;
+}
 .rack3d__side::-webkit-scrollbar,
-.rack3d__logs::-webkit-scrollbar {
-	width: 5px;
+.rack3d__logs::-webkit-scrollbar,
+.rack3d__check::-webkit-scrollbar {
+	width: 6px;
+	height: 6px;
+}
+.rack3d__side::-webkit-scrollbar-track,
+.rack3d__logs::-webkit-scrollbar-track,
+.rack3d__check::-webkit-scrollbar-track {
+	background: transparent;
 }
 .rack3d__side::-webkit-scrollbar-thumb,
-.rack3d__logs::-webkit-scrollbar-thumb {
-	background: rgba(90, 160, 255, 0.28);
-	border-radius: 4px;
+.rack3d__logs::-webkit-scrollbar-thumb,
+.rack3d__check::-webkit-scrollbar-thumb {
+	background: rgba(97, 215, 255, 0.2);
+	border-radius: 999px;
+}
+.rack3d__side::-webkit-scrollbar-thumb:hover,
+.rack3d__logs::-webkit-scrollbar-thumb:hover,
+.rack3d__check::-webkit-scrollbar-thumb:hover {
+	background: rgba(97, 215, 255, 0.42);
 }
 .rack3d__side--left {
 	left: 16px;
@@ -2521,8 +2974,8 @@ async function copyPublicLink(): Promise<void> {
 }
 .rack3d__block {
 	margin-bottom: 16px;
-	padding-bottom: 12px;
-	border-bottom: 1px dashed rgba(90, 160, 255, 0.14);
+	padding-bottom: 14px;
+	border-bottom: 1px solid var(--line);
 }
 .rack3d__block:last-child {
 	margin-bottom: 0;
@@ -2530,6 +2983,8 @@ async function copyPublicLink(): Promise<void> {
 	padding-bottom: 0;
 }
 .rack3d__block-title {
+	position: relative;
+	padding-left: 9px;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -2537,9 +2992,21 @@ async function copyPublicLink(): Promise<void> {
 	margin-bottom: 10px;
 	font-size: 11px;
 	font-weight: 600;
-	letter-spacing: 1.6px;
+	letter-spacing: 1.5px;
 	text-transform: uppercase;
-	color: var(--text-dim);
+	color: #9fb4cb;
+}
+.rack3d__block-title::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 50%;
+	width: 2px;
+	height: 11px;
+	border-radius: 2px;
+	transform: translateY(-50%);
+	background: linear-gradient(180deg, var(--accent), var(--accent-2));
+	box-shadow: 0 0 8px rgba(97, 215, 255, 0.4);
 }
 .rack3d__load {
 	width: 100%;
@@ -2548,22 +3015,24 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__hint {
 	font-size: 11.5px;
 	line-height: 1.7;
-	color: #62778f;
+	color: var(--text-dim);
 }
 .rack3d__hint--mini {
 	margin-top: 6px;
 	font-size: 10.5px;
+	color: var(--text-mute);
 }
 /* 未完成任务提示：与库位看板一致的高亮警示条，避免「有托盘/无托盘」误导 */
 .rack3d__warn {
 	margin-top: 8px;
 	padding: 7px 9px;
-	border: 1px solid rgba(230, 162, 60, 0.45);
+	border: 1px solid rgba(242, 178, 28, 0.34);
+	border-left: 2px solid var(--warn);
 	border-radius: 6px;
-	background: rgba(230, 162, 60, 0.12);
+	background: linear-gradient(90deg, rgba(242, 178, 28, 0.13), rgba(242, 178, 28, 0.05));
 	font-size: 11.5px;
 	line-height: 1.6;
-	color: #e6a23c;
+	color: #f7cf80;
 }
 .rack3d__cell-select,
 .rack3d__input {
@@ -2572,13 +3041,14 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__cell-tag {
 	display: inline-block;
 	margin: 10px 0 6px;
-	padding: 2px 10px;
-	border-radius: 4px;
+	padding: 3px 10px;
+	border-radius: 5px;
 	font-size: 13px;
 	font-weight: 700;
 	letter-spacing: 1px;
 	color: #04121a;
-	background: linear-gradient(140deg, var(--accent), #2bb5ff);
+	background: linear-gradient(135deg, #8ce9ff, #3aa7ff);
+	box-shadow: 0 0 16px rgba(97, 215, 255, 0.28);
 }
 .rack3d__cell-meta {
 	font-size: 11px;
@@ -2593,12 +3063,25 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__act + .rack3d__act {
 	margin-top: 8px;
 }
+.rack3d :deep(.rack3d__act) {
+	height: 32px;
+	border-radius: 7px;
+	font-weight: 600;
+	background: linear-gradient(135deg, #1c76c9, #38a7e8);
+	border-color: rgba(97, 215, 255, 0.48);
+	color: #f2fbff;
+	box-shadow: 0 4px 14px rgba(56, 167, 232, 0.24);
+}
+.rack3d :deep(.rack3d__act:hover) {
+	background: linear-gradient(135deg, #2385db, #4bb8f5);
+	box-shadow: 0 6px 18px rgba(56, 167, 232, 0.36);
+}
 
 /* ---- 图例 ---- */
 .rack3d__legend {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 9px;
 	margin-bottom: 7px;
 	font-size: 11.5px;
 	color: var(--text-dim);
@@ -2609,32 +3092,35 @@ async function copyPublicLink(): Promise<void> {
 .dot {
 	width: 16px;
 	height: 8px;
-	border-radius: 2px;
+	border-radius: 3px;
 	display: inline-block;
+	flex: 0 0 auto;
+	background: currentColor;
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 8px currentColor;
 }
 .dot--empty {
-	background: #1d2b3c;
-	border: 1px solid #2f4a68;
+	color: #54708f;
+	background: #182538;
+	border: 1px solid #34516f;
+	box-shadow: none;
 }
 .dot--pallet {
-	background: #2f7d4a;
-	box-shadow: 0 0 8px rgba(47, 125, 74, 0.8);
+	color: #3ddc84;
+}
+.dot--pallet-empty {
+	color: #c69545;
 }
 .dot--task {
-	background: var(--warn);
-	box-shadow: 0 0 8px rgba(255, 182, 72, 0.9);
+	color: var(--warn);
 }
 .dot--deep {
-	background: #6b3fb0;
-	box-shadow: 0 0 8px rgba(176, 107, 255, 0.75);
+	color: #a972ff;
 }
 .dot--zero {
-	background: #f2c14e;
-	box-shadow: 0 0 8px rgba(242, 193, 78, 0.8);
+	color: #f2c14e;
 }
 .dot--cache {
-	background: #2fd6ff;
-	box-shadow: 0 0 8px rgba(47, 214, 255, 0.85);
+	color: #2fd6ff;
 }
 
 /* ---- 任务队列 ---- */
@@ -2644,21 +3130,30 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__task {
 	padding: 9px 10px;
 	margin-bottom: 8px;
-	border-radius: 7px;
-	border: 1px solid rgba(255, 255, 255, 0.06);
-	border-left: 3px solid var(--accent-2);
-	background: rgba(255, 255, 255, 0.035);
+	border-radius: 8px;
+	border: 1px solid rgba(122, 182, 232, 0.1);
+	border-left: 3px solid rgba(97, 215, 255, 0.7);
+	background: rgba(255, 255, 255, 0.025);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 	cursor: pointer;
-	transition: border-color 0.18s ease, background 0.18s ease;
+	transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
 	animation: rack3d-slide-in 0.28s ease;
 }
 .rack3d__task:hover {
-	background: rgba(90, 160, 255, 0.08);
+	transform: translateX(2px);
+	border-color: rgba(97, 215, 255, 0.28);
+	border-left-color: var(--accent);
+	background: rgba(97, 215, 255, 0.06);
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
 }
 .rack3d__task--active {
-	border-color: rgba(255, 182, 72, 0.4);
+	border-color: rgba(242, 178, 28, 0.35);
 	border-left-color: var(--warn);
-	background: rgba(255, 182, 72, 0.1);
+	background: linear-gradient(90deg, rgba(242, 178, 28, 0.12), rgba(242, 178, 28, 0.04));
+}
+.rack3d__task--active:hover {
+	border-left-color: var(--warn);
+	background: linear-gradient(90deg, rgba(242, 178, 28, 0.16), rgba(242, 178, 28, 0.06));
 }
 .rack3d__task-head {
 	display: flex;
@@ -2670,7 +3165,7 @@ async function copyPublicLink(): Promise<void> {
 	font-size: 11.5px;
 	font-weight: 700;
 	letter-spacing: 0.3px;
-	color: #bcd3ee;
+	color: #cfe0f2;
 }
 .rack3d__task-desc {
 	margin: 5px 0;
@@ -2684,11 +3179,16 @@ async function copyPublicLink(): Promise<void> {
 	flex-wrap: wrap;
 	gap: 0;
 }
+.rack3d__task-actions :deep(.el-button) {
+	height: 24px;
+	padding: 0 6px;
+	font-size: 11px;
+}
 .rack3d__task-done {
 	margin-top: 2px;
 	font-size: 10.5px;
 	line-height: 1.6;
-	color: var(--text-dim);
+	color: var(--text-mute);
 }
 @keyframes rack3d-slide-in {
 	from {
@@ -2711,22 +3211,43 @@ async function copyPublicLink(): Promise<void> {
 	max-height: 220px;
 	overflow-y: auto;
 	padding: 9px;
-	border-radius: 7px;
-	background: rgba(0, 0, 0, 0.35);
-	border: 1px solid rgba(255, 255, 255, 0.05);
+	border-radius: 8px;
+	background: rgba(3, 8, 16, 0.55);
+	border: 1px solid rgba(122, 182, 232, 0.1);
+	box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35);
 	font-family: 'JetBrains Mono', Consolas, monospace;
 	font-size: 10.5px;
 	line-height: 1.7;
 	color: #93a6bd;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(97, 215, 255, 0.24) transparent;
+}
+.rack3d__log {
+	padding: 2px 7px;
+	margin-bottom: 2px;
+	border-left: 2px solid rgba(97, 215, 255, 0.22);
+	border-radius: 3px;
+	transition: background 0.18s ease;
+}
+.rack3d__log:hover {
+	background: rgba(97, 215, 255, 0.06);
+}
+.rack3d__log--info {
+	color: #93a9c1;
 }
 .rack3d__log--ok {
-	color: var(--ok);
+	color: #67e0a8;
+	border-left-color: rgba(61, 220, 132, 0.5);
 }
 .rack3d__log--warn {
 	color: var(--warn);
+	border-left-color: rgba(242, 178, 28, 0.55);
+	background: rgba(242, 178, 28, 0.05);
 }
 .rack3d__log--err {
-	color: var(--danger);
+	color: #ff7d8c;
+	border-left-color: rgba(255, 107, 125, 0.6);
+	background: rgba(255, 107, 125, 0.06);
 }
 
 /* ---- 底部：视角 / 开关 / 执行进度 ----
@@ -2748,11 +3269,11 @@ async function copyPublicLink(): Promise<void> {
 	width: max-content;
 	max-width: calc(100% - 24px);
 	padding: 8px 14px;
-	border-radius: 20px;
-	background: var(--panel);
-	border: 1px solid var(--panel-border);
-	box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
-	backdrop-filter: blur(10px);
+	border-radius: 18px;
+	background: linear-gradient(180deg, rgba(13, 22, 37, 0.9), rgba(8, 15, 26, 0.86));
+	border: 1px solid rgba(122, 182, 232, 0.16);
+	box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+	backdrop-filter: blur(16px) saturate(140%);
 	white-space: nowrap;
 }
 /* 所有直接子项保持自身宽度：开关、标签、进度条不会被 flex 压缩到看不见 */
@@ -2763,15 +3284,16 @@ async function copyPublicLink(): Promise<void> {
 	display: flex;
 	gap: 3px;
 	padding: 3px;
-	border-radius: 18px;
-	background: rgba(0, 0, 0, 0.42);
-	border: 1px solid rgba(90, 160, 255, 0.14);
+	border-radius: 999px;
+	background: rgba(3, 9, 18, 0.55);
+	border: 1px solid rgba(97, 215, 255, 0.14);
+	box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
 }
-/* 视角按钮：未选中=透明底+灰字，选中=蓝色渐变底+白字加粗，选中状态一眼可辨 */
+/* 视角按钮：未选中=透明底+灰字，选中=青蓝渐变底+发光，选中状态一眼可辨 */
 .rack3d__view-btn {
 	padding: 5px 14px;
 	border: 1px solid transparent;
-	border-radius: 14px;
+	border-radius: 999px;
 	background: transparent;
 	color: var(--text-dim);
 	font-size: 12px;
@@ -2781,28 +3303,28 @@ async function copyPublicLink(): Promise<void> {
 	transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 .rack3d__view-btn:hover {
-	color: var(--text);
-	background: rgba(77, 141, 255, 0.16);
+	color: #dff3ff;
+	background: rgba(97, 215, 255, 0.12);
 }
 .rack3d__view-btn.is-active {
-	color: #ffffff;
+	color: #f2fbff;
 	font-weight: 600;
-	background: linear-gradient(135deg, #2f6fb3, #4d8dff);
-	border-color: rgba(130, 200, 255, 0.72);
-	box-shadow: 0 0 12px rgba(77, 141, 255, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+	background: linear-gradient(135deg, rgba(97, 215, 255, 0.28), rgba(77, 141, 255, 0.35));
+	border-color: rgba(97, 215, 255, 0.5);
+	box-shadow: 0 0 14px rgba(97, 215, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 .rack3d__view-btn.is-active:hover {
 	color: #ffffff;
-	background: linear-gradient(135deg, #3a7fc8, #5c9bff);
+	background: linear-gradient(135deg, rgba(97, 215, 255, 0.38), rgba(77, 141, 255, 0.45));
 }
 .rack3d__views-divider {
 	width: 1px;
-	height: 14px;
-	background: rgba(90, 160, 255, 0.2);
+	height: 16px;
+	background: linear-gradient(180deg, transparent, rgba(97, 215, 255, 0.35), transparent);
 }
 .rack3d__views-label {
 	font-size: 11px;
-	color: #9fb4cc;
+	color: #a9c1e0;
 }
 .rack3d__progress-wrap {
 	display: flex;
@@ -2814,6 +3336,7 @@ async function copyPublicLink(): Promise<void> {
 	font-size: 10.5px;
 	color: var(--text-dim);
 	text-align: right;
+	font-variant-numeric: tabular-nums;
 }
 .rack3d__progress {
 	width: 130px;
@@ -2821,13 +3344,15 @@ async function copyPublicLink(): Promise<void> {
 	border-radius: 3px;
 	overflow: hidden;
 	background: rgba(255, 255, 255, 0.08);
+	box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 .rack3d__progress i {
 	display: block;
 	height: 100%;
 	width: 0;
 	border-radius: 3px;
-	background: linear-gradient(90deg, var(--accent), #3aa0ff);
+	background: linear-gradient(90deg, var(--mint), var(--accent), var(--accent-2));
+	box-shadow: 0 0 10px rgba(97, 215, 255, 0.45);
 	transition: width 0.18s linear;
 }
 
@@ -2840,27 +3365,28 @@ async function copyPublicLink(): Promise<void> {
 	border-radius: 999px;
 	font-size: 11px;
 	color: #a9c1e0;
-	background: rgba(90, 160, 255, 0.1);
-	border: 1px solid rgba(90, 160, 255, 0.22);
+	background: rgba(97, 215, 255, 0.08);
+	border: 1px solid rgba(97, 215, 255, 0.22);
 }
 .rack3d__divider {
 	height: 1px;
 	margin: 10px 0 2px;
-	background: linear-gradient(90deg, rgba(90, 160, 255, 0.32), transparent);
+	background: linear-gradient(90deg, rgba(97, 215, 255, 0.32), transparent);
 }
 
 /* ---- 右侧当前操作 ---- */
 .rack3d__op {
 	margin-bottom: 14px;
 	padding-bottom: 12px;
-	border-bottom: 1px dashed rgba(90, 160, 255, 0.16);
+	border-bottom: 1px solid var(--line);
 }
 .rack3d__op-card {
 	padding: 9px 10px;
-	border-radius: 7px;
-	border: 1px solid rgba(90, 160, 255, 0.24);
+	border-radius: 8px;
+	border: 1px solid rgba(242, 178, 28, 0.22);
 	border-left: 3px solid var(--warn);
-	background: linear-gradient(140deg, rgba(255, 182, 72, 0.09), rgba(90, 160, 255, 0.04));
+	background: linear-gradient(135deg, rgba(242, 178, 28, 0.1), rgba(97, 215, 255, 0.035));
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .rack3d__op-head {
 	display: flex;
@@ -2873,6 +3399,7 @@ async function copyPublicLink(): Promise<void> {
 	font-weight: 700;
 	letter-spacing: 1px;
 	color: var(--warn);
+	text-shadow: 0 0 12px rgba(242, 178, 28, 0.3);
 }
 .rack3d__op-row {
 	font-size: 11.5px;
@@ -2883,7 +3410,7 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__op-step {
 	margin: 7px 0 5px;
 	font-size: 11px;
-	color: #7ed0ff;
+	color: var(--accent);
 }
 .rack3d__op-card .rack3d__progress {
 	height: 4px;
@@ -2898,10 +3425,11 @@ async function copyPublicLink(): Promise<void> {
 	min-width: 196px;
 	max-width: 268px;
 	padding: 10px 13px;
-	border-radius: 9px;
-	background: rgba(8, 16, 28, 0.94);
-	border: 1px solid rgba(57, 217, 138, 0.45);
-	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+	border-radius: 10px;
+	background: linear-gradient(160deg, rgba(10, 19, 32, 0.95), rgba(7, 13, 23, 0.92));
+	border: 1px solid rgba(53, 224, 176, 0.38);
+	box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+	backdrop-filter: blur(12px);
 	pointer-events: none;
 }
 .rack3d__now-head {
@@ -2911,7 +3439,7 @@ async function copyPublicLink(): Promise<void> {
 	font-size: 12.5px;
 	font-weight: 700;
 	letter-spacing: 0.5px;
-	color: #39d98a;
+	color: #6ce0bd;
 }
 .rack3d__now-head em {
 	margin-left: auto;
@@ -2925,20 +3453,20 @@ async function copyPublicLink(): Promise<void> {
 	height: 7px;
 	border-radius: 50%;
 	background: #39d98a;
-	box-shadow: 0 0 8px rgba(57, 217, 138, 0.9);
+	box-shadow: 0 0 10px rgba(57, 217, 138, 0.9);
 	animation: rack3d-pulse 1.1s ease-in-out infinite;
 }
 .rack3d__now-route {
 	margin-top: 6px;
 	font-size: 12px;
 	line-height: 1.5;
-	color: #dbe7f5;
+	color: #e6f2ff;
 	font-variant-numeric: tabular-nums;
 }
 .rack3d__now-row {
 	margin-top: 3px;
 	font-size: 10.5px;
-	color: #62778f;
+	color: #7e90a6;
 	font-variant-numeric: tabular-nums;
 }
 @keyframes rack3d-pulse {
@@ -2959,10 +3487,11 @@ async function copyPublicLink(): Promise<void> {
 	max-height: calc(100% - 24px);
 	overflow-y: auto;
 	padding: 10px 12px 12px;
-	border-radius: 8px;
-	background: rgba(8, 16, 28, 0.95);
-	border: 1px solid rgba(90, 160, 255, 0.35);
-	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+	border-radius: 10px;
+	background: linear-gradient(160deg, rgba(10, 19, 32, 0.95), rgba(7, 13, 23, 0.93));
+	border: 1px solid rgba(97, 215, 255, 0.3);
+	box-shadow: 0 12px 34px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+	backdrop-filter: blur(12px);
 	pointer-events: auto;
 }
 .rack3d__pop-head {
@@ -2976,6 +3505,7 @@ async function copyPublicLink(): Promise<void> {
 	font-weight: 700;
 	letter-spacing: 1px;
 	color: var(--accent);
+	text-shadow: 0 0 12px rgba(97, 215, 255, 0.35);
 }
 .rack3d__pop-close {
 	background: transparent;
@@ -2984,9 +3514,11 @@ async function copyPublicLink(): Promise<void> {
 	font-size: 18px;
 	line-height: 1;
 	cursor: pointer;
+	transition: color 0.18s ease, transform 0.18s ease;
 }
 .rack3d__pop-close:hover {
 	color: #fff;
+	transform: rotate(90deg);
 }
 .rack3d__pop-row {
 	font-size: 11.5px;
@@ -2995,7 +3527,7 @@ async function copyPublicLink(): Promise<void> {
 	font-variant-numeric: tabular-nums;
 }
 .rack3d__pop-row--muted {
-	color: #62778f;
+	color: var(--text-mute);
 	font-size: 10.5px;
 }
 /* 弹窗里的物料简略清单：名称在左、数量在右，过长自动省略 */
@@ -3003,8 +3535,8 @@ async function copyPublicLink(): Promise<void> {
 	margin: 3px 0 2px;
 	padding: 5px 7px;
 	border-radius: 6px;
-	background: rgba(90, 160, 255, 0.08);
-	border: 1px solid rgba(90, 160, 255, 0.18);
+	background: rgba(97, 215, 255, 0.06);
+	border: 1px solid rgba(97, 215, 255, 0.18);
 }
 .rack3d__pop-item {
 	display: flex;
@@ -3022,15 +3554,15 @@ async function copyPublicLink(): Promise<void> {
 }
 .rack3d__pop-item-qty {
 	flex: 0 0 auto;
-	color: #7dffd4;
+	color: var(--mint);
 	font-variant-numeric: tabular-nums;
 }
 .rack3d__pop-total {
 	margin-top: 3px;
 	padding-top: 3px;
-	border-top: 1px dashed rgba(90, 160, 255, 0.2);
+	border-top: 1px solid rgba(97, 215, 255, 0.16);
 	font-size: 10.5px;
-	color: #7e9ac0;
+	color: #8fa6c0;
 	text-align: right;
 }
 
@@ -3039,7 +3571,7 @@ async function copyPublicLink(): Promise<void> {
 	flex: 0 0 auto;
 	margin-bottom: 12px;
 	padding-bottom: 10px;
-	border-bottom: 1px dashed rgba(90, 160, 255, 0.16);
+	border-bottom: 1px solid var(--line);
 }
 .rack3d__mode-tag {
 	padding: 1px 8px;
@@ -3051,20 +3583,21 @@ async function copyPublicLink(): Promise<void> {
 }
 .rack3d__mode-tag.is-demo {
 	color: #ffd591;
-	background: rgba(255, 182, 72, 0.16);
-	border: 1px solid rgba(255, 182, 72, 0.45);
+	background: rgba(242, 178, 28, 0.16);
+	border: 1px solid rgba(242, 178, 28, 0.42);
 }
 .rack3d__mode-tag.is-real {
 	color: #7dffd4;
-	background: rgba(53, 224, 200, 0.14);
-	border: 1px solid rgba(53, 224, 200, 0.42);
+	background: rgba(53, 224, 176, 0.14);
+	border: 1px solid rgba(53, 224, 176, 0.4);
 }
 .rack3d__loc {
 	padding: 9px 10px;
 	margin-bottom: 10px;
-	border-radius: 7px;
-	background: linear-gradient(140deg, rgba(77, 141, 255, 0.1), rgba(53, 224, 200, 0.03));
-	border: 1px solid rgba(90, 160, 255, 0.18);
+	border-radius: 9px;
+	background: linear-gradient(135deg, rgba(97, 215, 255, 0.09), rgba(77, 141, 255, 0.025));
+	border: 1px solid rgba(97, 215, 255, 0.18);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .rack3d__loc-head {
 	display: flex;
@@ -3077,6 +3610,7 @@ async function copyPublicLink(): Promise<void> {
 	font-weight: 700;
 	letter-spacing: 1.2px;
 	color: var(--accent);
+	text-shadow: 0 0 12px rgba(97, 215, 255, 0.35);
 }
 .rack3d__loc-sub {
 	margin: 3px 0 7px;
@@ -3089,19 +3623,23 @@ async function copyPublicLink(): Promise<void> {
 	align-items: baseline;
 	justify-content: space-between;
 	gap: 10px;
+	padding: 3px 0;
 	font-size: 11.5px;
 	line-height: 1.85;
 	color: var(--text-dim);
 }
+.rack3d__kv + .rack3d__kv {
+	border-top: 1px solid rgba(122, 182, 232, 0.07);
+}
 .rack3d__kv b {
 	font-weight: 600;
-	color: #cfe0f2;
+	color: #d8e7f7;
 	text-align: right;
 	font-variant-numeric: tabular-nums;
 	word-break: break-all;
 }
 .rack3d__kv b.is-ok {
-	color: var(--ok);
+	color: var(--mint);
 }
 .rack3d__kv b.is-bad {
 	color: var(--danger);
@@ -3109,9 +3647,9 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__pallet {
 	padding: 8px 10px;
 	margin-bottom: 10px;
-	border-radius: 7px;
-	background: rgba(255, 255, 255, 0.03);
-	border: 1px solid rgba(255, 255, 255, 0.06);
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.025);
+	border: 1px solid rgba(122, 182, 232, 0.1);
 }
 .rack3d__loadbar {
 	height: 4px;
@@ -3119,12 +3657,14 @@ async function copyPublicLink(): Promise<void> {
 	border-radius: 3px;
 	overflow: hidden;
 	background: rgba(255, 255, 255, 0.08);
+	box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 .rack3d__loadbar i {
 	display: block;
 	height: 100%;
 	border-radius: 3px;
-	background: linear-gradient(90deg, var(--accent), #3aa0ff);
+	background: linear-gradient(90deg, var(--mint), var(--accent), var(--accent-2));
+	box-shadow: 0 0 10px rgba(97, 215, 255, 0.45);
 	transition: width 0.25s ease;
 }
 .rack3d__items {
@@ -3136,8 +3676,16 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__item {
 	padding: 6px 8px;
 	border-radius: 6px;
-	background: rgba(53, 224, 200, 0.06);
-	border-left: 2px solid rgba(53, 224, 200, 0.6);
+	background: rgba(53, 224, 176, 0.06);
+	border: 1px solid rgba(53, 224, 176, 0.08);
+	border-left: 2px solid rgba(53, 224, 176, 0.6);
+	transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+.rack3d__item:hover {
+	transform: translateX(2px);
+	background: rgba(53, 224, 176, 0.11);
+	border-color: rgba(97, 215, 255, 0.22);
+	border-left-color: var(--accent);
 }
 .rack3d__item-head {
 	display: flex;
@@ -3148,7 +3696,7 @@ async function copyPublicLink(): Promise<void> {
 .rack3d__item-name {
 	font-size: 11.5px;
 	font-weight: 600;
-	color: #cfe0f2;
+	color: #d8e7f7;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -3184,6 +3732,9 @@ async function copyPublicLink(): Promise<void> {
 	width: 100%;
 	margin: 0;
 	padding: 6px 0;
+	border-radius: 6px;
+	font-size: 11px;
+	font-weight: 600;
 }
 .rack3d__board .rack3d__input,
 .rack3d__board .rack3d__cell-select {
@@ -3193,16 +3744,12 @@ async function copyPublicLink(): Promise<void> {
 	color: #8fa6c0;
 }
 
-/* 空托盘图例：与「托盘+物料」区分的琥珀色（3D 场景同口径） */
-.dot--pallet-empty {
-	background: #b08a4a;
-	box-shadow: 0 0 8px rgba(176, 138, 74, 0.75);
-}
-
 /* ---- 配置体检 ---- */
 .rack3d__check {
 	max-height: 56vh;
 	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(97, 215, 255, 0.24) transparent;
 }
 .rack3d__check-head {
 	margin-bottom: 10px;
@@ -3213,20 +3760,21 @@ async function copyPublicLink(): Promise<void> {
 	padding: 9px 11px;
 	margin-bottom: 8px;
 	border-radius: 8px;
+	border: 1px solid rgba(122, 182, 232, 0.1);
 	border-left: 3px solid var(--accent);
-	background: rgba(70, 120, 200, 0.1);
+	background: rgba(97, 215, 255, 0.07);
 }
 .rack3d__check-item.is-error {
-	border-left-color: #ff6b6b;
-	background: rgba(255, 107, 107, 0.1);
+	border-left-color: #ff6b7d;
+	background: rgba(255, 107, 125, 0.08);
 }
 .rack3d__check-item.is-warn {
 	border-left-color: var(--warn);
-	background: rgba(255, 182, 72, 0.1);
+	background: rgba(242, 178, 28, 0.08);
 }
 .rack3d__check-item.is-ok {
 	border-left-color: #39d98a;
-	background: rgba(57, 217, 138, 0.1);
+	background: rgba(57, 217, 138, 0.08);
 }
 .rack3d__check-title {
 	margin-bottom: 4px;
@@ -3261,6 +3809,403 @@ async function copyPublicLink(): Promise<void> {
 	}
 	.rack3d__chip {
 		padding: 0 8px;
+	}
+}
+
+/* ============================================================================
+   AI 助手浮窗（增量叠加）：容器 pointer-events:none，只有按钮/面板可交互，
+   不遮挡 3D 画布的点击与拾取；所有 class 统一 rack3d-ai- 前缀。
+   ============================================================================ */
+.rack3d-ai {
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	pointer-events: none;
+}
+.rack3d-ai-fab {
+	position: absolute;
+	right: 18px;
+	bottom: 62px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	width: 46px;
+	height: 46px;
+	padding: 0;
+	border: 1px solid rgba(97, 215, 255, 0.5);
+	border-radius: 50%;
+	background: linear-gradient(150deg, rgba(19, 43, 68, 0.96), rgba(7, 15, 27, 0.96));
+	color: var(--accent);
+	cursor: pointer;
+	pointer-events: auto;
+	animation: rack3d-ai-breathe 3.4s ease-in-out infinite;
+	transition: border-color 0.2s ease, transform 0.2s ease;
+}
+@keyframes rack3d-ai-breathe {
+	0%, 100% {
+		transform: translateY(0);
+		box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45), 0 0 14px rgba(97, 215, 255, 0.14);
+	}
+	50% {
+		transform: translateY(-3px);
+		box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5), 0 0 22px rgba(97, 215, 255, 0.28);
+	}
+}
+.rack3d-ai-fab:hover {
+	animation-play-state: paused;
+	transform: translateY(-2px) scale(1.05);
+	border-color: var(--accent);
+}
+.rack3d-ai-fab-icon {
+	width: 22px;
+	height: 22px;
+	object-fit: contain;
+}
+.rack3d-ai-fab-dot {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 8px;
+	height: 8px;
+	border: 1px solid rgba(5, 10, 18, 0.85);
+	border-radius: 50%;
+	background: var(--mint);
+	box-shadow: 0 0 8px rgba(53, 224, 176, 0.9);
+}
+.rack3d-ai-fab--offline .rack3d-ai-fab-dot {
+	background: #7b8ba0;
+	box-shadow: none;
+}
+
+.rack3d-ai-panel {
+	position: absolute;
+	right: 18px;
+	bottom: 62px;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: 344px;
+	max-width: calc(100% - 24px);
+	max-height: min(470px, calc(100% - 84px));
+	border: 1px solid var(--panel-border-strong);
+	border-radius: 14px;
+	background: var(--panel-solid);
+	backdrop-filter: blur(16px);
+	box-shadow: 0 22px 54px rgba(0, 0, 0, 0.58), inset 0 0 0 1px rgba(255, 255, 255, 0.02), 0 0 24px rgba(97, 215, 255, 0.06);
+	overflow: hidden;
+	pointer-events: auto;
+}
+.rack3d-ai-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex: 0 0 auto;
+	padding: 9px 10px 9px 13px;
+	border-bottom: 1px solid var(--line);
+	background: linear-gradient(90deg, rgba(97, 215, 255, 0.08), rgba(97, 215, 255, 0));
+	cursor: move;
+	user-select: none;
+}
+.rack3d-ai-title {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	font-size: 13px;
+	font-weight: 700;
+	letter-spacing: 0.4px;
+	color: var(--text);
+}
+.rack3d-ai-title-mark {
+	font-size: 15px;
+	color: var(--accent);
+	text-shadow: 0 0 10px rgba(97, 215, 255, 0.6);
+}
+.rack3d-ai-status {
+	padding: 1px 6px;
+	border: 1px solid transparent;
+	border-radius: 8px;
+	font-size: 10px;
+	font-weight: 500;
+}
+.rack3d-ai-status.is-online {
+	border-color: rgba(53, 224, 176, 0.32);
+	background: rgba(53, 224, 176, 0.1);
+	color: var(--mint);
+}
+.rack3d-ai-status.is-offline {
+	border-color: rgba(131, 151, 172, 0.3);
+	background: rgba(131, 151, 172, 0.08);
+	color: var(--text-dim);
+}
+.rack3d-ai-actions {
+	display: flex;
+	gap: 2px;
+}
+.rack3d-ai-icon-btn {
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--text-dim);
+	font-size: 16px;
+	line-height: 1;
+	cursor: pointer;
+	transition: background 0.18s ease, color 0.18s ease;
+}
+.rack3d-ai-icon-btn:hover {
+	background: rgba(97, 215, 255, 0.12);
+	color: var(--accent);
+}
+.rack3d-ai-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+	flex: 0 0 auto;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--line);
+}
+.rack3d-ai-chip {
+	padding: 4px 9px;
+	border: 1px solid rgba(97, 215, 255, 0.24);
+	border-radius: 11px;
+	background: rgba(97, 215, 255, 0.06);
+	color: #b9e7fa;
+	font-size: 11px;
+	line-height: 1.4;
+	cursor: pointer;
+	transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+.rack3d-ai-chip:not(:disabled):hover {
+	transform: translateY(-1px);
+	border-color: var(--accent);
+	background: rgba(97, 215, 255, 0.14);
+}
+.rack3d-ai-chip:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.rack3d-ai-msgs {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 120px;
+	padding: 10px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(97, 215, 255, 0.28) transparent;
+}
+.rack3d-ai-msgs::-webkit-scrollbar {
+	width: 5px;
+}
+.rack3d-ai-msgs::-webkit-scrollbar-thumb {
+	border-radius: 4px;
+	background: rgba(97, 215, 255, 0.28);
+}
+.rack3d-ai-empty {
+	margin: auto;
+	text-align: center;
+	font-size: 11.5px;
+	line-height: 1.7;
+	color: var(--text-dim);
+}
+.rack3d-ai-empty-icon {
+	margin-bottom: 2px;
+	font-size: 20px;
+	color: var(--accent);
+	opacity: 0.75;
+}
+.rack3d-ai-empty-sub {
+	font-size: 10.5px;
+	color: var(--text-mute);
+}
+.rack3d-ai-msg {
+	display: flex;
+}
+.rack3d-ai-msg--user {
+	justify-content: flex-end;
+}
+.rack3d-ai-msg--assistant {
+	justify-content: flex-start;
+}
+.rack3d-ai-bubble {
+	box-sizing: border-box;
+	max-width: 88%;
+	padding: 7px 10px;
+	border-radius: 10px;
+	font-size: 11.5px;
+	line-height: 1.6;
+	word-break: break-word;
+}
+.rack3d-ai-msg--user .rack3d-ai-bubble {
+	border: 1px solid rgba(97, 215, 255, 0.28);
+	border-bottom-right-radius: 3px;
+	background: linear-gradient(135deg, rgba(20, 58, 86, 0.92), rgba(12, 32, 52, 0.92));
+	color: #d9f2ff;
+}
+.rack3d-ai-msg--assistant .rack3d-ai-bubble {
+	width: 88%;
+	border: 1px solid var(--line);
+	border-bottom-left-radius: 3px;
+	background: rgba(8, 17, 29, 0.9);
+	color: var(--text);
+}
+.rack3d-ai-msg--error .rack3d-ai-bubble {
+	border-color: rgba(255, 107, 125, 0.35);
+	background: rgba(255, 107, 125, 0.07);
+	color: #ffc2ca;
+}
+.rack3d-ai-line {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+.rack3d-ai-msg-context {
+	margin-top: 4px;
+	padding-top: 4px;
+	border-top: 1px dashed rgba(97, 215, 255, 0.18);
+	font-size: 10px;
+	color: var(--text-mute);
+}
+.rack3d-ai-bubble--typing {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	width: auto;
+	color: var(--text-dim);
+}
+.rack3d-ai-bubble--typing i {
+	width: 4px;
+	height: 4px;
+	border-radius: 50%;
+	background: var(--accent);
+	animation: rack3d-ai-dot 1.1s ease-in-out infinite;
+}
+.rack3d-ai-bubble--typing i:nth-child(2) {
+	animation-delay: 0.15s;
+}
+.rack3d-ai-bubble--typing i:nth-child(3) {
+	animation-delay: 0.3s;
+}
+@keyframes rack3d-ai-dot {
+	0%, 60%, 100% { opacity: 0.25; transform: translateY(0); }
+	30% { opacity: 1; transform: translateY(-2px); }
+}
+.rack3d-ai-tools {
+	margin-top: 6px;
+	border-top: 1px solid var(--line);
+	padding-top: 4px;
+}
+.rack3d-ai-tools-toggle {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--accent);
+	font-size: 10.5px;
+	cursor: pointer;
+}
+.rack3d-ai-tools-caret {
+	width: 9px;
+}
+.rack3d-ai-tool-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin-top: 4px;
+}
+.rack3d-ai-tool {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 3px 6px;
+	border-radius: 4px;
+	background: rgba(122, 182, 232, 0.06);
+	font-size: 10.5px;
+}
+.rack3d-ai-tool-name {
+	color: var(--text);
+}
+.rack3d-ai-tool-state {
+	color: var(--text-dim);
+}
+.rack3d-ai-tool.is-ok .rack3d-ai-tool-state {
+	color: var(--ok);
+}
+.rack3d-ai-tool.is-bad .rack3d-ai-tool-state {
+	color: var(--danger);
+}
+.rack3d-ai-input {
+	display: flex;
+	gap: 6px;
+	flex: 0 0 auto;
+	padding: 9px 10px;
+	border-top: 1px solid var(--line);
+}
+.rack3d-ai-input-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 30px;
+	box-sizing: border-box;
+	padding: 0 9px;
+	border: 1px solid rgba(122, 182, 232, 0.18);
+	border-radius: 7px;
+	outline: none;
+	background: rgba(4, 10, 19, 0.7);
+	color: var(--text);
+	font-size: 11.5px;
+	font-family: inherit;
+	transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.rack3d-ai-input-text::placeholder {
+	color: var(--text-mute);
+}
+.rack3d-ai-input-text:focus {
+	border-color: rgba(97, 215, 255, 0.55);
+	box-shadow: 0 0 0 3px rgba(97, 215, 255, 0.08);
+}
+.rack3d-ai-input-text:disabled {
+	opacity: 0.6;
+}
+.rack3d-ai-send {
+	flex: 0 0 auto;
+	height: 30px;
+	padding: 0 12px;
+	border: 1px solid rgba(97, 215, 255, 0.38);
+	border-radius: 7px;
+	background: rgba(97, 215, 255, 0.14);
+	color: #d9f2ff;
+	font-size: 11.5px;
+	cursor: pointer;
+	transition: background 0.18s ease, transform 0.18s ease;
+}
+.rack3d-ai-send:not(:disabled):hover {
+	background: rgba(97, 215, 255, 0.24);
+	transform: translateY(-1px);
+}
+.rack3d-ai-send:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+@media (max-width: 720px) {
+	.rack3d-ai-panel {
+		right: 10px;
+		width: calc(100% - 20px);
+	}
+	.rack3d-ai-fab {
+		right: 10px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.rack3d-ai-fab,
+	.rack3d-ai-bubble--typing i {
+		animation: none;
 	}
 }
 </style>

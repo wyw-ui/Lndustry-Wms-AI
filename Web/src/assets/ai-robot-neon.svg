@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#162f45"/>
+      <stop offset="65%" stop-color="#0d2033"/>
+      <stop offset="100%" stop-color="#081624"/>
+    </radialGradient>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="1.6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="dot" x="-120%" y="-120%" width="340%" height="340%">
+      <feGaussianBlur stdDeviation="2.4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- 深蓝圆底 -->
+  <circle cx="32" cy="32" r="30" fill="url(#bg)" stroke="#2b7180" stroke-width="1.4"/>
+  <circle cx="32" cy="32" r="26.5" fill="none" stroke="#1c4c5c" stroke-width="0.8" opacity="0.7"/>
+  <!-- 右上青色光点 -->
+  <circle cx="50" cy="15" r="3.4" fill="#3fe0c8" filter="url(#dot)"/>
+  <circle cx="50" cy="15" r="1.6" fill="#c8fff2"/>
+  <!-- 机器人：黄绿色发光轮廓 -->
+  <g fill="none" stroke="#c6e818" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" filter="url(#soft)">
+    <rect x="18" y="24" width="28" height="23" rx="8"/>
+  </g>
+  <!-- 屏幕 -->
+  <rect x="23" y="30" width="18" height="11" rx="3" fill="#0a1b2a"/>
+  <!-- 眼睛 -->
+  <rect x="26.5" y="33.5" width="4" height="4" rx="0.8" fill="#d6f52a"/>
+  <rect x="33.5" y="33.5" width="4" height="4" rx="0.8" fill="#d6f52a"/>
+  <!-- 顶部双天线 -->
+  <rect x="25" y="15.5" width="4.2" height="5" rx="1.2" fill="#c6e818" filter="url(#soft)"/>
+  <rect x="34.8" y="15.5" width="4.2" height="5" rx="1.2" fill="#c6e818" filter="url(#soft)"/>
+</svg>

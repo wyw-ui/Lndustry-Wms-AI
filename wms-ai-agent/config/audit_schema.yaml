@@ -1,0 +1,93 @@
+# 审计库表结构定义。具体库名/表名/列名只在本文件出现；Python 侧只认逻辑字段名。
+database: wms_ai_audit
+
+tables:
+  suggestion: ai_suggestion
+  approval_log: ai_approval_log
+  # 归档表（scripts/archive_audit.py 使用）；结构由 CREATE TABLE LIKE 原表复制并加 archived_at。
+  suggestion_archive: ai_suggestion_archive
+  approval_log_archive: ai_approval_log_archive
+  # 执行前业务行逻辑快照（23.1 接口风险兜底）；仅 api/sql 模式产生。
+  snapshot: ai_execution_snapshot
+
+columns:
+  suggestion:
+    id: id
+    suggestion_type: suggestion_type
+    adapter: adapter_name
+    agent_mode: agent_mode
+    input_params: input_params_json
+    content: content_json
+    status: status
+    created_at: created_at
+    approved_by: approved_by
+    approved_at: approved_at
+    approval_note: approval_note
+    reject_reason: reject_reason
+    execution_mode: execution_mode
+    execution_result: execution_result_json
+    executed_at: executed_at
+    updated_at: updated_at
+  approval_log:
+    id: id
+    suggestion_id: suggestion_id
+    action: action
+    actor: actor
+    detail: detail_json
+    created_at: created_at
+  snapshot:
+    id: id
+    suggestion_id: suggestion_id
+    table_name: table_name
+    rows_json: rows_json
+    created_at: created_at
+
+ddl:
+  suggestion: |
+    CREATE TABLE IF NOT EXISTS {table} (
+      id BIGINT NOT NULL AUTO_INCREMENT,
+      suggestion_type VARCHAR(64) NOT NULL,
+      adapter_name VARCHAR(128) NOT NULL,
+      agent_mode VARCHAR(32) NOT NULL,
+      input_params_json TEXT NULL,
+      content_json LONGTEXT NOT NULL,
+      status VARCHAR(16) NOT NULL,
+      created_at DATETIME(6) NOT NULL,
+      approved_by VARCHAR(128) NULL,
+      approved_at DATETIME(6) NULL,
+      approval_note TEXT NULL,
+      reject_reason TEXT NULL,
+      execution_mode VARCHAR(32) NULL,
+      execution_result_json TEXT NULL,
+      executed_at DATETIME(6) NULL,
+      updated_at DATETIME(6) NOT NULL,
+      PRIMARY KEY (id),
+      KEY idx_status (status),
+      KEY idx_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  approval_log: |
+    CREATE TABLE IF NOT EXISTS {table} (
+      id BIGINT NOT NULL AUTO_INCREMENT,
+      suggestion_id BIGINT NOT NULL,
+      action VARCHAR(32) NOT NULL,
+      actor VARCHAR(128) NOT NULL,
+      detail_json TEXT NULL,
+      created_at DATETIME(6) NOT NULL,
+      PRIMARY KEY (id),
+      KEY idx_suggestion (suggestion_id),
+      KEY idx_action (action)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+
+  snapshot: |
+    CREATE TABLE IF NOT EXISTS {table} (
+      id BIGINT NOT NULL AUTO_INCREMENT,
+      suggestion_id BIGINT NOT NULL,
+      table_name VARCHAR(128) NOT NULL,
+      rows_json LONGTEXT NOT NULL,
+      created_at DATETIME(6) NOT NULL,
+      PRIMARY KEY (id),
+      KEY idx_suggestion (suggestion_id),
+      KEY idx_table (table_name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+
+statuses: [pending, approved, rejected, executed, failed, rolled_back]

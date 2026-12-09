@@ -1,0 +1,74 @@
+# 回写执行器配置。默认 audit_only：审批后只推进审计状态，不写业务库。
+# 可用 EXECUTION_MODE 环境变量覆盖（audit_only|api|sql|dry_run），用于故障路径验证。
+mode: audit_only
+
+audit_only:
+  result_message: "审计闭环完成，未对业务库写入（后端不可达/默认安全模式）"
+
+api:
+  base_url: "http://127.0.0.1:5005"
+  timeout_seconds: 3
+  # 【统一契约】路径只写在 config/api-contract.json；这里用 contract_ref 引用。
+  # resolve_contract_refs() 会把 ref 展开为 path/http_method/url，业务参数仍留在本文件。
+  endpoints:
+    suggest_waves:
+      contract_ref: wmsWave.addWave
+    suggest_locations:
+      contract_ref: wmsRack3D.createTask
+    suggest_reslot:
+      contract_ref: wmsRack3D.createTask
+    forecast_demand:
+      contract_ref: wmsAiExecution.create
+    predict_stockout:
+      contract_ref: wmsAiExecution.create
+    suggest_replenishment:
+      contract_ref: wmsInventory.refreshTotal
+    suggest_transfer:
+      contract_ref: wmsAiExecution.create
+    forecast_labor:
+      contract_ref: wmsAiExecution.create
+    detect_anomalies:
+      contract_ref: wmsAiExecution.create
+    predict_fulfillment_risk:
+      contract_ref: wmsAiExecution.create
+    predict_maintenance:
+      contract_ref: wmsAiExecution.create
+    suggest_pick_path:
+      contract_ref: wmsAiExecution.create
+    default:
+      contract_ref: wmsAiExecution.create
+  # 23.1 业务风险兜底示例：只读 precheck + 执行前逻辑快照。
+  # guard 为安全 AST 白名单表达式；snapshot_where 用建议的 input_params 参数化绑定。
+  # URL 来自统一契约，表别名/列名仍只在本文件出现，Python 只认逻辑 token。
+  endpoint_policies:
+    suggest_replenishment:
+      snapshot_tables: [inventory]
+      snapshot_where:
+        id: "${input_params.warehouse_id}"
+      precheck:
+        contract_ref: wmsInventory.page
+        query_params:
+          warehouseId: "${input_params.warehouse_id}"
+        guard: "result.total >= 1"
+        fail_message: "装载明细为空，拒绝覆盖重算库存"
+
+# sql 模式默认不给任何 suggestion_type 配置映射，未映射时一律 failed，禁止写业务库。
+# 如确需启用，需在 whitelist 中登记表和列，并在 mappings 中给出字段路径；
+# 执行器只使用 YAML 中的标识符并参数化绑定值，不接受来自请求的 SQL 片段。
+sql:
+  connection_env:
+    host: DB_HOST
+    port: DB_PORT
+    user: DB_ROOT_USER
+    password: DB_ROOT_PASSWORD
+    database: DB_NAME
+  whitelist:
+    inventory:
+      table: wms_inventory
+      columns: [id, qty]
+      primary_key: id
+    outbound_order:
+      table: wms_outbound_order
+      columns: [id, priority]
+      primary_key: id
+  mappings: {}

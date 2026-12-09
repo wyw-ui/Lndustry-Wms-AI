@@ -7,5 +7,5 @@ window.__env__ = {
   "VITE_API_URL": "http://localhost:5005",
   "VITE_DEFAULT_USER": "superAdmin.NET",
   "VITE_DEFAULT_USER_PASSWORD": "123456",
-  "VITE_BUILD_TIMESTAMP": "2026-12-07 08:40:51"
+  "VITE_BUILD_TIMESTAMP": "2026-12-09 08:56:41"
 } 

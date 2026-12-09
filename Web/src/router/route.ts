@@ -138,6 +138,27 @@ export const staticRoutes: Array<RouteRecordRaw> = [
 			isPublic: true,
 		},
 	},
+	{
+		// AI Copilot：用 Layout 包裹，进入后显示在系统框架内（顶栏 + 侧边栏），不再全屏独占。
+		// 子路由保留 name='wmsAiCopilot'，顶栏机器人入口 router.push({name}) 照常可用。
+		path: '/wms/aiCopilot',
+		component: () => import('/@/layout/index.vue'),
+		meta: {
+			title: 'AI Copilot',
+			isHide: true,
+		},
+		children: [
+			{
+				path: '',
+				name: 'wmsAiCopilot',
+				component: () => import('/@/views/wms/aiCopilot/index.vue'),
+				meta: {
+					title: 'AI Copilot',
+					icon: 'ele-ChatDotRound',
+				},
+			},
+		],
+	},
 	/**
 	 * 提示：写在这里的为全屏界面，不建议写在这里
 	 * 请写在 `dynamicRoutes` 路由数组中
