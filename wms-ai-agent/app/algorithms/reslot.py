@@ -110,6 +110,7 @@ def suggest_reslot(
             available_locations.append(location)
 
     suggestions: list[ReSlotSuggestion] = []
+    no_change_count = 0
     for sku_id in ranked[: max(1, min(top_n, 50))]:
         sku = sku_by_id.get(sku_id)
         if sku is None:
@@ -138,6 +139,10 @@ def suggest_reslot(
 
         current_code = current_location.get(sku_id, (None, None))[1]
         has_current = bool(current_code and current_code in coords)
+        # 已在最优库位时不生成"从A搬到A"的无效建议，否则测评会质疑收益为 0
+        if has_current and current_code == best_location.code:
+            no_change_count += 1
+            continue
         if has_current:
             current_distance = _distance(coords[current_code], anchor)
             # 指标1：物理距离缩短率（只用距离，不混综合得分）
@@ -182,6 +187,8 @@ def suggest_reslot(
         )
 
     warnings: list[str] = []
+    if no_change_count:
+        warnings.append(f"{no_change_count} 个SKU已在最优库位，未生成无效搬移建议")
     if sample_days < 30 or len(movables) < 20:
         warnings.append(
             f"样本不足：跨度{sample_days}天 / {len(movables)}条流水，建议仅供人工复核"

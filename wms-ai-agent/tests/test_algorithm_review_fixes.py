@@ -144,7 +144,7 @@ check("3b 趋势平滑：趋势被钳制在 [min,max]", -90 <= trend_pct <= 200,
 reslot_movements = [
     StockMovement(id=i + 1, sku_id=1, sku_code="SKU-1", movement_type="SALES_OUT",
                   direction=2, quantity=Decimal("10"), biz_no=f"B-{i}",
-                  location_code="A-01",
+                  location_code="A-02",  # 当前在较远库位，最优应为更近的 A-01
                   occurred_at=now - timedelta(days=40 - i * 3))
     for i in range(30)
 ]
@@ -160,6 +160,19 @@ if result.suggestions:
           f"gain={gain}")
 else:
     check("4a 收益拆分：有建议生成", False, "无建议")
+
+# 4c 已在最优库位时不得生成"从A搬到A"的无效建议
+same_loc = suggest_reslot(
+    [StockMovement(id=1, sku_id=1, sku_code="SKU-1", movement_type="SALES_OUT",
+                   direction=2, quantity=Decimal("10"), location_code="A-01",
+                   occurred_at=now - timedelta(days=1)) for _ in range(21)],
+    reslot_skus, reslot_locations, top_n=1,
+)
+check("4c 已在最优库位时不生成无效搬移建议",
+      not same_loc.suggestions, f"suggestions={same_loc.suggestions}")
+check("4d 无效搬移被计入 warning",
+      any("未生成无效搬移建议" in w for w in same_loc.data_quality.warnings),
+      f"warnings={same_loc.data_quality.warnings}")
 result_no_current = suggest_reslot(
     [], reslot_skus, reslot_locations, top_n=1)
 check("4b 无流水时不硬编 50.0 收益",
