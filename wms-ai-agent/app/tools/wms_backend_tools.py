@@ -1,13 +1,4 @@
-"""WMS 后台融合推荐工具（只读）。
-
-产品契约（用户明确要求）：客户只想要一个结果，不参与"后台 vs AI"的选择。
-
-- 后台只读推荐接口 = 合法性地基：预占、满位、托盘承载、策略规则、最少出库任务。
-- AI 仲裁 = 在后台合法候选内做确定性重排（就近、剩余承载、空位优先、拣货顺序）。
-- 普通回答只输出一个"最终推荐"，由工具层直接渲染，不交给 LLM 二次并列归纳。
-- 对比能力仅用于测评：用户明确要求"对比后台和 AI"时传 compare=true，才附内部对比段。
-- 鉴权：token 由前端请求头 X-WMS-Token 透传，AI 服务不保存后台账号密码。
-"""
+""
 from __future__ import annotations
 
 import contextvars
@@ -22,7 +13,7 @@ from ..algorithms.intelligence import _nearest_route
 from ..domain.models import ToolResult
 from .registry import ToolDefinition, ToolRegistry
 
-# 由 /chat 端点在请求入口设置，工具执行时读取；不影响工具函数签名。
+
 wms_token_var: contextvars.ContextVar[str] = contextvars.ContextVar("wms_token", default="")
 wms_base_var: contextvars.ContextVar[str] = contextvars.ContextVar(
     "wms_base", default="http://127.0.0.1:5005"
@@ -58,11 +49,7 @@ def _get(path: str, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _humanize_putaway_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """把后台 VO 的歧义字段重命名，防止 LLM 把排序权重误读成 kg。
-
-    后台 `aisleWeight` 是策略排序用的权重分（无单位），不是公斤；
-    转换后工具层自己解析用于仲裁，LLM 只读最终中文结果。
-    """
+    ""
     out: list[dict[str, Any]] = []
     for row in rows or []:
         item = dict(row)
@@ -86,7 +73,7 @@ def _humanize_putaway_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _as_float(value: Any, default: float | None = None) -> float | None:
-    """从数字或带中文注释的字符串里取数值，取不到返回 default。"""
+    ""
     if value is None or isinstance(value, bool):
         return default
     try:
@@ -109,7 +96,7 @@ def _first(item: dict[str, Any], keys: tuple[str, ...]) -> Any:
 
 
 def _location_coords(code: Any) -> tuple[float, float] | None:
-    """从库位编码中近似提取坐标，仅用于合法候选内的路径排序。"""
+    ""
     numbers = [int(part) for part in re.findall(r"\d+", str(code or ""))]
     if len(numbers) < 2:
         return None
@@ -148,16 +135,16 @@ def _material_label(item: dict[str, Any]) -> str:
 
 
 def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """在后台合法候选内做 AI 重排：每条入库明细只保留一个最终库位。"""
+    ""
     final_rows: list[dict[str, Any]] = []
     for row in rows or []:
         candidates = list(row.get("candidates") or [])
         scored: list[tuple[float, int, dict[str, Any]]] = []
         for index, candidate in enumerate(candidates):
-            score = max(0.0, 30.0 - index * 3.0)  # 尊重后台策略的先验排序
+            score = max(0.0, 30.0 - index * 3.0)  
             cost = _as_float(candidate.get("策略排序权重"))
             if cost is not None:
-                score -= min(max(cost, 0.0) / 100.0, 12.0)  # 代价越小越近
+                score -= min(max(cost, 0.0) / 100.0, 12.0)  
             remain = _as_float(candidate.get("剩余承重kg"))
             if remain is not None and remain >= 0:
                 score += min(remain / 1000.0, 6.0)
@@ -189,7 +176,7 @@ def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _arbitrate_pick(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """在后台合法货源内做 AI 路径重排：只输出一个执行顺序，不改变分配数量。"""
+    ""
     if not rows:
         return []
     ordered_codes = _route_order([row.get("locationCode") for row in rows])
@@ -241,7 +228,7 @@ def _compose_final_answer(
 
 
 def _comparison_block(raw_rows: list[dict[str, Any]], final_rows: list[dict[str, Any]], kind: str) -> str:
-    """仅测评模式使用；普通客户不会看到这一段。"""
+    ""
     raw_codes: list[str] = []
     for row in raw_rows:
         for candidate in row.get("candidates") or []:
@@ -266,12 +253,12 @@ def _comparison_block(raw_rows: list[dict[str, Any]], final_rows: list[dict[str,
 
 
 def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
-    """注册两个只读的"统一最终推荐"工具，供意图识别与 LLM 选择。"""
+    ""
 
     def wms_recommend_putaway(
         inbound_order_id: int, top_n: int = 3, strategy_code: str | None = None, compare: bool = False
     ) -> dict[str, Any]:
-        """按真实入库单给出最终上架库位（后台合法性 + AI 内部仲裁）。"""
+        ""
         result = _get(
             "/api/wmsInboundOrder/recommendPutawayTargets",
             {"orderId": inbound_order_id, "topN": top_n, "strategyCode": strategy_code},
@@ -313,7 +300,7 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
         strategy_code: str | None = None,
         compare: bool = False,
     ) -> dict[str, Any]:
-        """按真实波次/出库单给出最终拣货货源（后台合法性 + AI 路径重排）。"""
+        ""
         params: dict[str, Any] = {"StrategyCode": strategy_code}
         if wave_id and wave_id > 0:
             params["WaveId"] = wave_id

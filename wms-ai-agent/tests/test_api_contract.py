@@ -1,6 +1,4 @@
-"""统一接口契约：单一真源 + 代码引用约束。"""
-from __future__ import annotations
-
+""
 import json
 import re
 from pathlib import Path
@@ -33,7 +31,7 @@ def test_generated_client_contains_all_contract_paths() -> None:
     contract = json.loads((BASE_DIR / "config" / "api-contract.json").read_text(encoding="utf-8"))
     for service in ("ai", "wms"):
         for endpoint in contract["services"][service]["endpoints"].values():
-            # 生成格式是 path: "..."，直接验证路径字符串出现即可
+            
             assert endpoint["path"] in generated
 
 
@@ -48,7 +46,7 @@ def test_frontend_wms_layer_references_generated_contract() -> None:
     index_ts = (WEB_API / "index.ts").read_text(encoding="utf-8")
     assert "contract.generated" in index_ts
     assert index_ts.count("WMS_ENDPOINTS[") > 100
-    # 仅允许编码规则那条带 query 的模板字符串，不允许其它 /api/ 字面量
+    
     literals = re.findall(r"request\.(?:get|post)\(\s*['\"`]([^'\"`]+)", index_ts)
     assert all("${WMS_ENDPOINTS[" in item for item in literals)
 

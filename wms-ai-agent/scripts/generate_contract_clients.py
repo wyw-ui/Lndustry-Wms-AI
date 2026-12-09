@@ -1,12 +1,4 @@
-"""从 config/api-contract.json 生成前端可引用的 TypeScript 常量。
-
-契约是唯一真源；前端代码只引用 contract.generated.ts 中的 path/method，
-禁止再在 ai.ts / index.ts / 页面里散落新的 /api/ 路径字面量。
-
-用法：
-    python wms-ai-agent/scripts/generate_contract_clients.py
-    # 或在 Web 目录：pnpm run sync-api-contract
-"""
+""
 from __future__ import annotations
 
 import json

@@ -1,7 +1,4 @@
-"""23.1 接口业务风险兜底：precheck / 快照 / dry-run / rollback 契约测试。
-
-所有后端调用走 httpx.MockTransport；不连接真实业务库、不打真实 WMS。
-"""
+""
 from __future__ import annotations
 
 import asyncio

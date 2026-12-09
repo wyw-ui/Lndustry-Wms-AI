@@ -1,11 +1,4 @@
-"""意图样例库配置与 14B 兼容性回归测试。
-
-背景：切到 qwen2.5:14b 后发现"每个仓库各有多少库存"被稳定误判为
-query_inventory。根因不是模型，而是 _build_prompt 硬编码只展示前 6 条样例，
-后加的区分样例被截掉。本测试固化两条规则：
-1. 样例展示条数由配置驱动，默认值足够覆盖 14B 所需的区分样例；
-2. inventory_summary 必须包含按仓库汇总的问法，query_inventory 保留按物料明细。
-"""
+""
 from __future__ import annotations
 
 from pathlib import Path

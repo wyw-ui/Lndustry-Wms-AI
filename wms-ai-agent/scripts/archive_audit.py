@@ -1,8 +1,4 @@
-"""审计建议归档：把已终态且过期的建议及审批日志转存到历史表后删除原行。
-
-选择“历史表”而不是 JSON 文件：保留关系结构与索引，便于后续审计查询；
-归档动作默认 dry-run，必须显式 --apply 才写库。
-"""
+""
 from __future__ import annotations
 
 import argparse

@@ -1,8 +1,4 @@
-"""审计库数据访问层：唯一允许出现物理库名/表名/列名的 Python 模块。
-
-其它模块只使用逻辑字段名（status、approved_by、content ...），
-物理标识符全部来自 config/audit_schema.yaml。
-"""
+""
 from __future__ import annotations
 
 import json
@@ -19,7 +15,7 @@ from .state import AuditConflict, AuditNotFound, transition
 
 _JSON_FIELDS = {"input_params", "content", "execution_result", "rows_json"}
 
-# 前端真实执行回调只做留痕，不参与状态机；仅允许已批准/已执行的建议登记。
+
 EXECUTION_TRACE_ACTION = "execution_trace"
 EXECUTION_TRACE_STATUSES = frozenset({"approved", "executed"})
 
@@ -38,7 +34,7 @@ class AuditStore:
     def __init__(self, schema: AuditSchema) -> None:
         self.schema = schema
 
-    # ---------- 连接与初始化 ----------
+    
     def _root_kwargs(self, database: str | None) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "host": os.environ["DB_HOST"],
@@ -71,7 +67,7 @@ class AuditStore:
         finally:
             connection.close()
 
-    # ---------- 行转换 ----------
+    
     def _to_logical(self, logical_table: str, row: Mapping[str, Any] | None) -> dict | None:
         if row is None:
             return None
@@ -110,7 +106,7 @@ class AuditStore:
         )
         return int(cursor.lastrowid)
 
-    # ---------- 查询 ----------
+    
     def get(self, suggestion_id: int) -> dict | None:
         connection = pymysql.connect(**self._root_kwargs(self.schema.database))
         try:
@@ -147,7 +143,7 @@ class AuditStore:
         finally:
             connection.close()
 
-    # ---------- 写入 ----------
+    
     def create(
         self,
         suggestion_type: str,
@@ -330,9 +326,9 @@ class AuditStore:
         finally:
             connection.close()
 
-    # ---------- 真实执行留痕（前端持有 WMS token 直接写库后回调） ----------
+    
     def _execution_traces_from_log(self, cursor: Any, suggestion_id: int) -> list[dict]:
-        """从 approval_log.detail_json 解析执行留痕；不改动旧字段语义。"""
+        ""
         cursor.execute(
             f"SELECT {self._columns('approval_log', 'detail')} "
             f"FROM {_ident(self.schema.table('approval_log'))} "
@@ -355,7 +351,7 @@ class AuditStore:
 
     @staticmethod
     def _append_execution_trace(existing: Any, trace: Mapping[str, Any]) -> dict:
-        """把真实执行信息挂到 execution_result_json 的专属键，不覆盖旧执行结果。"""
+        ""
         if isinstance(existing, Mapping):
             result = dict(existing)
         elif isinstance(existing, str):
@@ -374,7 +370,7 @@ class AuditStore:
         return result
 
     def execution_traces(self, suggestion_id: int) -> list[dict]:
-        """返回某建议的全部真实执行留痕；建议不存在抛 AuditNotFound。"""
+        ""
         connection = pymysql.connect(**self._root_kwargs(self.schema.database))
         try:
             with connection.cursor() as cursor:
@@ -399,7 +395,7 @@ class AuditStore:
         external_no: str,
         detail: Mapping[str, Any],
     ) -> dict:
-        """幂等登记前端回调的真实执行结果；只留痕，不推进建议状态。"""
+        ""
         external_id = str(external_id)
         connection = pymysql.connect(
             **{**self._root_kwargs(self.schema.database), "autocommit": False}
@@ -421,7 +417,7 @@ class AuditStore:
                     raise AuditConflict(
                         f"状态冲突：仅 approved/executed 可登记执行留痕，当前为 {status!r}"
                     )
-                # 建议行加锁 + 同一事务内查重，避免并发回调重复写日志。
+                
                 for existing in self._execution_traces_from_log(cursor, suggestion_id):
                     if (
                         existing.get("execution_type") == execution_type
@@ -479,11 +475,7 @@ class AuditStore:
         external_no: str,
         detail: Mapping[str, Any],
     ) -> dict:
-        """登记不关联建议的 AI 操作（如对话式填表新增单据）。
-
-        复用审批日志表与 execution_trace action，suggestion_id 用 0 表示无建议来源，
-        这样全局操作日志无需另建表即可统一展示所有 AI 操作。
-        """
+        ""
         trace = {
             "execution_type": execution_type,
             "external_id": str(external_id),
@@ -508,11 +500,7 @@ class AuditStore:
             connection.close()
 
     def all_execution_traces(self, limit: int = 200) -> list[dict]:
-        """全局操作日志：所有建议的真实执行留痕，按时间倒序。
-
-        供前端「操作日志」页展示全部通过 AI 执行过的任务。
-        数据与单建议留痕同源（approval_log 的 execution_trace 行），不另建表。
-        """
+        ""
         connection = pymysql.connect(**self._root_kwargs(self.schema.database))
         try:
             with connection.cursor() as cursor:
@@ -557,7 +545,7 @@ class AuditStore:
         finally:
             connection.close()
 
-    # ---------- 执行前快照 / 回滚（23.1） ----------
+    
     def _business_kwargs(self, execution_config: ExecutionConfig) -> dict[str, Any]:
         env_map = (execution_config.raw.get("sql") or {}).get("connection_env") or {}
         kwargs: dict[str, Any] = {
@@ -580,7 +568,7 @@ class AuditStore:
         where: Mapping[str, Any],
         primary_key: str,
     ) -> list[dict[str, Any]]:
-        """按 YAML 白名单读回将被影响的行；表名/列名全部来自执行配置。"""
+        ""
         if not columns or primary_key not in columns:
             raise ValueError("快照白名单缺少列或主键")
         for name in [table, *columns, *where.keys(), primary_key]:
@@ -654,7 +642,7 @@ class AuditStore:
         execution_config: ExecutionConfig,
         note: str = "",
     ) -> dict:
-        """按快照反向写回业务库并推进状态到 rolled_back；重复回滚返回 AuditConflict。"""
+        ""
         connection = pymysql.connect(
             **{**self._root_kwargs(self.schema.database), "autocommit": False}
         )

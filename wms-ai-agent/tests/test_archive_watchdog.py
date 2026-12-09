@@ -1,4 +1,4 @@
-"""归档 watchdog 纯逻辑测试：不真连库、不真 sleep、不真启动常驻进程。"""
+""
 from __future__ import annotations
 
 import os
@@ -111,7 +111,7 @@ def test_loop_continues_after_exception():
     )
     assert len(calls) == 3
     assert any('异常' in line and '模拟异常' in line for line in logs)
-    # 3 次定时等待 + 1 次异常退避
+    
     assert len(sleeps) == 4 and 60.0 in sleeps
 
 

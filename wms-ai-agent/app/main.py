@@ -1,4 +1,4 @@
-"""FastAPI 入口：/health、/chat、/tools 与人工审批 HTTP 端点。"""
+""
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +31,7 @@ from .tools.inventory_tools import build_inventory_tools
 from .tools.registry import WRITE_TOOL_STUBS
 from .tools import wms_backend_tools
 
-# 只有建议类工具会落痕；库存查询类不落痕。写能力绝不注册进 ToolRegistry。
+
 SUGGESTION_TOOLS = {
     "suggest_waves",
     "suggest_locations",
@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _suggestion_sweep_loop(sweeper: StalenessSweeper) -> None:
-    """后台定时巡检；先 sleep 再跑，避免与启动首轮重复。"""
+    ""
     while True:
         try:
             await asyncio.sleep(sweeper.config.interval_seconds)
@@ -65,26 +65,26 @@ async def _suggestion_sweep_loop(sweeper: StalenessSweeper) -> None:
                 )
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # 单轮异常不能让常驻任务退出
+        except Exception as exc:  
             logger.warning("建议时效巡检循环异常：%s", exc)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings = get_settings()  # 先加载 .env，DB_ROOT_* 在此时注入
-    # /health 探活缓存：TTL 读 .env 的 HEALTH_CACHE_TTL，0 表示禁用。
+    settings = get_settings()  
+    
     app.state.health_cache = _get_health_cache()
     adapter_config = load_adapter()
     adapter = SqlAdapter(adapter_config)
     registry = register_intelligence_tools(
         register_algorithm_tools(build_inventory_tools(adapter), adapter), adapter
     )
-    # 全菜单只读查询（28 类主数据/单据），由 config/entity_catalog.yaml 驱动
+    
     registry = register_entity_tools(registry, adapter.connection_kwargs)
-    # 融合：后台合法候选 + AI 内部仲裁，只返回最终推荐（token 由前端透传，AI 服务不存凭据）
+    
     registry = wms_backend_tools.register_wms_backend_tools(registry)
-    # LLM 后端由 LLM_BACKEND 决定：默认 ollama，真实部署可切 vLLM + 14B。
-    # 工厂返回的客户端响应结构统一，orchestrator 与意图识别无需改动。
+    
+    
     client = create_llm_client(settings)
     app.state.settings = settings
     app.state.adapter = adapter
@@ -92,10 +92,10 @@ async def lifespan(app: FastAPI):
     app.state.client = client
     app.state.orchestrator = Orchestrator(client, registry, settings.agent_mode)
 
-    # 对话式填表会话（内存态，TTl 清理；服务重启即失效，不落库）
+    
     app.state.form_sessions: dict[str, dict[str, Any]] = {}
 
-    # 审计接线失败不应让问答服务整体起不来；端点通过 503 明确暴露。
+    
     app.state.audit_error = None
     try:
         schema = load_audit_schema()
@@ -113,7 +113,7 @@ async def lifespan(app: FastAPI):
         app.state.audit_schema = None
         app.state.audit_error = str(exc)
 
-    # 主动巡检：不等人刷新，定时把"后台已先处理"的 pending 建议自动置为失效。
+    
     sweep_config = SweepConfig.from_env()
     app.state.sweep_config = sweep_config
     app.state.staleness_sweeper = None
@@ -123,7 +123,7 @@ async def lifespan(app: FastAPI):
         try:
             sweeper = StalenessSweeper(store, adapter, sweep_config)
             app.state.staleness_sweeper = sweeper
-            # 启动即巡检一次：补上停机期间被后台处理掉的旧建议。
+            
             startup_sweep = await asyncio.to_thread(sweeper.sweep_once)
             if startup_sweep.get("stale"):
                 logger.info(
@@ -151,9 +151,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="通用 WMS AI 接入服务", version="0.1.0", lifespan=lifespan)
 
-# 浏览器前端（默认 localhost 开发态）直连本服务的跨域支持。
-# AI 服务无鉴权，生产部署务必用 AI_CORS_ORIGINS 收紧为明确的前端域名，
-# 不要用 '*'（凭据/内网暴露风险）。逗号分隔多个来源。
+
+
+
 _cors_raw = os.environ.get(
     "AI_CORS_ORIGINS",
     "http://localhost:8888,http://127.0.0.1:8888,http://localhost:5173,http://127.0.0.1:5173",
@@ -195,7 +195,7 @@ class RollbackRequest(BaseModel):
 
 
 class ExecutionTraceRequest(BaseModel):
-    """前端用登录 token 直接调 WMS API 成功后的回调载荷；AI 服务不写业务库。"""
+    ""
 
     actor: str = Field(..., min_length=1, description="确认执行的操作人，必填")
     execution_type: str = Field(..., min_length=1, description="wave_created / wave_issued / putaway_issued 等")
@@ -205,7 +205,7 @@ class ExecutionTraceRequest(BaseModel):
 
 
 class OperationLogRequest(BaseModel):
-    """对话式填表等不关联建议的 AI 操作留痕载荷。"""
+    ""
 
     actor: str = Field(..., min_length=1, description="操作人，必填")
     execution_type: str = Field(..., min_length=1, description="form_create_<form_key> 等操作类型")
@@ -243,7 +243,7 @@ def _audit_http_error(exc: Exception) -> HTTPException:
 async def _record_suggestion_calls(
     result: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """把 /chat 中成功的建议类工具结果落为 pending 草稿；失败不影响问答。"""
+    ""
     store = app.state.store
     audit_error: str | None = getattr(app.state, "audit_error", None)
     recorded: list[dict[str, Any]] = []
@@ -292,7 +292,7 @@ HealthProbe = tuple[bool, str | None, dict[str, Any]]
 
 
 def _health_cache_ttl() -> float:
-    """HEALTH_CACHE_TTL（秒）：非法值回退 5，0 表示禁用缓存。"""
+    ""
     raw = os.environ.get("HEALTH_CACHE_TTL")
     if raw is None or not str(raw).strip():
         return DEFAULT_HEALTH_CACHE_TTL
@@ -303,7 +303,7 @@ def _health_cache_ttl() -> float:
 
 
 class HealthProbeCache:
-    """进程内 TTL 探活缓存；asyncio.Lock 防止并发请求惊群重复打 DB/Ollama。"""
+    ""
 
     def __init__(self, ttl: float) -> None:
         self.ttl = max(0.0, float(ttl))
@@ -370,7 +370,7 @@ async def health() -> dict[str, Any]:
         "database": adapter.config.database,
         "db": {"ok": db_ok, "error": db_error},
         "llm": llm,
-        # 保留旧字段，避免已有前端/探活脚本因切换字段而中断。
+        
         "ollama": llm_health,
         "tools": app.state.registry.names(),
         "audit": {
@@ -393,7 +393,7 @@ async def health() -> dict[str, Any]:
 @app.post("/chat")
 async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     orchestrator: Orchestrator = app.state.orchestrator
-    # 融合模式：把前端已登录 token 透传给后台只读推荐工具；AI 服务不保存 WMS 凭据。
+    
     token = http_request.headers.get("X-WMS-Token", "")
     wms_backend_tools.wms_token_var.set(token)
     settings: Any = app.state.settings
@@ -418,17 +418,14 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
 
 @app.get("/forms")
 async def list_forms() -> dict[str, Any]:
-    """可对话式填写的表单清单。"""
+    ""
     forms = form_filler.list_forms()
     return {"forms": forms, "confirm_mode": "preview_only"}
 
 
 @app.post("/form/chat")
 async def form_chat(request: FormChatRequest) -> dict[str, Any]:
-    """对话式填表：识别意图 -> 抽字段 -> 追问缺失 -> 字段齐了返回预览数据。
-
-    AI 服务只产出表单草稿与预览，不写库；写入由前端用已登录 token 调 WMS add 接口。
-    """
+    ""
     client: Any = app.state.client
     sessions: dict[str, dict[str, Any]] = app.state.form_sessions
     sid = request.session_id.strip() or f"form-{int(time.time() * 1000)}-{os.getpid()}"
@@ -444,7 +441,7 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
                 "session_id": sid, "form": None,
                 "answer": "我理解您想填一张表单，但没识别到是哪一张。请明确说要填什么，例如【新建入库单】。",
             }
-        # 新增/修改模式：前端可显式传入，否则从话里识别修改动词
+        
         mode = request.mode if request.mode in {"create", "update"} else form_filler.detect_form_mode(request.message)
         collected: dict[str, Any] = {}
         if mode == "update":
@@ -464,8 +461,8 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
 
     form_key = session["form_key"]
     mode = session.get("mode", "create")
-    # 从用户这句话抽取字段并合并（只抽取用户明确给出的）；
-    # 修改模式下已有值作为基底，用户这句话里说要改的字段覆盖它。
+    
+    
     extracted = await form_filler.extract_fields(form_key, request.message, client)
     if extracted:
         session["collected"].update({k: v for k, v in extracted.items() if v not in (None, "")})
@@ -525,10 +522,7 @@ async def create_suggestion(payload: CreateSuggestionRequest) -> dict[str, Any]:
 
 @app.post("/suggestions/sweep")
 async def sweep_suggestions() -> dict[str, Any]:
-    """主动巡检：把"后台已先处理"的 pending 建议自动置为 rejected，并写审计日志。
-
-    只写 AI 审计库，不改后台业务数据；运维/测评可随时手动触发验证。
-    """
+    ""
     sweeper = getattr(app.state, "staleness_sweeper", None)
     if sweeper is None:
         raise HTTPException(
@@ -576,10 +570,7 @@ async def get_approval_log(suggestion_id: int) -> dict[str, Any]:
 
 @app.post("/operation-logs")
 async def record_operation_log(payload: OperationLogRequest) -> dict[str, Any]:
-    """登记所有通过 AI 完成但不关联建议的操作（如对话式填表新增单据）。
-
-    只写审计留痕，不碰业务库；与建议执行留痕共用全局操作日志展示。
-    """
+    ""
     _audit_guard()
     try:
         return await asyncio.to_thread(
@@ -596,7 +587,7 @@ async def record_operation_log(payload: OperationLogRequest) -> dict[str, Any]:
 
 @app.get("/execution-traces")
 async def get_all_execution_traces() -> dict[str, Any]:
-    """全局操作日志：返回所有通过 AI 执行过的任务留痕（按时间倒序）。"""
+    ""
     _audit_guard()
     try:
         items = await asyncio.to_thread(app.state.store.all_execution_traces)
@@ -607,7 +598,7 @@ async def get_all_execution_traces() -> dict[str, Any]:
 
 @app.get("/suggestions/{suggestion_id}/execution-trace")
 async def get_execution_trace(suggestion_id: int) -> dict[str, Any]:
-    """返回该建议触发的全部真实波次/任务留痕，供前端展示。"""
+    ""
     _audit_guard()
     try:
         items = await asyncio.to_thread(app.state.store.execution_traces, suggestion_id)
@@ -620,7 +611,7 @@ async def get_execution_trace(suggestion_id: int) -> dict[str, Any]:
 async def record_execution_trace(
     suggestion_id: int, payload: ExecutionTraceRequest
 ) -> dict[str, Any]:
-    """前端执行成功后的回调登记：只写审计留痕，不推进建议状态。"""
+    ""
     _audit_guard()
     try:
         return await asyncio.to_thread(
@@ -675,7 +666,7 @@ async def reject_suggestion(
 async def rollback_suggestion(
     suggestion_id: int, payload: RollbackRequest
 ) -> dict[str, Any]:
-    """按执行前快照反向写回业务库；仅 executed/failed 可回滚，重复回滚 409。"""
+    ""
     _audit_guard()
     execution_config = getattr(app.state, "execution_config", None) or load_execution_config()
     try:

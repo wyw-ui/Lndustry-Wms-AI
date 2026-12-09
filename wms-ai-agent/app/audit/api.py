@@ -1,4 +1,4 @@
-"""人工审批 HTTP 端点：不属于 LLM function calling 工具。"""
+""
 from __future__ import annotations
 
 from typing import Any
@@ -48,7 +48,7 @@ def _http_error(exc: Exception) -> HTTPException:
 async def create_suggestion(
     payload: CreateSuggestionRequest, request: Request
 ) -> dict[str, Any]:
-    """显式保存建议草稿；此能力不注册为 function calling 工具。"""
+    ""
     try:
         suggestion = await _service(request).create(
             payload.suggestion_type,

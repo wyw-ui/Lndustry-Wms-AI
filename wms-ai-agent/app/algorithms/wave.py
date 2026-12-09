@@ -1,16 +1,4 @@
-"""波次组合建议（纯函数）。
-
-策略菜单：
-- AUTO / SKU / CATEGORY / PRIORITY：软打分贪心（原有）
-- SAVINGS：Clarke-Wright 合并节省距离，按 savings 降序合批
-- SEED：选库位数最多的种子，围绕种子相似度成批 + SHIFT 局部搜索
-
-硬约束（第一级评审修复）：
-- 同仓强约束
-- 单波件数 / 体积 / 重量上限：候选超限直接跳过，不进入软打分
-- 数据缺失时只做能做的校验，并标注 capacity_status=partial_data / no_data
-- 单订单自身超限则保留该单并给 warning（不丢单），由人工拆分
-"""
+""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -90,7 +78,7 @@ def _distance(code: str, coords: LocationCoords, anchor: tuple[float, float]) ->
 
 
 def _metrics(order: OutboundOrder) -> Metrics:
-    """聚合订单件数/体积/重量，并标记数据是否可用。"""
+    ""
     qty = sum((line.quantity for line in order.lines), Decimal("0"))
     volume = sum((line.volume_cm3 for line in order.lines), Decimal("0"))
     weight = sum((line.weight_kg for line in order.lines), Decimal("0"))
@@ -106,7 +94,7 @@ def _capacity_ok(
     check_volume: bool,
     check_weight: bool,
 ) -> tuple[bool, str | None]:
-    """硬约束检查：任一上限超限直接拒绝，不参与软打分。"""
+    ""
     cur_qty = sum((m[0] for m in cluster_metrics), Decimal("0"))
     cur_vol = sum((m[1] for m in cluster_metrics), Decimal("0"))
     cur_wt = sum((m[2] for m in cluster_metrics), Decimal("0"))
@@ -120,7 +108,7 @@ def _capacity_ok(
 
 
 def _hard_metrics(orders: list[OutboundOrder]) -> tuple[bool, bool, list[str]]:
-    """判断本批订单是否有体积/重量数据，并生成数据质量 warning。"""
+    ""
     has_volume = any(_metrics(o)[3] for o in orders)
     has_weight = any(_metrics(o)[4] for o in orders)
     warnings: list[str] = []
@@ -152,14 +140,14 @@ def _greedy_batches(
     check_weight: bool,
     skipped_out: list[dict[str, Any]] | None,
 ) -> list[list[OutboundOrder]]:
-    """软打分贪心 + 容量硬约束。"""
+    ""
     remaining = sorted(orders, key=_priority_key)
     batches: list[list[OutboundOrder]] = []
     while remaining:
         seed = remaining.pop(0)
         cluster = [seed]
         cluster_metrics = [_metrics(seed)]
-        # 单订单自身超限不丢单，记录 warning 由人工拆分
+        
         seed_metrics = cluster_metrics[0]
         if seed_metrics[0] > cap["max_quantity"] or (
             check_volume and seed_metrics[1] > cap["max_volume_cm3"]
@@ -200,7 +188,7 @@ def _global_anchor(coords: LocationCoords) -> tuple[float, float]:
 
 
 def _order_anchor_distance(order: OutboundOrder, coords: LocationCoords) -> float:
-    """订单库位到全局锚点的最小距离，Savings 的距离口径。"""
+    ""
     if not coords:
         return 0.0
     anchor = _global_anchor(coords)
@@ -220,7 +208,7 @@ def _savings_batches(
     check_weight: bool,
     skipped_out: list[dict[str, Any]] | None,
 ) -> list[list[OutboundOrder]]:
-    """Clarke-Wright Savings：s(q,r) = d(q) + d(r) - d(q∪r)，按节省降序合并。"""
+    ""
     remaining = sorted(orders, key=_priority_key)
     d = {o.order_no: _order_anchor_distance(o, coords) for o in remaining}
     anchor = _global_anchor(coords)
@@ -289,7 +277,7 @@ def _seed_batches(
     local_search_iterations: int,
     skipped_out: list[dict[str, Any]] | None,
 ) -> list[list[OutboundOrder]]:
-    """种子 + SHIFT 局部搜索：先按库位数选种子，再相似度成批，最后尝试交换改进。"""
+    ""
     remaining = sorted(
         orders,
         key=lambda o: (-len(_valid_location_codes(o)), -_metrics(o)[0], _priority_key(o)),
@@ -313,7 +301,7 @@ def _seed_batches(
             metrics.append(_metrics(chosen))
             remaining.remove(chosen)
 
-        # SHIFT 局部搜索：用 remaining 中兼容订单替换 cluster 中贡献最低者
+        
         for _ in range(max(0, min(local_search_iterations, 100))):
             if not remaining:
                 break
@@ -354,7 +342,7 @@ def _finalize_wave(
     warnings: list[str],
     capacity_status: str,
 ) -> WaveSuggestion:
-    """把一批订单统一封装为 WaveSuggestion（所有策略共用）。"""
+    ""
     all_codes = [code for order in cluster for code in _valid_location_codes(order)]
     known = [code for code in all_codes if code in coords]
     location_status = "location_unavailable"
@@ -428,13 +416,7 @@ def suggest_waves(
     local_search_iterations: int = 0,
     skipped_out: list[dict[str, Any]] | None = None,
 ) -> list[WaveSuggestion]:
-    """把待成波订单分成建议波次；纯计算，不修改输入。
-
-    Args:
-        strategy: AUTO/SKU/CATEGORY/PRIORITY/SAVINGS/SEED
-        capacity: 容量硬约束，键同 config/algorithm_params.yaml 的 wave 段
-        skipped_out: 可选输出参数，收集因容量被跳过的订单及原因
-    """
+    ""
     coords = location_coords or {}
     cap = _normalize_capacity(capacity)
     if max_orders_per_wave:

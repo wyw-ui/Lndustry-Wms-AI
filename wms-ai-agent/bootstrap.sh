@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
-# 一键复现（Git Bash）：检查环境 -> 按需拉起本地 Ollama / uvicorn 8100 -> smoke test。
-# LLM 后端由 .env 的 LLM_BACKEND/LLM_BASE_URL 决定：
-#   - 指向远程 14B（客户机独立部署）时不启动本地 Ollama
-#   - 指向本地时才拉起对应端口的 Ollama
-# 不会自动建库、不会自动 seed；避免误改数据。
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-# 从 .env 读取单个键（忽略注释）
 env_value() {
   local key="$1" line
   while IFS= read -r line; do
@@ -49,7 +43,6 @@ fi
 
 echo "== 2/4 LLM 后端检查 =="
 if needs_local_ollama; then
-  # 本地模式：从 LLM_BASE_URL（或旧版 OLLAMA_BASE_URL）解析端口，默认 11435。
   LOCAL_LLM_URL="${LLM_BASE_URL_VAL:-$(env_value OLLAMA_BASE_URL)}"
   LOCAL_LLM_PORT="$(echo "$LOCAL_LLM_URL" | sed -n 's#.*:\([0-9][0-9]*\).*#\1#p')"
   LOCAL_LLM_PORT="${LOCAL_LLM_PORT:-11435}"
@@ -72,7 +65,6 @@ if needs_local_ollama; then
   fi
 else
   echo "远程 LLM 模式：${LLM_BASE_URL_VAL:-$LLM_BACKEND_VAL} / ${LLM_MODEL_VAL:-默认模型}，跳过本地 Ollama"
-  # 远程后端连通性由 AI 服务 /health 在下一步统一验证，这里不重复探测。
 fi
 
 echo "== 3/4 按需启动 uvicorn 8100 =="

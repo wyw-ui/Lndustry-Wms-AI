@@ -1,4 +1,4 @@
-"""只读工具注册表，并生成 Ollama function calling 所需的 tools schema。"""
+""
 from __future__ import annotations
 
 import asyncio
@@ -70,8 +70,8 @@ class ToolRegistry:
         ]
 
 
-# 写操作占位：本阶段明确不实现、不注册、不启用。
-# 任何库存调整/下单/移库都必须经业务 API 并由人工审批，AI 只输出建议草稿。
+
+
 WRITE_TOOL_STUBS: dict[str, dict[str, Any]] = {
     "adjust_inventory": {
         "enabled": False,

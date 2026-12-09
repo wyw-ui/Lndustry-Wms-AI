@@ -1,4 +1,4 @@
-"""审批编排：保存草稿 -> 人工审批 -> 配置化执行 -> 审计留痕。"""
+""
 from __future__ import annotations
 
 import asyncio

@@ -1,4 +1,4 @@
-"""回答数字不得幻觉：查询类确定性渲染 + 非查询类白名单兜底。"""
+""
 from __future__ import annotations
 
 import asyncio
@@ -82,7 +82,7 @@ def _execute_result(name: str, result: dict, arguments: dict | None = None) -> l
 def test_query_inventory_numbers_are_verbatim_and_no_follow_up():
     client = FakeClient([
         {"message": {"tool_calls": [_tool_call("query_inventory", {"limit": 100})]}},
-        {"message": {"content": "query_inventory"}},  # 独立 LLM 意图分类
+        {"message": {"content": "query_inventory"}},  
     ])
     orchestrator = Orchestrator(client, _registry("query_inventory", INVENTORY_RESULT))
     answer = asyncio.run(orchestrator.answer("查一下当前库存数量是多少"))["answer"]
@@ -92,7 +92,7 @@ def test_query_inventory_numbers_are_verbatim_and_no_follow_up():
     assert extract_numbers(answer) <= extract_numbers(
         json.dumps([INVENTORY_RESULT], ensure_ascii=False)
     )
-    # 首轮工具选择 + 独立意图分类；查询类确定性渲染，未触发 follow_up 归纳
+    
     assert len(client.calls) == 2
 
 
@@ -157,14 +157,14 @@ def test_suggestion_tool_still_uses_llm_summarization():
     client = FakeClient(
         [
             {"message": {"tool_calls": [_tool_call("suggest_waves")]}},
-            {"message": {"content": "suggest_waves"}},  # 独立 LLM 意图分类
+            {"message": {"content": "suggest_waves"}},  
             {"message": {"content": summary}},
         ]
     )
     registry = _registry("suggest_waves", suggestion)
     result = asyncio.run(Orchestrator(client, registry).answer("生成波次组合建议"))
 
-    # 首轮选工具 + 独立意图分类 + follow_up LLM 归纳
+    
     assert len(client.calls) == 3
     assert message_content({"message": {"content": result["answer"]}}) == summary
     assert result["tool_calls"][0]["name"] == "suggest_waves"

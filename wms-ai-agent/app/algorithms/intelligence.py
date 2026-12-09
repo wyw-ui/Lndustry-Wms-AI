@@ -1,7 +1,4 @@
-"""预测 / 预警 / 异常 / 路径类算法引擎（纯函数，输入标准模型，输出标准字典）。
-
-所有算术、聚合、排序、打分都在这里完成；LLM 不参与计算。
-"""
+""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -46,10 +43,7 @@ def forecast_demand(
     days: int = 7,
     params: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """按日序列计算移动平均 + 平滑趋势，返回未来 days 天需求量与置信区间。
-
-    第二级评审修复：趋势分母加平滑项 early+smoothing，避免极小 early 放大趋势。
-    """
+    ""
     cfg = params or {}
     smoothing = _dec(cfg.get("trend_smoothing", 1.0))
     trend_min = _dec(cfg.get("trend_min", -0.9))
@@ -75,8 +69,8 @@ def forecast_demand(
         split = max(1, len(values) // 2)
         early = sum(values[:split], Decimal("0")) / Decimal(split)
         recent = sum(values[split:], Decimal("0")) / Decimal(len(values) - split)
-        # 平滑趋势：(recent - early) / (early + smoothing)
-        # early=0.5、recent=2.5 时旧公式得 400%，新公式 (2.5-0.5)/1.5=133%，更稳健
+        
+        
         trend = (recent - early) / (early + smoothing) if (early + smoothing) > 0 else Decimal("0")
         trend = max(trend_min, min(trend, trend_max))
         average = sum(values, Decimal("0")) / Decimal(len(values))
@@ -109,7 +103,7 @@ def predict_stockout(
     warnings: list[StockWarning],
     horizon_days: int = 14,
 ) -> list[dict[str, Any]]:
-    """结合预测日均消耗、当前可用库存与预警阈值计算缺货天数/风险。"""
+    ""
     warning_by_sku: dict[int, list[StockWarning]] = defaultdict(list)
     for warning in warnings:
         warning_by_sku[warning.sku_id].append(warning)
@@ -148,7 +142,7 @@ def suggest_replenishment(
     lead_time_days: int = 3,
     horizon_days: int = 14,
 ) -> list[dict[str, Any]]:
-    """动态补货量 = 预测需求 × (窗口 + 提前期) - 可用库存。"""
+    ""
     stock_by_sku: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
     for item in inventory:
         stock_by_sku[item.sku_id] += item.available_qty
@@ -191,14 +185,7 @@ def suggest_transfer(
     forecasts: list[dict[str, Any]] | None = None,
     params: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """跨仓调拨：从有货仓调到缺货仓；调拨量按预测缺口口径。
-
-    第二级评审修复：
-    - 旧公式 min(source×0.3, max(gap, source-target)/2) 除以 2 导致目标仓永远"半饥饿"；
-    - 新口径 suggested = min(源仓可调出量, 预测缺口)，预测缺口 = 日均需求 × 提前期；
-    - 源仓可调出量 = 源仓可用 - 源仓安全库存(若配置)，且受 max_out_ratio 比例约束；
-    - 无预测数据时退回"补足阈值缺口"，并在 reason 中明确标注口径。
-    """
+    ""
     cfg = params or {}
     max_out_ratio = _dec(cfg.get("max_out_ratio", 0.3))
     lead_time_days = int(cfg.get("lead_time_days", 3))
@@ -232,11 +219,11 @@ def suggest_transfer(
         min_stock = threshold.min_stock if threshold else Decimal("0")
         daily = forecast_by_sku.get(sku_id, Decimal("0"))
         if daily > 0:
-            # 预测缺口口径：目标仓需要覆盖提前期内需求
+            
             forecast_gap = max(Decimal("0"), daily * Decimal(lead_time_days) - target_qty)
             basis = f"预测缺口（日均{daily}×提前期{lead_time_days}天 - 目标现有{target_qty}）"
         else:
-            # 无预测时退回阈值缺口
+            
             forecast_gap = max(Decimal("0"), min_stock - target_qty)
             basis = f"阈值缺口（阈值{min_stock} - 目标现有{target_qty}），无预测数据"
         max_can_transfer = min(
@@ -276,11 +263,7 @@ def forecast_labor(
     days: int = 7,
     params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """按历史订单/任务密度预测未来班次人时，返回 KPI 卡。
-
-    第三级评审修复：权重从 config/algorithm_params.yaml 注入，不再硬编码。
-    当前为业务经验值，后续可用历史真实打卡工时做 OLS 拟合校准。
-    """
+    ""
     cfg = params or {}
     w_order = float(cfg.get("weight_per_order", 0.35))
     w_task = float(cfg.get("weight_per_task", 0.5))
@@ -320,7 +303,7 @@ def detect_anomalies(
     checks: list[CheckResult],
     tasks: list[TaskRecord],
 ) -> list[dict[str, Any]]:
-    """入库差异 + 盘点差异 + 任务异常聚合。"""
+    ""
     findings: list[dict[str, Any]] = []
     for receipt in receipts:
         delta = receipt.expect_qty - receipt.recv_qty
@@ -376,7 +359,7 @@ def detect_anomalies(
 
 
 def predict_fulfillment_risk(orders: list[FulfillmentOrder]) -> list[dict[str, Any]]:
-    """按计划时间、实发时间、任务状态与历史履约率识别延迟风险。"""
+    ""
     valid = [order for order in orders if order.plan_time]
     on_time = sum(
         1
@@ -423,7 +406,7 @@ def predict_fulfillment_risk(orders: list[FulfillmentOrder]) -> list[dict[str, A
 def predict_maintenance(
     devices: list[Device], records: list[MaintenanceRecord]
 ) -> list[dict[str, Any]]:
-    """按维护间隔、类型、耗时、成本预测下次维护窗口与风险。"""
+    ""
     by_device: dict[int, list[MaintenanceRecord]] = defaultdict(list)
     for record in records:
         by_device[record.device_id].append(record)
@@ -476,12 +459,7 @@ def suggest_pick_path(
     devices: list[Device] | None = None,
     routing_strategy: str = "NEAREST",
 ) -> dict[str, Any]:
-    """拣货路径规划：最近邻 / S 型蛇形 / 返回型 + 拥堵与设备因子。
-
-    第三级评审修复：
-    - 默认 NEAREST 明确标注"启发式、未强制通道单向遍历、可能有局部回头路"；
-    - 新增 S_SHAPE（按巷道分组蛇形遍历）与 RETURN（进巷道拣完即返回主通道）。
-    """
+    ""
     coords = {
         location.code: (float(location.row_no), float(location.col_no))
         for location in locations
@@ -542,7 +520,7 @@ def _nearest_route(
     coords: dict[str, tuple[float, float]],
     anchor: tuple[float, float],
 ) -> tuple[list[str], float]:
-    """最近邻贪心：保留原有行为。"""
+    ""
     remaining = list(points)
     ordered: list[str] = []
     current = anchor
@@ -565,7 +543,7 @@ def _aisle_route(
     coords: dict[str, tuple[float, float]],
     strategy: str,
 ) -> tuple[list[str], float]:
-    """S 型蛇形 / 返回型巷道遍历：按 col_no 分组巷道，组内按 row_no 排序。"""
+    ""
     aisles: dict[float, list[tuple[float, str]]] = defaultdict(list)
     for code in points:
         row, col = coords[code]
@@ -577,18 +555,18 @@ def _aisle_route(
         members = sorted(aisles[col], key=lambda item: item[0])
         if strategy == "S_SHAPE" and index % 2 == 1:
             members.reverse()
-        # 进巷道
+        
         first_row, first_code = members[0]
         if current is not None:
             total += hypot(first_row - current[0], col - current[1])
         ordered.append(first_code)
-        # 巷道内行走
+        
         for position in range(1, len(members)):
             prev_row, _ = members[position - 1]
             row, code = members[position]
             total += abs(row - prev_row)
             ordered.append(code)
-        # RETURN：巷道末尾返回巷道口（col 不变，row 回到首行）
+        
         if strategy == "RETURN":
             total += abs(members[0][0] - members[-1][0])
         current = (members[-1][0], col) if strategy == "S_SHAPE" else (members[0][0], col)

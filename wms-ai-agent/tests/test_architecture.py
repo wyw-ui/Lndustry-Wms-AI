@@ -1,4 +1,4 @@
-"""架构铁律守护：domain/ 与 agent/ 不得出现任何具体 WMS 结构名。"""
+""
 from pathlib import Path
 
 FORBIDDEN = ("wms_inventory", "admin_wms", "wms_item_sku", "wms_location", "wms_warehouse")

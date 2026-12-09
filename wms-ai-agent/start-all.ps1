@@ -1,5 +1,3 @@
-﻿# 一键启动全部服务：Ollama 11435 / Admin.NET 5005 / AI 8100 / 前端 8888。
-# 进程通过 Start-Process -WindowStyle Hidden 脱离本 PowerShell 会话。
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -103,9 +101,6 @@ function Test-Http200([string]$Url) {
     return ([string]$code -eq '200')
 }
 
-# ---- LLM 后端位置判定：决定是否需要本地 Ollama ----
-# 生产部署时 14B 可跑在客户机本地（如 127.0.0.1:11434）或独立服务器。
-# 这里只依据 .env 的 LLM_* 配置判断，不写死任何 IP / 端口 / 模型名。
 function Get-EnvValue([string]$Key) {
     if (-not (Test-Path -LiteralPath $EnvFile)) { return '' }
     foreach ($line in (Get-Content -LiteralPath $EnvFile)) {
@@ -119,14 +114,11 @@ function Get-EnvValue([string]$Key) {
 
 function Test-LlmNeedsLocalOllama {
     $backend = (Get-EnvValue 'LLM_BACKEND').ToLowerInvariant()
-    # vLLM / OpenAI 兼容后端一律不需要本地 Ollama。
     if ($backend -in @('vllm', 'openai', 'openai-compatible')) { return $false }
     $llmUrl = Get-EnvValue 'LLM_BASE_URL'
     if ([string]::IsNullOrWhiteSpace($llmUrl)) {
-        # 未配置 LLM_* 时走旧版 OLLAMA_BASE_URL，默认本地。
         return $true
     }
-    # 远程地址（非 localhost / 127.0.0.1）不需要本地 Ollama。
     if ($llmUrl -match '://(127\.0\.0\.1|localhost|\[::1\])[:/]') { return $true }
     return $false
 }
@@ -147,8 +139,6 @@ function Wait-Health([string]$Name) {
 }
 
 function Start-Detached([string]$Name) {
-    # 通过 WMI Win32_Process.Create 启动：父进程是 WMI 提供程序宿主，
-    # 不属于本 PowerShell 会话的进程树，会话结束后服务仍然存活。
     $launcher = Join-Path $AgentDir 'launch-service.ps1'
     $psExe = (Get-Command 'powershell.exe' -ErrorAction Stop).Source
     $command = '"' + $psExe + '" -NoProfile -ExecutionPolicy Bypass -File "' + $launcher + '" ' + $Name
@@ -193,7 +183,6 @@ $pidMap = Load-PidMap
 $results = [ordered]@{}
 
 foreach ($name in $Services.Keys) {
-    # 远程 LLM 模式下跳过本地 Ollama：既不启动，也不因端口空闲而报警。
     if ($name -eq 'ollama' -and -not $needsLocalOllama) {
         $results[$name] = 'SKIP-REMOTE-LLM'
         Write-Host '[ollama] 远程 LLM 模式，跳过本地 Ollama' -ForegroundColor DarkGray
@@ -232,7 +221,6 @@ foreach ($name in $Services.Keys) {
         continue
     }
     $ok = Wait-Health $name
-    # 子进程（尤其是 npm -> node/vite）在启动后补充进 PID 记录。
     $roots = @()
     if ($pidMap.ContainsKey($name)) { $roots = @($pidMap[$name]) }
     $roots += @(Get-ListenerPids $Services[$name])

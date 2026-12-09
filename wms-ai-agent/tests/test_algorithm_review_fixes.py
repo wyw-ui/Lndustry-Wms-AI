@@ -1,15 +1,4 @@
-"""评审意见 8 项修复的回归测试（纯函数，不依赖数据库/LLM）。
-
-覆盖：
-1. wave 容量硬约束（件数/体积/重量超限直接跳过）
-2. slotting 一票否决（超重/超容积/不可用直接 continue）
-3. forecast_demand 趋势平滑（小样本不再放大 400%）
-4. reslot 收益拆分（物理/综合分分离，无当前库位不硬编 50.0）
-5. transfer 预测缺口（不再除 2）
-6. pick_path S_SHAPE/RETURN + NEAREST 免责声明
-7. labor 权重配置化
-8. render 双层数字比对（400 vs 400.0000 不误杀，SKU-01 不误判）
-"""
+""
 from __future__ import annotations
 
 import sys
@@ -73,7 +62,7 @@ def order(no: str, qty: int, vol: int, wt: int, warehouse: str = "WH1", sku: int
     )
 
 
-# ---------- 1. wave 容量硬约束 ----------
+
 orders = [
     order("O-1", qty=30, vol=1000000, wt=100),
     order("O-2", qty=30, vol=1000000, wt=100),
@@ -101,7 +90,7 @@ waves_seed = suggest_waves(orders, strategy="SEED", local_search_iterations=5,
                            capacity={"max_quantity": 50})
 check("1e SEED+SHIFT 策略可用", len(waves_seed) >= 1)
 
-# ---------- 2. slotting 一票否决 ----------
+
 sku = Sku(id=1, code="SKU-1", name="测试", weight=Decimal("100"),
           length=Decimal("100"), width=Decimal("100"), height=Decimal("100"))
 locations = [
@@ -121,11 +110,11 @@ check("2b 一票否决：状态不可用 L-DISABLED 不出现", "L-DISABLED" not
 check("2c 一票否决：只有 L-OK 可用", codes == ["L-OK"], f"codes={codes}")
 check("2d 被否决原因可追溯", len(rejected) >= 2, f"rejected={rejected}")
 
-# ---------- 3. forecast_demand 趋势平滑 ----------
+
 now = datetime.now()
 movements = []
 for day in range(8):
-    qty = 1 if day < 4 else 5  # 前4天共4件，后4天共20件
+    qty = 1 if day < 4 else 5  
     for _ in range(qty):
         movements.append(StockMovement(
             id=len(movements) + 1, sku_id=1, sku_code="SKU-1",
@@ -140,11 +129,11 @@ check("3a 趋势平滑：小样本趋势不再放大到 400%", trend_pct < 400,
 check("3b 趋势平滑：趋势被钳制在 [min,max]", -90 <= trend_pct <= 200,
       f"trend_pct={trend_pct}%")
 
-# ---------- 4. reslot 收益拆分 ----------
+
 reslot_movements = [
     StockMovement(id=i + 1, sku_id=1, sku_code="SKU-1", movement_type="SALES_OUT",
                   direction=2, quantity=Decimal("10"), biz_no=f"B-{i}",
-                  location_code="A-02",  # 当前在较远库位，最优应为更近的 A-01
+                  location_code="A-02",  
                   occurred_at=now - timedelta(days=40 - i * 3))
     for i in range(30)
 ]
@@ -161,7 +150,7 @@ if result.suggestions:
 else:
     check("4a 收益拆分：有建议生成", False, "无建议")
 
-# 4c 已在最优库位时不得生成"从A搬到A"的无效建议
+
 same_loc = suggest_reslot(
     [StockMovement(id=1, sku_id=1, sku_code="SKU-1", movement_type="SALES_OUT",
                    direction=2, quantity=Decimal("10"), location_code="A-01",
@@ -178,7 +167,7 @@ result_no_current = suggest_reslot(
 check("4b 无流水时不硬编 50.0 收益",
       "无可用流水样本" in "".join(result_no_current.data_quality.warnings))
 
-# ---------- 5. transfer 预测缺口 ----------
+
 inventory = [
     InventoryItem(sku_id=1, sku_code="SKU-1", warehouse_id=1, warehouse_code="WH1", available_qty=Decimal("100")),
     InventoryItem(sku_id=1, sku_code="SKU-1", warehouse_id=2, warehouse_code="WH2", available_qty=Decimal("0")),
@@ -209,7 +198,7 @@ check("6b S_SHAPE 策略生效", p_s["routing_strategy"] == "S_SHAPE" and "蛇�
 check("6c RETURN 策略生效", p_return["routing_strategy"] == "RETURN")
 check("6d 距离单位仍为坐标格", p_nearest["estimated_distance"]["unit"] == "坐标格")
 
-# ---------- 7. labor 权重配置化 ----------
+
 labor_orders = [FulfillmentOrder(id=i, order_no=f"O-{i}", warehouse_code="WH1",
                                 created_at=now - timedelta(days=10 - i)) for i in range(10)]
 labor_result = forecast_labor(labor_orders, [], days=7,
@@ -219,7 +208,7 @@ check("7a labor 权重从配置注入", "0.5" in labor_result["method"] and "0.4
       f"method={labor_result['method']}")
 check("7b labor 标注权重来源", "algorithm_params.yaml" in labor_result.get("weight_source", ""))
 
-# ---------- 8. render 双层数字比对 ----------
+
 executed = [{"name": "query_inventory", "result": {"ok": True, "data": [
     {"sku_code": "SKU-01", "on_hand_qty": "400.0000", "available_qty": "383.0000"}
 ]}}]

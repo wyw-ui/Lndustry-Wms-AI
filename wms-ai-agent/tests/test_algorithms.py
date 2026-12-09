@@ -1,4 +1,4 @@
-"""三类算法引擎的纯函数单测（含降级路径）。"""
+""
 from datetime import datetime, timedelta
 from decimal import Decimal
 

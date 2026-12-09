@@ -1,8 +1,4 @@
-"""C 项验证：假后端真链路（ApiExecutor + 真 httpx + 隔离测试库）。
-
-用法：python scripts/verify_api_mock.py
-自动起 5599 mock 后端，验证后清理数据并停止进程。
-"""
+""
 from __future__ import annotations
 
 import json

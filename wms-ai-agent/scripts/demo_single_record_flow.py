@@ -1,11 +1,4 @@
-"""拿一条真实业务记录走完整链路：AI 新增 -> AI 修改 -> AI 问答。
-
-每一步都调用真实 AI 服务与真实 WMS 后端，并用数据库独立复核。
-报告输出：docs/真实单据全链路演示.md
-
-用法：
-    python scripts/demo_single_record_flow.py
-"""
+""
 from __future__ import annotations
 
 import json
@@ -78,7 +71,7 @@ def main() -> None:
     record_id = 0
 
     with httpx.Client(trust_env=False, timeout=60) as wms:
-        # ---------- 1. AI 新增 ----------
+        
         create_msg = f"新建库区，编码{CODE}，名称AI全链路演示库区，在仓库1"
         draft = post_ai("/form/chat", {
             "message": create_msg, "form_key": "zone", "mode": "create",
@@ -107,7 +100,7 @@ def main() -> None:
         })
         print(f"[新增] id={record_id} code={CODE} ok={records[-1]['ok']}")
 
-        # ---------- 2. AI 修改 ----------
+        
         modify_msg = f"修改库区{CODE}，名称改成AI全链路演示库区-已修改"
         modify_draft = post_ai("/form/chat", {
             "message": modify_msg, "form_key": "zone",
@@ -141,7 +134,7 @@ def main() -> None:
         })
         print(f"[修改] id={record_id} name={row_after_modify and row_after_modify['name']} ok={records[-1]['ok']}")
 
-        # ---------- 3. AI 问答 ----------
+        
         qa_question = "有哪些库区"
         qa_res = post_ai("/chat", {"message": qa_question})
         calls = qa_res.get("tool_calls") or []

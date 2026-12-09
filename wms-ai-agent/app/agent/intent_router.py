@@ -1,17 +1,4 @@
-"""语义意图识别：用 LLM 分类把用户问题匹配到最合适的工具。
-
-设计目标（回应用户反馈"不能每个问法都要我反馈后改代码"）：
-- 不再用关键词硬编码猜意图（关键词永远列不全）。
-- 不再让 3B 模型在 function calling 里既选工具又填参数（它对同义问法识别不稳定）。
-- 改为独立的"意图分类"小任务：只让模型从工具清单里选一个最匹配的工具名，
-  输出受控、任务单一，3B 模型即可稳定完成（实测 8/8）。
-- 工具清单与典型问法来自 config/intent_examples.yaml，扩展只加样例、不改代码。
-
-为什么不用 embedding：
-- 本地 nomic-embed-text 对中文短句向量严重塌缩（"货位优化建议"与"哪台机器快坏了"
-  相似度 0.9979，"库存总量"与"哪台机器"达 1.0），无法区分中文意图。
-- LLM 分类输出受控、可解释，中文理解也更好。
-"""
+""
 from __future__ import annotations
 
 import logging
@@ -33,7 +20,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_CONFIG = _PROJECT_ROOT / "config" / "intent_examples.yaml"
 _CONFIG_ENV = "WMS_INTENT_CONFIG"
 
-# 配置缓存：(mtime_ns, size) -> config
+
 _CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
 _LOCK = threading.Lock()
 
@@ -53,7 +40,7 @@ def _config_path() -> Path:
 
 
 def _load_config() -> dict[str, Any] | None:
-    """按 mtime+size 缓存加载配置；失败返回 None（降级为不做意图纠正）。"""
+    ""
     path = _config_path()
     key = str(path)
     try:
@@ -85,12 +72,7 @@ def _load_config() -> dict[str, Any] | None:
 
 
 def _build_prompt(config: dict[str, Any], question: str, available_tools: list[str]) -> str:
-    """构造分类 prompt：工具清单 + 每个工具的典型问法（来自配置）。
-
-    展示条数由 config/intent_examples.yaml 的 settings.max_examples_per_tool 决定，
-    默认 20。3B 时代硬编码 6 条，切 14B 后发现会把后加的区分样例截掉，
-    导致"每个仓库各有多少库存"被误判为明细查询，故改为配置驱动。
-    """
+    ""
     settings = config.get("settings") or {}
     try:
         limit = max(1, int(settings.get("max_examples_per_tool", 20)))
@@ -114,10 +96,7 @@ async def resolve_intent(
     client: OllamaClient,
     available_tools: list[str],
 ) -> dict[str, Any] | None:
-    """用 LLM 分类识别用户意图，返回最匹配的工具。
-
-    返回 None 表示无法识别（配置缺失/模型异常），调用方应跳过纠正。
-    """
+    ""
     config = _load_config()
     if not config:
         return None
@@ -136,10 +115,10 @@ async def resolve_intent(
         return None
 
     raw = message_content(response).strip()
-    # 模型可能输出 ``query_inventory``、工具名+句号、或一小段解释，做容错提取
+    
     answer = raw.strip('`').strip().strip('"').strip("'").strip()
     answer = answer.rstrip('。.！!；;')
-    # 优先精确匹配；否则从输出里找第一个出现的合法工具名
+    
     tool = answer if answer in available_tools else None
     if tool is None:
         for candidate in available_tools:

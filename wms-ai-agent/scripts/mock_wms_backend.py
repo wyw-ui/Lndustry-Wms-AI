@@ -1,7 +1,4 @@
-"""假 WMS 后端：仅用于 C/D 项隔离链路验证，写入 wms_ai_test.mock_write_probe。
-
-这不是真实 WMS 后端，也不代表真实接口可用。
-"""
+""
 from __future__ import annotations
 
 import os
@@ -103,7 +100,7 @@ async def _write_probe(request: Request) -> dict[str, Any]:
             )
     finally:
         connection.close()
-    # 与 Admin.NET 业务接口保持一致：成功由 body.code=200 判定，HTTP 200 不足以证明成功。
+    
     return {
         "code": 200,
         "message": "ok",
@@ -116,9 +113,9 @@ async def _write_probe(request: Request) -> dict[str, Any]:
     }
 
 
-# 兼容两类验证：
-#   1) execution.test_api.yaml 的历史 mock 路径（隔离链路验证用）
-#   2) execution.yaml 经统一契约展开后的真实路径（便于 dry_run/precheck 对照）
+
+
+
 _MOCK_CONFIGS = [
     ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.yaml"),
     ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.test_api.yaml"),
@@ -126,8 +123,8 @@ _MOCK_CONFIGS = [
 _registered_paths: set[str] = set()
 for _config_index, _config in enumerate(_MOCK_CONFIGS):
     for _suggestion_type in (_config.raw.get("api", {}).get("endpoints") or {}):
-        # 端点可能是 dict（contract_ref 展开后含 path/http_method/body_template），
-        # 统一走 api_endpoint() 取真实 path，兼容旧的字符串写法。
+        
+        
         path = _config.api_endpoint(_suggestion_type)
         if not path or path == "/" or path in _registered_paths:
             continue

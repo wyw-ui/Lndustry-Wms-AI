@@ -1,4 +1,4 @@
-"""全菜单问答(list_records) 与表单修改(update) 的确定性逻辑测试。"""
+""
 import sys
 from pathlib import Path
 
@@ -39,7 +39,7 @@ def test_detect_form_mode():
     assert detect_form_mode("修改库区A01的名称") == "update"
     assert detect_form_mode("把品牌西门子改成西门子2") == "update"
     assert detect_form_mode("新建设备") == "create"
-    assert detect_form_mode("有哪些设备") == "create"  # 查询不是修改
+    assert detect_form_mode("有哪些设备") == "create"  
 
 
 def test_extract_update_keyword_variants():
@@ -97,7 +97,7 @@ def test_render_list_records_deterministic():
     assert "编号 1；编码 A01；名称 库区一；类型 1" in joined
     assert "共 2 条" in joined
 
-    # 走 render_query_answer 也应确定性返回（不经过 LLM 归纳）
+    
     out = render_query_answer([
         {"name": "list_records", "result": result, "arguments": {"entity": "zone"}}
     ])

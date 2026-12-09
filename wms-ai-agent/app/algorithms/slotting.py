@@ -1,13 +1,4 @@
-"""库位分配建议（纯函数）。
-
-策略：
-- NEAREST 坐标距离 + 承重/容积匹配 + 同类聚集 + FEFO（有保质期且批次存在时才启用）
-- COI（Cube-per-Order Index）：经典仓储"空间-频次"规则，COI 越低越靠近拣货点
-
-一票否决（第一级评审修复）：
-- 超重 / 超容积 / 库位状态不可用 → 直接 continue，不进入打分
-- 被否决原因通过 rejected_out 输出给工具层，写入 meta.warnings 供测评核对
-"""
+""
 from __future__ import annotations
 
 from decimal import Decimal
@@ -34,14 +25,14 @@ def suggest_locations(
     anchor: Anchor = (0.0, 0.0),
     has_batch: bool = False,
     sku_categories: dict[int, int | None] | None = None,
-    # 新增：共现关联（SKU ID -> 关联库位编码集合），来自历史同单共现
+    
     affinity_locations: dict[int, set[str]] | None = None,
-    # 新增：COI 输入，SKU ID -> 日均出库次数
+    
     order_frequency: dict[int, Decimal] | None = None,
     params: dict[str, Any] | None = None,
     rejected_out: list[dict[str, Any]] | None = None,
 ) -> list[SlotSuggestion]:
-    """返回 Top-N 库位建议；不读取数据库、不写库。"""
+    ""
     cfg = params or {}
     categories = sku_categories or {}
     affinity = affinity_locations or {}
@@ -64,7 +55,7 @@ def suggest_locations(
         risks: list[str] = []
         matched: list[str] = []
 
-        # 一票否决 1：库位状态不可用
+        
         if location.status and location.status.upper() not in {"AVAILABLE", "ENABLED", "1"}:
             if hard_reject:
                 if rejected_out is not None:
@@ -74,7 +65,7 @@ def suggest_locations(
                 continue
             risks.append(f"库位状态 {location.status} 非可用")
 
-        # 一票否决 2：超重
+        
         if location.max_weight is not None and weight > location.max_weight:
             if hard_reject:
                 if rejected_out is not None:
@@ -91,7 +82,7 @@ def suggest_locations(
         else:
             risks.append("承重上限缺失，未做重量校验")
 
-        # 一票否决 3：超容积
+        
         if volume is not None and location.max_volume is not None and volume > location.max_volume:
             if hard_reject:
                 if rejected_out is not None:
@@ -128,7 +119,7 @@ def suggest_locations(
         if same_category:
             matched.append("CATEGORY_AFFINITY")
 
-        # 关联规则加分：历史同单共现 SKU 已存放在该库位
+        
         related_here = [
             related_id
             for related_id in affinity.get(sku.id, set())
@@ -143,10 +134,10 @@ def suggest_locations(
             risks.append("FEFO 不可用：缺少保质期或批次数据")
 
         if is_coi:
-            # COI = 存储空间需求 / 订单频次；频次缺失时退回纯体积
+            
             freq = frequency.get(sku.id, Decimal("0"))
             coi = volume / freq if (volume is not None and freq > 0) else volume
-            # COI 越小越优，转成距离等价分（越小得分越高需要反向）
+            
             coi_component = float(coi or Decimal("0")) / 1000.0
             score = 100.0 - min(distance, 80.0) - coi_component + affinity_bonus * len(related_here)
             matched.append("COI")

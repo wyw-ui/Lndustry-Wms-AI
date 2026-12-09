@@ -1,8 +1,4 @@
-"""货位优化 / re-slotting 建议（纯函数）。
-
-热度 ABC（出库次数+数量）+ 同单共现关联度 + 重量下层 + 坐标距拣货口；
-样本不足时仍返回建议，但带 data_quality warning，不抛异常。
-"""
+""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -43,11 +39,7 @@ def suggest_reslot(
     sku_categories: dict[int, int | None] | None = None,
     params: dict[str, Any] | None = None,
 ) -> ReSlotResult:
-    """输出调整建议与数据置信度；输入为空时返回带 warning 的空结果。
-
-    第二级评审修复：收益拆分为物理距离缩短率与综合得分提升率，
-    current_location 缺失时不再硬写 50.0 默认距离，明确输出"无法计算收益"。
-    """
+    ""
     cfg = params or {}
     heavy_threshold = Decimal(str(cfg.get("heavy_weight_kg", 20)))
     layer_penalty = float(cfg.get("layer_penalty", 2.0))
@@ -139,21 +131,21 @@ def suggest_reslot(
 
         current_code = current_location.get(sku_id, (None, None))[1]
         has_current = bool(current_code and current_code in coords)
-        # 已在最优库位时不生成"从A搬到A"的无效建议，否则测评会质疑收益为 0
+        
         if has_current and current_code == best_location.code:
             no_change_count += 1
             continue
         if has_current:
             current_distance = _distance(coords[current_code], anchor)
-            # 指标1：物理距离缩短率（只用距离，不混综合得分）
+            
             distance_gain = (
                 min(100.0, max(0.0, (1.0 - best_distance / current_distance) * 100.0))
                 if current_distance > 0 else 0.0
             )
-            # 指标2：综合得分提升率（layer/affinity 已在内，单独标注）
+            
             current_layer_penalty = 0.0
             if (sku.weight or Decimal("0")) > heavy_threshold:
-                # 当前库位层数未知时不做层惩罚，只按距离近似当前综合分
+                
                 pass
             current_score = current_distance + current_layer_penalty
             score_gain = (

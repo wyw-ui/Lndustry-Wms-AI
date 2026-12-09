@@ -1,10 +1,4 @@
-"""算法参数加载：集中 YAML -> 纯函数入参。
-
-设计原则：
-- 算法函数保持纯函数（不读文件、不读环境变量），参数由调用方显式传入；
-- 本模块只负责把 config/algorithm_params.yaml 读成 dict，并提供带缓存的访问器；
-- 配置文件缺失或解析失败时返回内置默认值（DEFAULT_PARAMS），保证算法链路不中断。
-"""
+""
 from __future__ import annotations
 
 import logging
@@ -72,7 +66,7 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 def load_algorithm_params(path: Path | None = None) -> dict[str, Any]:
-    """读取算法参数；缺失/异常时返回 DEFAULT_PARAMS，绝不抛异常打断算法链路。"""
+    ""
     target = path or _config_path()
     key = str(target)
     try:
@@ -103,6 +97,6 @@ def load_algorithm_params(path: Path | None = None) -> dict[str, Any]:
 
 
 def section(name: str) -> dict[str, Any]:
-    """取单个参数段，便于工具层注入。"""
+    ""
     value = load_algorithm_params().get(name)
     return dict(value) if isinstance(value, dict) else {}

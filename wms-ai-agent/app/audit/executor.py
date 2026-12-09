@@ -1,7 +1,4 @@
-"""配置化回写执行器：audit_only / api / sql。
-
-执行器只接收已审批的建议；本模块不注册任何 LLM 工具。
-"""
+""
 from __future__ import annotations
 
 import ast
@@ -51,7 +48,7 @@ class BaseExecutor:
 
 
 class AuditOnlyExecutor(BaseExecutor):
-    """默认安全模式：只推进审计状态，不碰业务库。"""
+    ""
 
     def __init__(self, config: ExecutionConfig) -> None:
         self.config = config
@@ -69,7 +66,7 @@ class AuditOnlyExecutor(BaseExecutor):
 
 
 def _resolve_template(value: Any, source: Any) -> Any:
-    """配置中的 ${a.b} 占位符从建议记录取值；其余值原样保留。"""
+    ""
     if isinstance(value, str):
         text = value.strip()
         if text.startswith("${") and text.endswith("}") and text.count("}") == 1:
@@ -98,9 +95,9 @@ def _body_message(payload: Any) -> Any:
     return None
 
 
-# ---- precheck guard：安全 AST 白名单 -------------------------------------
-# 只允许比较、and/or、数字/字符串/布尔字面量、点路径取值。
-# 函数调用、下标、属性方法、推导式、dunder 一律拒绝（fail-safe）。
+
+
+
 _GUARD_COMPARISONS: dict[type, Any] = {
     ast.Gt: lambda left, right: left > right,
     ast.GtE: lambda left, right: left >= right,
@@ -176,11 +173,11 @@ def _guard_value(node: ast.AST, context: Mapping[str, Any]) -> Any:
 
 
 def evaluate_guard(guard: str, context: Mapping[str, Any]) -> bool:
-    """供执行器与测试共用的 guard 求值入口；任何异常由调用方 fail-safe。"""
+    ""
     return bool(_guard_value(_parse_guard(guard), context))
 
 
-# ---- 执行前逻辑快照 -------------------------------------------------------
+
 def _snapshot_where(where: Mapping[str, Any], suggestion: Mapping[str, Any]) -> dict[str, Any]:
     resolved: dict[str, Any] = {}
     for column, template in where.items():
@@ -202,7 +199,7 @@ def _take_snapshots(
     where: Mapping[str, Any],
     primary_key_override: str | None = None,
 ) -> dict[str, Any]:
-    """按 YAML 白名单口径读业务行并写入审计库快照；失败由调用方拒绝执行。"""
+    ""
     if store is None:
         return {"taken": False, "reason": "审计存储未接线"}
     suggestion_id = suggestion.get("id")
@@ -238,7 +235,7 @@ def _run_precheck(
     suggestion: Mapping[str, Any],
     headers: Mapping[str, str],
 ) -> tuple[bool, dict[str, Any]]:
-    """只读 GET + guard 断言；解析/网络/断言异常一律视为拒绝执行。"""
+    ""
     precheck = config.api_precheck(suggestion_type)
     if not precheck:
         return True, {"executed": False, "passed": True}
@@ -253,7 +250,7 @@ def _run_precheck(
         "fail_message": fail_message,
     }
     try:
-        # 先做纯语法/节点白名单校验：非法 guard 连只读 GET 都不发。
+        
         tree = _parse_guard(guard)
         if not url_path.startswith("/"):
             raise ValueError("precheck.url 必须为以 / 开头的只读路径")
@@ -299,7 +296,7 @@ def _masked_headers(headers: Mapping[str, str]) -> dict[str, str]:
 
 
 class ApiExecutor(BaseExecutor):
-    """按 YAML endpoint 映射调用业务 REST；Admin.NET 以 body.code=200 为成功。"""
+    ""
 
     def __init__(self, config: ExecutionConfig, store: Any = None) -> None:
         self.config = config
@@ -449,7 +446,7 @@ class ApiExecutor(BaseExecutor):
 
 
 class SqlExecutor(BaseExecutor):
-    """白名单 SQL 回写：仅 UPDATE 映射到 YAML 白名单的表与列。"""
+    ""
 
     def __init__(self, config: ExecutionConfig, store: Any = None) -> None:
         self.config = config

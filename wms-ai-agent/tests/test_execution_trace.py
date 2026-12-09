@@ -1,7 +1,4 @@
-"""AI 建议 -> 真实执行结果留痕：端点契约、幂等、不推进状态。
-
-全程使用内存 FakeConnection 替代 pymysql.connect，不连真实审计库/业务库。
-"""
+""
 from __future__ import annotations
 
 import asyncio
@@ -153,7 +150,7 @@ def test_record_execution_trace_writes_log_and_appends_result(audit_env):
     assert _detail(db.logs[0])["external_no"] == "W20261208-001"
     assert _detail(db.logs[0])["actor"] == "张确认"
     result = response["suggestion"]["execution_result"]
-    assert result["status"] == "executed"  # 旧执行结果保留
+    assert result["status"] == "executed"  
     assert result["detail"]["business_write"] is False
     assert result["execution_traces"][0]["external_id"] == "9001"
     assert result["execution_traces"][0]["log_id"] == db.logs[0]["id"]
@@ -170,7 +167,7 @@ def test_record_execution_trace_is_idempotent(audit_env):
     assert len(store.get(1)["execution_result"]["execution_traces"]) == 1
     assert store.get(1)["status"] == "approved"
 
-    # 不同 execution_type / external_id 是另一条真实执行，应追加。
+    
     third = store.record_execution_trace(1, "丙", "wave_issued", 9002, "W003", {})
     assert third["recorded"] is True
     assert [item["execution_type"] for item in store.execution_traces(1)] == [

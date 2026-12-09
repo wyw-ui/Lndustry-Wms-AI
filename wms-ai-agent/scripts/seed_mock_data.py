@@ -1,12 +1,4 @@
-"""生成可识别、可回滚的模拟数据（8 周流水 / SKU 尺寸与保质期 / 批次 / 库区 / 承运商）。
-
-安全约束：
-- 只写 admin_wms_biz；所有新增行 ID 落在保留段 [ID_FROM, ID_TO]，不覆盖原始导入数据。
-- 写前备份所有受影响表为 `<原名>_bak_20261207`（若备份已存在则不覆盖）。
-- 操作明细写入 .seed-manifest.json；清理脚本 clear_mock_data.py 与之配套。
-- 幂等策略：逐表、逐 ID 段检查与补齐；不再因任一张表有数据而整体 return。
--  schema 先行：所有使用 ai_carrier_code 的 INSERT 之前先确保该列存在。
-"""
+""
 from __future__ import annotations
 
 import json
@@ -91,7 +83,7 @@ def backup_if_needed(cursor: pymysql.cursors.Cursor, logical: str, manifest: dic
 
 
 def ensure_ai_carrier_column(cursor: pymysql.cursors.Cursor, manifest: dict) -> None:
-    """必须在任何写 ai_carrier_code 的 INSERT 之前调用。"""
+    ""
     order_table = TABLES["outbound_order"]
     cursor.execute(
         """SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -120,7 +112,7 @@ def seed_segment(
     insert_sql: str,
     key: str | None = None,
 ) -> None:
-    """逐表、逐 ID 段幂等补齐：已完整则跳过，残缺则先清理该段再重写。"""
+    ""
     table = TABLES[logical]
     cursor.execute(
         f"SELECT COUNT(*) FROM {ident(table)} WHERE id BETWEEN %s AND %s",
@@ -157,10 +149,10 @@ def main() -> None:
     }
     try:
         with connection.cursor() as cursor:
-            # ---- 0. schema 先行：clear 删列后 seed 必须一次跑通 ----
+            
             ensure_ai_carrier_column(cursor, manifest)
 
-            # ---- 公共上下文 ----
+            
             cursor.execute(f"SELECT id FROM {ident(TABLES['warehouse'])} ORDER BY id LIMIT 1")
             warehouse_id = cursor.fetchone()[0]
             cursor.execute(f"SELECT id FROM {ident(TABLES['aisle'])} ORDER BY id LIMIT 1")
@@ -388,7 +380,7 @@ def main() -> None:
                 (ID_FROM + 893, warehouse_ck2, ID_FROM + 202, "AI-BATCH-02", 20, 0, 0, intel_now, intel_now),
             ]
 
-            # ---- 1. 基础主数据 ----
+            
             seed_segment(
                 cursor, manifest, "sku", 201, 203, 3,
                 [
@@ -444,7 +436,7 @@ def main() -> None:
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             )
 
-            # ---- 2. 订单 / 明细 ----
+            
             seed_segment(
                 cursor, manifest, "outbound_order", 601, 603, 3, order_base_rows,
                 f"""INSERT INTO {ident(TABLES['outbound_order'])}
@@ -462,7 +454,7 @@ def main() -> None:
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             )
 
-            # ---- 3. 预测 / 预警 / 异常类 ----
+            
             seed_segment(
                 cursor, manifest, "maintenance_record", 801, 808, 8, maintenance_rows,
                 f"""INSERT INTO {ident(TABLES['maintenance_record'])}

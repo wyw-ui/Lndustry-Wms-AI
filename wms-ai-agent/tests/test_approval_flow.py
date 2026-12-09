@@ -1,4 +1,4 @@
-"""人工审批闭环测试：状态机、幂等、审批留痕、执行失败路径。"""
+""
 from __future__ import annotations
 
 import asyncio

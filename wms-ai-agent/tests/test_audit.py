@@ -1,4 +1,4 @@
-"""审批闭环测试：纯状态机 + 真实审计库集成（结束后按 id 清理）。"""
+""
 from __future__ import annotations
 
 import os

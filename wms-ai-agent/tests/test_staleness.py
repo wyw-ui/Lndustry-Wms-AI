@@ -1,4 +1,4 @@
-"""建议时效巡检纯逻辑测试：不真连库、不真 sleep、不修改真实审计库。"""
+""
 from __future__ import annotations
 
 import json
@@ -131,7 +131,7 @@ def test_decide_stale_actionable_and_blocked():
     )
     assert stale is True and "已出库" in reason
 
-    # 换 WMS 后可用不同"可操作状态"值
+    
     assert decide_stale([{"order_no": "A", "status": 5}], actionable_status=5) == (False, "")
 
 
@@ -142,7 +142,7 @@ def test_sweep_config_from_env(monkeypatch):
     monkeypatch.setenv("SUGGESTION_SWEEP_ACTIONABLE_STATUS", "7")
     config = SweepConfig.from_env()
     assert config.enabled is False
-    assert config.interval_seconds == 5.0  # 下限保护，防止误配刷屏
+    assert config.interval_seconds == 5.0  
     assert config.lookback_limit == 50
     assert config.actionable_status == 7
 
@@ -161,7 +161,7 @@ def test_sweeper_rejects_only_stale_orders(monkeypatch):
     pending = [
         _suggestion(11, ["AI-ORD-001"]),
         _suggestion(12, ["AI-ORD-002"]),
-        _suggestion(13, ["AI-ORD-404"]),  # 业务库查无此单，也应失效
+        _suggestion(13, ["AI-ORD-404"]),  
         _suggestion(14, None),
         _suggestion(15, ["AI-ORD-001"], suggestion_type="forecast_demand"),
     ]
@@ -170,7 +170,7 @@ def test_sweeper_rejects_only_stale_orders(monkeypatch):
 
     result = sweeper.sweep_once()
 
-    assert result["checked"] == 4  # 只巡检 suggest_waves
+    assert result["checked"] == 4  
     assert result["stale"] == 2 and result["rejected"] == 2
     assert result["errors"] == []
     assert [sid for sid, _, _ in store.rejected] == [11, 13]
@@ -179,7 +179,7 @@ def test_sweeper_rejects_only_stale_orders(monkeypatch):
     assert "查无此单" in store.rejected[1][2]
     assert sweeper.last_swept_at is not None
 
-    # 表名/列名全部来自适配器；SQL 参数化，订单号不拼进 SQL
+    
     sql = recorder[0]["sql"]
     assert "`biz_db`.`wms_outbound_order`" in sql
     assert "order_no" in sql and "status" in sql and "wave_id" in sql
@@ -202,7 +202,7 @@ def test_sweeper_continues_after_single_failure(monkeypatch):
 
 
 def test_sweeper_accepts_sql_adapter_shape(monkeypatch):
-    """main.py 里传入的是 SqlAdapter（.config + 已解析的 connection_kwargs）。"""
+    ""
     class FakeSqlAdapter:
         config = FakeAdapter()
         connection_kwargs = FakeAdapter().connection_kwargs()

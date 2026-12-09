@@ -1,4 +1,4 @@
-"""审批状态机：纯逻辑，不接触任何数据源。"""
+""
 from __future__ import annotations
 
 PENDING = "pending"
@@ -17,11 +17,11 @@ ALLOWED_TRANSITIONS: dict[str, dict[str, str]] = {
 
 
 class AuditConflict(Exception):
-    """状态不允许该动作：重复审批、拒绝后再审批、重复执行等。"""
+    ""
 
 
 class AuditNotFound(Exception):
-    """建议不存在。"""
+    ""
 
 
 def transition(status: str, action: str) -> str:

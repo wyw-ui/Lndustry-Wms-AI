@@ -1,4 +1,4 @@
-"""WMS 后台融合工具的确定性测试（不发真实 HTTP）。"""
+""
 import sys
 from pathlib import Path
 
@@ -122,7 +122,7 @@ def test_no_token_returns_actionable_error():
 def test_missing_wave_and_order_ids():
     registry = _registry()
     result = registry._handlers["wms_recommend_pick"]()
-    # 走 registry.call 的同步路径需要事件循环，这里直接读 ToolResult
+    
     assert isinstance(result, ToolResult) or isinstance(result, dict)
     payload = result if isinstance(result, dict) else result.model_dump()
     assert payload.get("ok") is False
@@ -195,7 +195,7 @@ def test_compare_mode_only_when_explicit():
     assert "测评对比模式" in meta["final_answer"]
     assert "后台原始候选" in meta["final_answer"]
     assert "AI 仲裁后最终推荐" in meta["final_answer"]
-    # 即使是测评模式，最终推荐仍然只有一个，不让用户挑。
+    
     assert payload["count"] == 1
 
 

@@ -1,4 +1,4 @@
-"""api 模式执行器：真实接口形态（query 传参 + Bearer + body.code 判定）。"""
+""
 from __future__ import annotations
 
 from app.audit.config import ExecutionConfig

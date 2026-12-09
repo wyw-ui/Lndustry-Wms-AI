@@ -1,7 +1,4 @@
-"""只读库存工具集合。
-
-工具只调用标准端口 WmsAdapter，不感知任何具体数据源结构。
-"""
+""
 from __future__ import annotations
 
 from datetime import datetime

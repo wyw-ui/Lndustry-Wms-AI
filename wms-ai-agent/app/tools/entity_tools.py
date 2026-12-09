@@ -1,16 +1,4 @@
-"""全菜单只读查询工具（配置驱动）。
-
-背景：对话式填表已覆盖 28 类菜单的新增/修改，但问答侧只有 3 个库存查询工具，
-用户问"有哪些库区""设备列表""列出所有品牌"时会答"没有这个工具"或错选工具。
-本模块用 config/entity_catalog.yaml 作为唯一真源，把每类主数据映射为一张真实表，
-生成一个通用只读工具 list_records(entity, keyword, limit)。
-
-安全约束（与 SqlAdapter 一致）：
-- entity 必须是配置中的 key，不接受任意表名；
-- 所有表/列标识符来自配置并经 _ident 白名单校验（正则 ^[A-Za-z_][A-Za-z0-9_]*$）；
-- keyword 只用参数化 %s 绑定，绝不拼进 SQL；
-- 只读 SELECT，LIMIT 上限受配置约束。
-"""
+""
 from __future__ import annotations
 
 import logging
@@ -70,7 +58,7 @@ def entity_names() -> list[str]:
 
 
 def entity_titles() -> dict[str, str]:
-    """form_key -> 中文标题，用于前端下拉与提示。"""
+    ""
     forms_path = _PROJECT_ROOT / "config" / "form_definitions.yaml"
     titles: dict[str, str] = {}
     try:
@@ -79,7 +67,7 @@ def entity_titles() -> dict[str, str]:
             titles[key] = form.get("title", key)
     except Exception:
         pass
-    # 未注册为表单但可查询的实体（如物料分类）用 key 兜底
+    
     for key in entity_names():
         titles.setdefault(key, key)
     return titles
@@ -91,10 +79,7 @@ def lookup_record(
     connection_kwargs: dict[str, Any],
     limit: int = 10,
 ) -> dict[str, Any]:
-    """按配置查询某类主数据；返回 {columns, labels, rows, count}。
-
-    供 list_records 工具与"修改表单时按编码/名称加载现有值"共用。
-    """
+    ""
     cfg = _load_catalog()
     spec = (cfg.get("entities") or {}).get(entity)
     if not spec:
@@ -160,10 +145,10 @@ def lookup_record(
 def _jsonable(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
-    return str(value)  # Decimal/date/datetime 等统一转字符串，避免 JSON 序列化失败
+    return str(value)  
 
 
-# 表单字段 key（PascalCase）与数据库列（snake_case）的少数不规则映射
+
 _SPECIAL_COLUMNS = {
     "Id": "id", "SkuId": "sku_id", "WarehouseId": "warehouse_id",
     "ZoneId": "zone_id", "AisleId": "aisle_id", "CategoryId": "category_id",
@@ -180,10 +165,10 @@ _SPECIAL_COLUMNS = {
 
 
 def _field_to_column(key: str) -> str:
-    """表单 PascalCase 字段 -> 数据库 snake_case 列。"""
+    ""
     if key in _SPECIAL_COLUMNS:
         return _SPECIAL_COLUMNS[key]
-    # 通用转换：DeviceName -> device_name, Priority -> priority
+    
     snake = re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower()
     return snake
 
@@ -191,14 +176,14 @@ def _field_to_column(key: str) -> str:
 def _table_columns(
     connection: Any, database: str, table: str
 ) -> set[str]:
-    """读取真实表列名，用于只查询配置白名单里且真实存在的列。"""
+    ""
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
             "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s",
             (database, table),
         )
-        # 连接使用 DictCursor，取每行第一个值，兼容普通 tuple cursor
+        
         return {
             str(next(iter(row.values())) if isinstance(row, dict) else row[0])
             for row in cursor.fetchall()
@@ -208,15 +193,7 @@ def _table_columns(
 def load_existing_values(
     form_key: str, keyword: str, connection_kwargs: dict[str, Any], form: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], str]:
-    """修改表单时按编码/名称/数字ID加载现有记录，返回 (表单字段字典, 提示信息)。
-
-    与只读问答不同，修改回显必须拿到表单定义里的全部真实列（含明细子表），
-    否则单据类表单会因「仓库/明细」为空而反复追问。实现要点：
-    - 候选列 = 实体目录展示列 + 搜索列 + 表单字段映射列，全部经 _IDENT_RE 白名单校验；
-    - 再用 INFORMATION_SCHEMA 取真实列求交集，避免历史库缺列导致整条 SQL 失败；
-    - keyword 为纯数字时额外按 id 精确匹配（单据主键常是雪花 ID）；
-    - 明细从 entity_catalog 的 details 配置加载，参数化绑定外键，不拼用户输入。
-    """
+    ""
     titles = entity_titles()
     cfg = _load_catalog()
     entities = cfg.get("entities") or {}
@@ -298,7 +275,7 @@ def load_existing_values(
         if id_field in row:
             values["Id"] = row[id_field]
 
-        # 明细子表：把已有明细回显到预览表单，避免修改单据时反复追问明细。
+        
         details_cfg = spec.get("details") or {}
         detail_table = str(details_cfg.get("table") or "")
         fk = str(details_cfg.get("fk") or "")
@@ -334,7 +311,7 @@ def load_existing_values(
 def register_entity_tools(
     registry: ToolRegistry, connection_kwargs: dict[str, Any]
 ) -> ToolRegistry:
-    """向现有注册表注册通用只读查询工具；entity 候选值来自配置。"""
+    ""
     titles = entity_titles()
     names = entity_names()
     entity_desc = "、".join(f"{key}({titles.get(key, key)})" for key in names)

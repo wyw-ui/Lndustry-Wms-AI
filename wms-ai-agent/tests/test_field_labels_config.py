@@ -1,4 +1,4 @@
-"""P1 字段映射外置：换 WMS 只改 YAML，不改 Python；数字安全底线不回归。"""
+""
 from __future__ import annotations
 
 import ast
@@ -64,10 +64,10 @@ def test_custom_label_without_python_change(tmp_path: Path, monkeypatch: pytest.
     call = _call({"custom_wms_field": "ABC-1", "qty": "400.0000"})
     first = render.render_tool_readable(call)
     assert "自定义标签：ABC-1" in first
-    assert "custom_wms_field" not in first  # 未知键才原样返回，已配置键不出现原键名
-    assert "400.0000" in first  # 数字仍逐字照抄
+    assert "custom_wms_field" not in first  
+    assert "400.0000" in first  
 
-    # 文件变化后按 mtime 自动重载，无需重启/改 Python
+    
     _write_labels(config, {"default": {"ok": "执行结果", "custom_wms_field": "更新后的标签"}})
     _bump_mtime(config)
     second = render.render_tool_readable(call)
@@ -99,7 +99,7 @@ def test_adapter_override_beats_default(tmp_path: Path, monkeypatch: pytest.Monk
     assert "默认标签" not in overridden
     assert render._label("shared_field", "example_other_wms") == "适配器标签"
 
-    # 从工具结果信封推断适配器
+    
     inferred = render.render_tool_readable(_call({"shared_field": "V"}, "example_other_wms"))
     assert "适配器标签：V" in inferred
 

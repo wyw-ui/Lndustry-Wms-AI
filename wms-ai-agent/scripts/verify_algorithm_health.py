@@ -1,8 +1,4 @@
-"""算法体检：用真实业务库跑核心算法，把硬约束、warnings、数字来源留成证据。
-
-输出：docs/算法体检报告.md
-用法：python scripts/verify_algorithm_health.py
-"""
+""
 from __future__ import annotations
 
 import json
@@ -71,7 +67,7 @@ def main() -> None:
                 "warnings": meta.get("warnings") or [],
                 "note": meta.get("note") or "",
             })
-            # 回答里的数字必须能在工具结果中找到
+            
             tool_numbers = numbers_in(result)
             answer_numbers = numbers_in(res.get("answer") or "")
             row["unbacked_numbers"] = sorted(answer_numbers - tool_numbers)

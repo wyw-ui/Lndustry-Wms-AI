@@ -1,8 +1,4 @@
-"""配置加载：.env 环境变量 + 适配器 YAML。
-
-Python 侧只认识逻辑实体名（inventory / sku / location / warehouse），
-具体表名、列名全部来自 config/adapters/*.yaml。
-"""
+""
 from __future__ import annotations
 
 import os
@@ -47,14 +43,14 @@ class Settings:
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:3b"
     ollama_timeout_seconds: float = 180.0
-    # LLM 后端切换：不填 LLM_* 时完全走上面的 Ollama 配置，行为零变化
+    
     llm_backend: str = "ollama"  # ollama | vllm | openai
     llm_base_url: str = ""
     llm_model: str = ""
     llm_api_key: str = ""
     agent_mode: str = "auto"
     log_level: str = "INFO"
-    # 融合模式：AI 服务调 WMS 后台只读推荐接口的地址（token 由前端请求头透传，不在此存密码）
+    
     wms_backend_base_url: str = "http://127.0.0.1:5005"
 
     @classmethod

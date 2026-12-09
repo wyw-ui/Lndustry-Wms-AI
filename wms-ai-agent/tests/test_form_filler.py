@@ -1,4 +1,4 @@
-"""对话式表单引擎确定性逻辑测试（不依赖 LLM）。"""
+""
 import asyncio
 import sys
 from pathlib import Path
@@ -30,7 +30,7 @@ def test_new_form_missing_required():
 
 def test_defaults_applied():
     state = build_form_state("inbound_order", {"WarehouseId": "1", "Details": [{"SkuId": "X", "ExpectQty": 1}]})
-    # Type 有默认 1，NeedQc 有默认 true，都不应再追问
+    
     missing_keys = {m["key"] for m in state["missing"]}
     assert "Type" not in missing_keys
     assert "NeedQc" not in missing_keys
@@ -45,14 +45,14 @@ def test_ready_when_all_required():
     )
     assert state["ready"] is True
     assert state["missing"] == []
-    assert state["question"] == ""  # 无缺失，无需追问；前端据此弹预览
+    assert state["question"] == ""  
 
 
 def test_max_missing_limit():
     state = build_form_state("item_sku", {})
     max_missing = len(state["missing"]) if state["missing"] else 0
     assert max_missing >= 1
-    # question 只列前几项
+    
     numbered = sum(1 for line in state["question"].split("\n") if line.strip()[:2] in ("1.", "2.", "3."))
     assert numbered <= 3
 
@@ -82,14 +82,14 @@ def test_detail_fallback_extraction():
 
 
 class _FakeClient:
-    """返回空 JSON，模拟 LLM 漏抽明细的场景。"""
+    ""
 
     async def chat(self, messages, options=None):
         return {"message": {"content": "{}"}}
 
 
 def test_extract_fields_fills_detail_without_format_error():
-    # 提示词含示例 JSON 花括号，str.format 会 KeyError；这里保证修复后不回归
+    
     got = asyncio.run(extract_fields("inbound_order", "物料AI-BATTERY-01 100个", _FakeClient()))
     assert got.get("Details")
     assert got["Details"][0]["SkuId"] == "AI-BATTERY-01"

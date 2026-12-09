@@ -1,4 +1,4 @@
-"""生产灰度 P1：/health 探活缓存测试（mock DB/Ollama，不连库、不发网络请求）。"""
+""
 from __future__ import annotations
 
 import asyncio
@@ -76,7 +76,7 @@ def health_env(monkeypatch: pytest.MonkeyPatch) -> tuple[FakeAdapter, FakeOllama
     monkeypatch.setattr(app.state, "store", object(), raising=False)
     monkeypatch.setattr(app.state, "audit_error", None, raising=False)
     monkeypatch.setattr(app.state, "execution_mode", "audit_only", raising=False)
-    # 每个用例从空缓存开始，避免复用上一个用例的探活结果。
+    
     monkeypatch.setattr(app.state, "health_cache", None, raising=False)
     return adapter, client, registry
 
@@ -115,7 +115,7 @@ def test_ttl_expiry_refreshes_probe(
 
     async def scenario() -> tuple[httpx.Response, httpx.Response]:
         first = await _get_health()
-        app.state.health_cache._expires_at = 0.0  # 模拟 TTL 到期
+        app.state.health_cache._expires_at = 0.0  
         return first, await _get_health()
 
     first, second = asyncio.run(scenario())

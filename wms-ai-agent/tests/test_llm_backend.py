@@ -1,8 +1,4 @@
-"""Ollama / vLLM 双后端切换回归测试。
-
-重点验证 orchestrator 的多轮 function calling 在 OpenAI 协议下不会因为
-assistant.tool_calls / role=tool 消息格式差异而 400。
-"""
+""
 from __future__ import annotations
 
 import asyncio
@@ -64,7 +60,7 @@ def test_assistant_tool_calls_and_tool_message_are_openai_valid():
     assert tool["tool_call_id"] == "call_1"
     assert tool["content"] == '{"ok": true}'
 
-    # 原消息不被修改，Ollama 路径可继续使用
+    
     assert isinstance(messages[0]["tool_calls"][0]["function"]["arguments"], dict)
     assert "tool_call_id" not in messages[1]
 
@@ -159,7 +155,7 @@ def test_vllm_base_url_with_v1_suffix_is_not_duplicated():
 
 
 def test_chat_sends_real_openai_compatible_payload(monkeypatch):
-    """不经真实 vLLM，用 MockTransport 检查实际发出的 HTTP 请求报文。"""
+    ""
     captured: dict[str, object] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:

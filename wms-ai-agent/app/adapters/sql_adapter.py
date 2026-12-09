@@ -1,8 +1,4 @@
-"""配置驱动的 SQL 适配器。
-
-本文件只实现「逻辑实体 -> YAML 映射 -> 参数化 SQL -> 标准模型」的通用逻辑，
-不出现任何具体表名/列名；具体结构全部来自 config/adapters/*.yaml。
-"""
+""
 from __future__ import annotations
 
 import os
@@ -67,7 +63,7 @@ def _dec_or_none(value: Any) -> Decimal | None:
 
 
 class SqlAdapter(WmsAdapter):
-    """通用只读 SQL 适配器。"""
+    ""
 
     def __init__(self, config: AdapterConfig, connection_kwargs: Mapping[str, Any] | None = None):
         self.config = config
@@ -75,7 +71,7 @@ class SqlAdapter(WmsAdapter):
             connection_kwargs if connection_kwargs is not None else config.connection_kwargs(os.environ)
         )
 
-    # ---------- SQL 构建（纯函数，便于测试） ----------
+    
     def _alias(self, entity: str) -> str:
         return f"t_{entity}"
 
@@ -110,7 +106,7 @@ class SqlAdapter(WmsAdapter):
         return _TOKEN_RE.sub(replace, template)
 
     def build_sql(self, query_name: str, filters: Mapping[str, Any] | None = None) -> tuple[str, list[Any]]:
-        """根据 YAML 查询定义生成参数化 SQL，返回 (sql, params)。"""
+        ""
         spec = self.config.queries.get(query_name)
         if not spec:
             raise AdapterError(f"适配器 {self.config.name} 未定义查询 {query_name!r}")
@@ -195,7 +191,7 @@ class SqlAdapter(WmsAdapter):
 
         return sql, params
 
-    # ---------- 执行 ----------
+    
     def _fetchall(self, query_name: str, filters: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
         sql, params = self.build_sql(query_name, filters)
         kwargs = dict(self.connection_kwargs)
@@ -203,7 +199,7 @@ class SqlAdapter(WmsAdapter):
         kwargs.setdefault("cursorclass", DictCursor)
         try:
             connection = pymysql.connect(**kwargs)
-        except Exception as exc:  # pragma: no cover - 连接层异常由集成验证覆盖
+        except Exception as exc:  
             raise AdapterError(f"连接数据源失败: {exc}") from exc
         try:
             with connection.cursor() as cursor:
@@ -214,7 +210,7 @@ class SqlAdapter(WmsAdapter):
         finally:
             connection.close()
 
-    # ---------- 标准端口实现 ----------
+    
     def query_inventory(
         self,
         sku_code: str | None = None,
@@ -404,8 +400,8 @@ class SqlAdapter(WmsAdapter):
                 continue
             seen_lines[order_id].add(key)
             qty = _dec(row.get("outbound_order_detail__expect_qty"))
-            # 体积(cm³) = 长×宽×高×数量；重量(kg) = 单重×数量
-            # 任一尺寸缺失则该维度为 0，算法层会标注 partial_data
+            
+            
             length = _dec_or_none(row.get("sku__length"))
             width = _dec_or_none(row.get("sku__width"))
             height = _dec_or_none(row.get("sku__height"))

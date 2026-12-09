@@ -1,4 +1,4 @@
-"""9 个预测/预警/异常/路径类只读工具。数据走适配器，计算走纯函数引擎。"""
+""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -109,7 +109,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
 
     def suggest_transfer_tool(sku_code: str | None = None) -> dict[str, Any]:
         try:
-            # 第二级评审修复：先算预测，按"预测缺口"口径给调拨量
+            
             movements = _movements(adapter)
             selected = _pick_sku(adapter, sku_code, movements)
             forecasts = forecast_demand(

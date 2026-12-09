@@ -1,18 +1,10 @@
-/**
- * 展示层字段中文映射（前端副本）
- *
- * 来源：wms-ai-agent/config/field_labels.yaml 的 default 段。
- * 用途：把 AI 建议的原始 JSON 字段名翻译成用户看得懂的中文，避免测评用户面对代码。
- * 修改契约：新增/改名后端字段时，同时更新 YAML 与本文件，保持一致。
- */
+
 export const FIELD_LABELS: Record<string, string> = {
-	// 工具信封元字段（展示时跳过）
 	ok: '执行结果', error: '错误信息', count: '条数', meta: '附加信息', tool: '工具',
 	type: '类型', name: '名称', code: '编码', status: '状态', message: '说明',
 	result: '结果', reason: '原因', method: '方法', unit: '单位', score: '评分',
 	note: '备注', confidence: '可信度', warnings: '警告', suggestions: '建议',
 
-	// 物料/单据/仓库
 	sku_code: '物料编码', sku_name: '物料名称', doc_no: '单号', biz_no: '业务单号',
 	order_numbers: '订单编号', warehouse_name: '仓库名称', warehouse_code: '仓库编码',
 	warehouse_id: '仓库ID', source_warehouse: '来源仓库', target_warehouse: '目标仓库',
@@ -21,18 +13,15 @@ export const FIELD_LABELS: Record<string, string> = {
 	from_location: '起点库位', to_location: '目标库位',
 	container_code: '容器编码', target_location_id: '目标库位',
 
-	// 数量/流水
 	qty: '数量', quantity: '数量', delta_qty: '差异量', on_hand_qty: '账面量',
 	frozen_qty: '冻结量', locked_qty: '锁定量', available_qty: '可用量',
 	total_quantity: '总数量', forecast_qty: '预测数量', suggested_qty: '建议数量',
 	movement_count: '流水数', movement_type: '流水类型', direction: '方向',
 	occurred_at: '发生时间', expect_qty: '需求数量',
 
-	// 库存汇总
 	total_items: '库存记录数', total_skus: '物料种类数', total_warehouses: '仓库数',
 	sku_count: '物料数', avg_orders_per_day: '日均订单数',
 
-	// 异常/建议/预测
 	severity: '严重度', clue: '线索', data_quality: '数据质量',
 	anchor_assumption: '锚点假设', sample_days: '样本天数',
 	requires_confirmation: '需人工确认', expected_gain: '预期收益',
@@ -43,14 +32,12 @@ export const FIELD_LABELS: Record<string, string> = {
 	delay_hours: '延迟小时数', next_maintenance_window: '下次维护窗口',
 	avg_interval_days: '平均间隔天数',
 
-	// 其他
 	truncated: '是否已截断', batch_no: '批次号', order_no: '订单号', adapter: '适配器',
 	wave_index: '波次序号', item_count: '条目数',
 	wave_no: '波次号', trigger: '触发原因', forecast_window_qty: '预测窗口需求',
 	lead_time_days: '提前期(天)', threshold_min_stock: '最低库存阈值',
 	target_location: '目标库位', pallet_code: '托盘编码',
 
-	// 算法明细：这些键以前会直接漏到界面上，必须汉化
 	value: '数值', congestion_factor: '拥堵系数', device_availability: '设备可用情况',
 	suggestion_type: '建议类型', execution_type: '执行类型', external_id: '业务ID',
 	external_no: '业务单号', recorded_at: '记录时间', priority: '优先级',
@@ -58,41 +45,36 @@ export const FIELD_LABELS: Record<string, string> = {
 	basis: '计算依据', detail: '说明', description: '说明',
 };
 
-/** 展示时跳过的元字段（技术细节，用户不需要看） */
+
 export const SKIP_KEYS = new Set([
 	'ok', 'tool', 'count', 'error', 'meta', 'adapter_name', 'agent_mode',
 	'execution_mode', 'input_params_json', 'content_json', 'execution_result_json',
 	'id', 'created_at', 'updated_at', 'approved_at', 'executed_at',
-	// value/unit 由调用方合并成一条完整中文值，不单独展示
 	'value', 'unit',
 ]);
 
-/** 是否为未登记的技术字段名；这类键不直接展示给客户 */
+
 export function isTechnicalKey(key: string): boolean {
 	return /^[A-Za-z][A-Za-z0-9_]*$/.test(key) && !FIELD_LABELS[key];
 }
 
-/** 把技术字段名翻译成中文；未知技术键用通用名称兜底，不显示代码 */
+
 export function labelOf(key: string): string {
 	return FIELD_LABELS[key] || (isTechnicalKey(key) ? '业务信息' : key);
 }
 
-/** 常见技术枚举值 → 人话（测评用户只看文字，不看代码/英文码） */
+
 const VALUE_LABELS: Record<string, string> = {
-	// 库位/货源状态
 	location_unavailable: '拣货库位不可用',
 	location_available: '库位可用',
 	no_location: '无可用库位',
-	// 波次分组依据
 	CATEGORY_MERGE: '按品类合并',
 	SKU_JACCARD: '按物料相似度',
 	PRIORITY_AND_PLAN_TIME: '按优先级与计划时间',
 	FIFO: '先进先出',
 	FEFO: '先到期先出',
-	// 优先级
 	HIGH: '高', MEDIUM: '中', LOW: '低',
 	high: '高', medium: '中', low: '低',
-	// 建议类型（审批日志里曾直接显示 suggest_pick_path）
 	query_inventory: '库存查询', inventory_summary: '库存汇总',
 	suggest_waves: '波次建议', suggest_locations: '库位建议', suggest_reslot: '库位优化',
 	forecast_demand: '需求预测', predict_stockout: '缺货预测',
@@ -100,25 +82,19 @@ const VALUE_LABELS: Record<string, string> = {
 	forecast_labor: '人力预测', detect_anomalies: '异常检测',
 	predict_fulfillment_risk: '履约风险', predict_maintenance: '设备维护预测',
 	suggest_pick_path: '拣货路径建议',
-	// 审批状态
 	pending: '待审批', approved: '已批准', executed: '已执行',
 	failed: '执行失败', rejected: '已驳回', rolled_back: '已回滚',
-	// 通用
 	AUTO: '自动', MANUAL: '手动',
 	true: '是', false: '否',
 };
 
-/** 单个标量值翻译技术码；未知值原样返回 */
+
 export function valueText(v: any): string {
 	const s = String(v ?? '').trim();
 	return VALUE_LABELS[s] || s;
 }
 
-/**
- * 回答中的日期时间统一转成中文"年月日时分秒"。
- * 覆盖 ISO8601（含毫秒/时区）、SQL datetime、斜杠日期、纯日期四种写法。
- * 纯日期不补 00 时 00 分 00 秒，避免编造工具结果里不存在的时间。
- */
+
 export function humanizeDateTime(text: string): string {
 	return String(text ?? '').replace(
 		/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?(?!\d)/g,
@@ -131,18 +107,15 @@ export function humanizeDateTime(text: string): string {
 	);
 }
 
-/** 整段自由文本里残留的英文技术值/仓库码 → 中文（数字、业务单号不动） */
+
 export function humanizeFreeText(text: string, warehouseNames: Record<string, string> = {}): string {
 	let out = humanizeDateTime(String(text ?? ''));
-	// 仓库编码：动态映射优先，静态兜底 ck1/ck2
 	const wh = { ck1: '仓库1', ck2: '仓库2', ...warehouseNames };
 	for (const [code, name] of Object.entries(wh)) {
 		if (!code || !name) continue;
 		out = out.replace(new RegExp(`(?<![A-Za-z0-9_])${code}(?![A-Za-z0-9_])`, 'g'), name);
 	}
-	// warning 前缀 "location_unavailable: 中文解释" -> 只留中文解释
 	out = out.replace(/(?<![A-Za-z0-9_])(location_unavailable|location_available|no_location)\s*[:：]\s*/gi, '');
-	// 独立英文枚举值 -> 中文（长的先替换，避免 available 子串误伤 unavailable）
 	const keys = Object.keys(VALUE_LABELS).sort((a, b) => b.length - a.length);
 	for (const k of keys) {
 		out = out.replace(
@@ -153,7 +126,7 @@ export function humanizeFreeText(text: string, warehouseNames: Record<string, st
 	return out;
 }
 
-/** 值格式化：数组/对象转简洁中文，布尔转是/否，null 转 — */
+
 export function displayValue(v: any): string {
 	if (v === null || v === undefined || v === '') return '—';
 	if (typeof v === 'boolean') return v ? '是' : '否';

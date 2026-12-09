@@ -1,7 +1,4 @@
-"""D 项验证：sql 模式只写隔离测试表 wms_ai_test.mock_write_probe。
-
-用法：python scripts/verify_sql_mock.py
-"""
+""
 from __future__ import annotations
 
 import json
@@ -113,7 +110,7 @@ def main() -> None:
         suggestion_id = int(row["id"])
         approved = store.approve(suggestion_id, "sql-tester", "隔离写库验证")
 
-        # 测试配置通过 DB_NAME 指向隔离库；主配置 DB_NAME 保持 admin_wms_biz。
+        
         os.environ["DB_NAME"] = TEST_DATABASE
         config = ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.test_sql.yaml")
         outcome = SqlExecutor(config).execute(approved)

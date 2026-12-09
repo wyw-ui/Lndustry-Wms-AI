@@ -1,4 +1,4 @@
-"""本地 Ollama /api/chat 客户端。"""
+""
 from __future__ import annotations
 
 import asyncio
@@ -50,7 +50,7 @@ class OllamaClient:
                     response.raise_for_status()
                     return response.json()
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
-                # 4xx 是确定性参数/协议错误，重试无意义，立即抛出。
+                
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500:
                     raise
                 last_exc = exc
@@ -61,11 +61,7 @@ class OllamaClient:
         raise RuntimeError(f"Ollama 调用失败（重试 {self.max_retries} 次）: {detail}")
 
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
-        """调用 Ollama /api/embed 批量生成向量（nomic-embed-text）。
-
-        用于语义意图识别：用户问题与意图样例库做向量相似度匹配。
-        批量提交只走一次请求，热身后耗时约 0.1s，不会拖慢问答。
-        """
+        ""
         if not texts:
             return []
         last_exc: Exception | None = None

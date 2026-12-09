@@ -1,4 +1,4 @@
-"""归档脚本 dry-run 守护测试：只统计、不删除。"""
+""
 from __future__ import annotations
 
 import os

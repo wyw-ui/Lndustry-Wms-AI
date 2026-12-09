@@ -1,7 +1,4 @@
-"""Agent 编排：意图识别 -> 工具调用 -> 标准查询 -> LLM 归纳。
-
-本层只认识标准概念（库存、物料、仓库、流水），不认识任何具体数据源结构。
-"""
+""
 from __future__ import annotations
 
 import json
@@ -53,7 +50,7 @@ EXTRACT_PROMPT = (
 )
 
 def _synthesize_tool_call(tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-    """为语义路由识别出的意图构造一条原生工具调用（走正常 _execute 通路）。"""
+    ""
     return {
         "id": f"semantic-{tool_name}",
         "function": {"name": tool_name, "arguments": arguments or {}},
@@ -66,14 +63,7 @@ async def _route_by_meaning(
     registry: ToolRegistry,
     client: OllamaClient,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """意图校验层：用独立的 LLM 分类结果纠正 function calling 的工具选择错误。
-
-    规则：
-    - 意图分类器（受控输出、单一任务）识别出明确工具 → 采信；
-    - 模型选错工具 → 把第一个调用换成分类器选中的工具（参数尽量透传）；
-    - 模型没调用任何工具但分类器有明确意图 → 主动补一次调用（仍走原生工具链）；
-    - 分类失败或模型已选中正确工具 → 原样返回，不做任何改动。
-    """
+    ""
     intent = await resolve_intent(question, client, registry.names())
     if not intent:
         return tool_calls, None
@@ -85,9 +75,9 @@ async def _route_by_meaning(
 
     current_names = [str((c.get("function") or {}).get("name") or "") for c in tool_calls]
     if best_tool in current_names:
-        return tool_calls, intent  # 模型已选中正确工具，无需纠正
+        return tool_calls, intent  
 
-    # 把第一个调用纠正为分类器选中的工具；参数只在两工具都接受同名参数时透传
+    
     corrected = list(tool_calls)
     first = corrected[0]
     function = first.get("function") or {}
@@ -145,7 +135,7 @@ class Orchestrator:
         return message_content(response) or payload
 
     async def answer(self, question: str) -> dict[str, Any]:
-        """固定原生 function calling；prompt 降级路径已移除，不允许降级。"""
+        ""
         system_message = {"role": "system", "content": SYSTEM_PROMPT}
         user_message = {"role": "user", "content": question}
         tools = self.registry.ollama_tools()
@@ -155,7 +145,7 @@ class Orchestrator:
         assistant_message = response.get("message") or {}
         tool_calls = assistant_message.get("tool_calls") or []
 
-        # 原生模式下若模型首轮未调用工具，追加一次强约束重试（仍是原生工具调用）。
+        
         if not tool_calls:
             retry_message = {
                 "role": "user",
@@ -170,9 +160,9 @@ class Orchestrator:
             tool_calls = assistant_message.get("tool_calls") or []
             user_message = retry_message
 
-        # 语义意图校验：用 embedding 相似度判断用户真正要哪个工具，纠正 3B 模型的选错/漏选。
-        # 这是路由纠偏而非 prompt 降级——仍走原生工具调用，数字仍来自真实查询。
-        # 样例库在 config/intent_examples.yaml，新增问法只改配置不改代码。
+        
+        
+        
         tool_calls, intent = await _route_by_meaning(question, tool_calls, self.registry, self.client)
 
         if not tool_calls:
@@ -184,10 +174,10 @@ class Orchestrator:
 
         executed = await self._execute(tool_calls)
 
-        # 查询类工具：确定性渲染，不让 LLM 对明细做算术（SYSTEM_PROMPT 的约束对 3B 不可靠）。
+        
         deterministic = render_query_answer(executed)
         if deterministic is not None:
-            # 查询类的发生时间/记录时间也统一成中文"年月日时分秒"
+            
             return {
                 "answer": humanize_datetime(deterministic),
                 "tool_calls": executed,
@@ -204,13 +194,13 @@ class Orchestrator:
             options={"temperature": 0},
         )
         answer = message_content(follow_up) or json.dumps(executed, ensure_ascii=False)
-        # 建议类/算法类仍走 LLM 归纳，但数字必须全部能在工具结果里逐字找到。
-        # 发现白名单外数字时不让 LLM 二次修正（会再幻觉），直接返回工具结果原文。
+        
+        
         if has_hallucinated_number(answer, executed):
             answer = render_executed_fallback(executed)
-        # 展示层中文化：把 LLM 从工具 JSON 搬出的英文状态值/仓库编码换成中文。
-        # 放在数字白名单校验之后，确保不引入白名单外的"数字"（如 ck1 -> 仓库1 的 1）。
+        
+        
         answer = humanize_technical_values(answer, executed)
-        # 日期时间统一中文格式（放在数字白名单校验之后，不引入新数字）
+        
         answer = humanize_datetime(answer)
         return {"answer": answer, "tool_calls": executed, "mode": "native"}

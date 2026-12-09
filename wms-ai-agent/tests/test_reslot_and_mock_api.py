@@ -1,4 +1,4 @@
-"""货位建议不误杀 + mock API 正向链路回归。"""
+""
 from __future__ import annotations
 
 import asyncio

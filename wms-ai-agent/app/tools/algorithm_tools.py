@@ -1,4 +1,4 @@
-"""三类仓储算法的只读工具：查询走适配器，计算走纯 Python 引擎。"""
+""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -33,7 +33,7 @@ def _anchor(locations: list[Any]) -> tuple[tuple[float, float], str]:
 
 
 def _affinity_from_movements(movements: list[Any], sku_locations: dict[int, str]) -> dict[int, set[str]]:
-    """从同 biz_no 共现流水构建 SKU -> 关联库位编码集合（关联规则数据）。"""
+    ""
     cooccurrence: dict[str, set[int]] = defaultdict(set)
     for movement in movements:
         if movement.biz_no:
@@ -54,7 +54,7 @@ def _affinity_from_movements(movements: list[Any], sku_locations: dict[int, str]
 
 
 def _frequency_from_movements(movements: list[Any], days: int = 56) -> dict[int, Decimal]:
-    """SKU -> 日均出库次数（COI 分母）。"""
+    ""
     counts: dict[int, int] = defaultdict(int)
     for movement in movements:
         if (movement.movement_type == "SALES_OUT" or movement.direction in {2, -1}) and movement.quantity:
@@ -64,7 +64,7 @@ def _frequency_from_movements(movements: list[Any], days: int = 56) -> dict[int,
 
 
 def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> ToolRegistry:
-    """在已有只读注册表上追加三个算法工具。"""
+    ""
 
     def suggest_waves_tool(
         warehouse_code: str | None = None,
@@ -191,7 +191,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
         try:
             since = datetime.now() - timedelta(weeks=int(weeks or 8))
             movements = adapter.analysis_movements(since=since)
-            # 未知仓库流水不误杀策略：不再按 warehouse_code 过滤流水。
+            
             locations = adapter.list_locations(warehouse_code=warehouse_code or None)
             if warehouse_code and not locations:
                 locations = adapter.list_locations()

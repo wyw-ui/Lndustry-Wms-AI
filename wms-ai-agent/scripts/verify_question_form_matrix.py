@@ -1,12 +1,4 @@
-"""全量矩阵验收：问答(29类实体) + 表单新增(28类) + 表单修改(27类)。
-
-只调用 AI 服务的 /chat 与 /form/chat，不做真实写库，避免污染业务数据。
-用途：交付第三方测评时复现"问答是否覆盖全菜单、表单是否支持新增和修改"。
-
-用法：
-    python scripts/verify_question_form_matrix.py [--base http://127.0.0.1:8100] [--section qa|create|update|all]
-报告：docs/verification_report.json
-"""
+""
 from __future__ import annotations
 
 import argparse
@@ -174,7 +166,7 @@ def run_qa(base: str) -> list[dict[str, Any]]:
                 "count": count,
                 "answer_head": answer[:160],
                 "note": "空表，返回共0条（正确结果）" if count == 0 else "",
-                # 空表不是失败：工具执行成功、回答为"共 0 条"即为正确行为
+                
                 "ok": tool_ok and data_ok and "没有工具" not in answer,
             })
         except Exception as exc:  # noqa: BLE001
@@ -215,7 +207,7 @@ def run_update(base: str) -> list[dict[str, Any]]:
     try:
         for key, form in forms.items():
             if key == "inventory_sn":
-                continue  # 系统生成码，明确不支持修改
+                continue  
             cfg = catalog.get(key) or {}
             table = cfg.get("table")
             if not table:

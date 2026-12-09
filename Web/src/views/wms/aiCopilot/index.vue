@@ -589,7 +589,7 @@ import {
 import { useWmsCurrentUser } from '../common/wmsCurrentUser';
 import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText, humanizeDateTime } from './fieldLabels';
 
-/** 从工具结果收集仓库编码→名称映射，用于回答文本中文化 */
+
 function warehouseNamesFromTools(toolCalls: AiToolCall[]): Record<string, string> {
 	const map: Record<string, string> = {};
 	for (const tc of toolCalls || []) {
@@ -604,11 +604,11 @@ function warehouseNamesFromTools(toolCalls: AiToolCall[]): Record<string, string
 	return map;
 }
 
-/** dialogMode=true 时作为弹窗内容渲染（高度自适应，不占满页面）；页面路由模式下为 false */
+
 const props = defineProps<{ dialogMode?: boolean }>();
 const dialogMode = computed(() => Boolean(props.dialogMode));
 
-/** 查询结果表格：数字逐字来自 tool_calls[].result.data，前端只做列映射不做算术 */
+
 type AnswerTable = {
 	title: string;
 	headers: string[];
@@ -631,20 +631,17 @@ type ChatMessage = {
 const APPROVER = 'AI Copilot 测评台';
 const AI_BASE = ((window as any).__env__ || {}).VITE_AI_API_URL || `${window.location.protocol}//${window.location.hostname}:8100`;
 
-/** 与 AI 服务 SUGGESTION_TOOLS 一致；查询类工具不落痕，也不显示执行按钮 */
+
 const SUGGESTION_TYPES = new Set([
 	'suggest_waves', 'suggest_locations', 'suggest_reslot', 'forecast_demand', 'predict_stockout',
 	'suggest_replenishment', 'suggest_transfer', 'forecast_labor', 'detect_anomalies',
 	'predict_fulfillment_risk', 'predict_maintenance', 'suggest_pick_path',
 	'wms_recommend_putaway', 'wms_recommend_pick', 'suggest_stocktake', 'suggest_movement',
 ]);
-/** 有直接真实 WMS 写入 API 的类型：波次 / 入库设备任务 / 移库设备任务 */
+
 const DIRECT_EXEC_TYPES = new Set(['suggest_waves', 'suggest_locations', 'suggest_reslot']);
 
-/**
- * 其余建议没有可直接改成库存/单据的 API，确认后统一生成“AI 执行工单”（真实落库、待处理）。
- * 绝不假装已经完成业务动作；工单号会写回执行留痕，供业务人员接手。
- */
+
 const AI_ORDER_META: Record<string, { executionType: string; title: string }> = {
 	forecast_demand: { executionType: 'demand_followup_order', title: '需求预测跟进单' },
 	predict_stockout: { executionType: 'stockout_handle_order', title: '缺货预警处理单' },
@@ -686,36 +683,28 @@ const inputText = ref('');
 const sending = ref(false);
 const messageListRef = ref<HTMLElement | null>(null);
 
-// ===== 对话式填表（slot filling）=====
 const formSessionId = ref('');
 const formState = ref<FormState | null>(null);
 const formPreviewVisible = ref(false);
 const formSubmitting = ref(false);
 const formValues = reactive<Record<string, any>>({});
-/** lookup 字段的中文选项：warehouse/sku/category/zone，值来自真实 WMS 列表接口 */
+
 const formLookups = reactive<Record<string, Array<{ value: any; label: string; code?: string }>>>({});
 const formLookupsLoaded = ref(false);
 
-/**
- * 对话式填表触发词：来自后端 /forms 的 hints + title（28 类全菜单唯一真源）。
- * 不再硬编码具体单据名——菜单扩展后前端零改动即可识别。
- * 加载失败时退回一组通用动作词，保证"新建XX"仍能进入填表分流由后端分类。
- */
+
 const formHints = ref<Array<{ key: string; title: string; hints: string[] }>>([]);
 const FORM_GENERIC_RE = /(新建|新增|填写|填一[张个]|建一[张个]|我要建|我要填|录入|登记|创建|生成|预约|修改|更改|改成|改为|编辑|更新|调整为)/;
 
 function looksLikeFormIntent(text: string): boolean {
 	const t = String(text || '').trim();
 	if (!t) return false;
-	// 后端配置的精确问法优先（含"我要建库区""新增供应商"等 28 类全部菜单）
 	for (const form of formHints.value) {
 		for (const hint of form.hints || []) {
 			if (hint && t.includes(hint)) return true;
 		}
-		// 标题本身出现且带动作词，如"新建一个品牌"
 		if (form.title && t.includes(form.title) && FORM_GENERIC_RE.test(t)) return true;
 	}
-	// 配置未加载时的兜底：有明确新增动作词即进入填表分流（后端 detect_form 会二次判定）
 	return FORM_GENERIC_RE.test(t);
 }
 
@@ -741,7 +730,7 @@ const approvalLog = ref<any[]>([]);
 const detailLoading = ref(false);
 const busyIds = ref<number[]>([]);
 
-/** AI 建议 → 真实 WMS 写入：本地留痕缓存、下发勾选、留痕弹窗状态 */
+
 const executionTraces = reactive<Record<number, any>>({});
 const issueWaveMap = reactive<Record<number, boolean>>({});
 const traceVisible = ref(false);
@@ -750,7 +739,7 @@ const traceData = ref<any>(null);
 const traceError = ref('');
 const traceSuggestionId = ref<number | null>(null);
 
-/** 业务链向导：把 WMS 后续单据/任务按钮集中到留痕弹窗，用户不用跳到各页面 */
+
 type ChainInput = 'none' | 'pick' | 'confirmPick' | 'recheckStart' | 'recheckQty' | 'package' | 'ship'
 	| 'taskStart' | 'taskFinish' | 'putawayIssue' | 'checkStart' | 'checkInput' | 'checkFinish'
 	| 'movementAudit' | 'inboundReceive' | 'qcStart' | 'qcSubmit';
@@ -813,7 +802,7 @@ const currentUser = useWmsCurrentUser();
 const chainView = computed(() => chainFor(traceSuggestionId.value));
 const nextStepHint = computed(() => nextStep.value?.hint || '');
 
-/** 执行前审核弹窗：把待审核项列出表单，可查看详情、直接审批后继续流程 */
+
 const approvalVisible = ref(false);
 const approvalRow = ref<AiSuggestion | null>(null);
 const approvalItems = ref<PendingApproval[]>([]);
@@ -859,7 +848,6 @@ const lastMode = computed(() => {
 function friendlyError(e: any, fallback: string): string {
 	const status = e?.response?.status ?? e?.status;
 	const detail = e?.response?.data?.detail || e?.response?.data?.message || e?.detail;
-	// 409 保留后端真实原因（后端已带中文状态说明），不再用笼统文案掩盖真实状态
 	if (status === 409) {
 		const backendDetail = String(detail || '').trim();
 		return backendDetail
@@ -934,9 +922,8 @@ function refreshAll() {
 	void loadTools(true);
 }
 
-// ===== 对话式填表：会话推进 / 字段归一化 / 预览校验 / 人工确认写入 =====
 
-/** 用户主动退出填表，避免一旦触发关键词就被困在问答里 */
+
 const FORM_CANCEL_RE = /^(取消|算了|不填了|不要了|退出|停止|放弃)/;
 
 function resetFormSession() {
@@ -947,7 +934,7 @@ function resetFormSession() {
 	Object.keys(formValues).forEach((k) => delete formValues[k]);
 }
 
-/** 从 WMS 列表接口抽成 { value, label, code }；物料显示"编码（名称）"，提交仍用真实 ID */
+
 function pickLookupOptions(
 	rows: any[], valueKey: string, labelKeys: string[], codeKey = ''
 ): Array<{ value: any; label: string; code?: string }> {
@@ -971,17 +958,15 @@ function pickLookupOptions(
 	return out;
 }
 
-/** 外键下拉选项按需加载一次；失败不影响手输 */
+
 async function loadFormLookups() {
 	if (formLookupsLoaded.value) return;
 	formLookupsLoaded.value = true;
 	const tasks: Array<[string, () => Promise<any>, string, string[], string]> = [
 		['warehouse', () => wmsWarehouseApi.getList(), 'id', ['name', 'code'], ''],
 		['zone', () => wmsZoneApi.getList(), 'id', ['name', 'code'], ''],
-		// 物料下拉显示"编码（名称）"，但提交值必须是 SkuId
 		['sku', () => wmsItemSkuApi.getList(), 'id', ['name', 'code'], 'code'],
 		['category', () => wmsItemCategoryApi.getList(), 'id', ['name', 'code'], ''],
-		// 移库单按库位编码选源/目标库位，提交值是库位 ID
 		['location', () => wmsLocationApi.getList(), 'id', ['code', 'name'], 'code'],
 		['aisle', () => wmsAisleApi.getList(), 'id', ['code', 'name'], 'code'],
 		['container', () => wmsContainerApi.getList(), 'id', ['code', 'name'], 'code'],
@@ -1001,7 +986,7 @@ async function loadFormLookups() {
 	}
 }
 
-/** LLM 抽取到中文名/编码时，归一化为 WMS 真实 ID 或编码 */
+
 function normalizeLookupValue(field: FormFieldDef, value: any): any {
 	if (value === undefined || value === null || value === '') return value;
 	const opts = formLookups[field.lookup || ''] || [];
@@ -1030,7 +1015,7 @@ function makeDetailRow(field: FormFieldDef): Record<string, any> {
 	return row;
 }
 
-/** 明细行始终至少保留一行，供表单编辑 */
+
 function formDetailRows(field: FormFieldDef): Array<Record<string, any>> {
 	const current = formValues[field.key];
 	if (!Array.isArray(current)) {
@@ -1052,7 +1037,7 @@ function removeFormDetail(field: FormFieldDef, index: number) {
 	if (!rows.length) rows.push(makeDetailRow(field));
 }
 
-/** 把后端草稿灌进可编辑表单；默认值、已收集值、明细都在这里落地 */
+
 function applyFormState(state: FormState) {
 	formState.value = state;
 	Object.keys(formValues).forEach((k) => delete formValues[k]);
@@ -1074,7 +1059,6 @@ function applyFormState(state: FormState) {
 		}
 		let value = state.values?.[field.key] !== undefined ? state.values[field.key] : field.default;
 		if (field.type === 'lookup') value = normalizeLookupValue(field, value);
-		// LLM 可能抽出"库内移库"这类中文标签，提交前必须还原成后端枚举码
 		if (field.type === 'enum' && field.options && typeof value === 'string' && !(value in field.options)) {
 			const entry = Object.entries(field.options).find(([, label]) => label === value);
 			if (entry) value = /^\d+$/.test(entry[0]) ? Number(entry[0]) : entry[0];
@@ -1084,21 +1068,18 @@ function applyFormState(state: FormState) {
 	}
 }
 
-/** 修改意图 + 定位关键词：新会话首轮传给后端加载现有记录 */
+
 const FORM_MODIFY_RE = /(修改|更改|改成|改为|编辑|更新|调整为)/;
 
 const MODIFY_STOPWORDS = new Set(['ai', 'id', 'code', 'no', 'name', 'the', 'and', 'for', 'update', 'edit', 'modify', 'change', 'set', 'to']);
 
 function extractModifyKeyword(text: string): string {
-	// 显式「编码=xxx」优先
 	const labelled = text.match(/(?:编码|编号|代码|code)\s*[:：是为]?\s*([A-Za-z0-9][A-Za-z0-9_-]{1,40})/i);
 	if (labelled) return labelled[1];
-	// 强编码 token：A01 / ck1 / AI-AISLE-T
 	const token = text.match(/(?<![A-Za-z0-9])([A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+|[A-Za-z]+\d+)(?![A-Za-z0-9])/);
 	if (token) return token[1];
 	const quoted = text.match(/[「『"']([^」』"']{2,30})[」』"']/);
 	if (quoted) return quoted[1];
-	// 纯字母编码：ximenzi
 	const plain = text.matchAll(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*)(?![A-Za-z0-9])/g);
 	for (const m of plain) {
 		if (!MODIFY_STOPWORDS.has(m[1].toLowerCase())) return m[1];
@@ -1106,7 +1087,7 @@ function extractModifyKeyword(text: string): string {
 	return '';
 }
 
-/** 推进一轮对话：追问缺失必填项；收齐则弹表单预览 */
+
 async function sendFormMessage(text: string) {
 	if (FORM_CANCEL_RE.test(text)) {
 		resetFormSession();
@@ -1126,7 +1107,6 @@ async function sendFormMessage(text: string) {
 	scrollToBottom();
 	try {
 		await loadFormLookups();
-		// 新会话首轮：明确传修改模式与定位关键词，避免后端漏判；后续轮次沿用会话模式
 		const isNewSession = !formSessionId.value;
 		const isModify = isNewSession && FORM_MODIFY_RE.test(text);
 		const res = await aiApi.formChat({
@@ -1139,7 +1119,6 @@ async function sendFormMessage(text: string) {
 		aiMsg.text = state?.answer || '我已经记下了，请继续补充信息。';
 		aiMsg.pending = false;
 		if (state?.error) {
-			// 服务端拒绝（如序列号不支持修改）：重置会话，不弹预览
 			resetFormSession();
 			return;
 		}
@@ -1167,7 +1146,7 @@ function cancelFormFromDialog() {
 	scrollToBottom();
 }
 
-/** 提交前用确定性代码校验必填项，不依赖 LLM */
+
 function validateFormValues(): string {
 	const state = formState.value;
 	if (!state) return '表单数据未就绪';
@@ -1190,7 +1169,7 @@ function validateFormValues(): string {
 	return '';
 }
 
-/** 人工点确认后才用已登录 token 调 WMS add 接口；AI 服务全程不写库 */
+
 async function confirmFormSubmit() {
 	const state = formState.value;
 	if (!state || formSubmitting.value) return;
@@ -1222,16 +1201,13 @@ async function confirmFormSubmit() {
 				if (v !== undefined && v !== null && String(v).trim() !== '') payload[field.key] = v;
 			}
 		}
-		// 修改模式必须带 Id（后端加载现有值时放入 values，不在字段定义里）
 		if (state.mode === 'update' && state.values?.Id != null) payload.Id = state.values.Id;
 		const isUpdate = state.mode === 'update';
 		const result = wmsPayload(await request.post(endpoint.path, payload));
-		// WMS Add/Update 返回可能是单据 ID、单号字符串，或含 id/orderNo 的对象
 		const id = (typeof result === 'string' || typeof result === 'number')
 			? result
 			: (result?.id ?? result?.Id ?? result?.orderId ?? result?.orderNo ?? result?.OrderNo ?? '');
 
-		// 所有通过 AI 完成的写入都要进顶部操作日志。留痕失败不阻断业务成功提示。
 		try {
 			await aiApi.recordOperationLog({
 				actor: 'AI Copilot 测评台',
@@ -1246,7 +1222,6 @@ async function confirmFormSubmit() {
 				},
 			});
 		} catch (logError) {
-			// 审计库不可达时仅记录控制台，不影响刚完成的真实业务写入
 			console.warn('[AI Copilot] 操作日志留痕失败', logError);
 		}
 
@@ -1273,7 +1248,6 @@ async function sendMessage(preset?: string) {
 		ElMessage.warning('AI 服务当前离线，请确认 8100 服务已启动后再提问');
 		return;
 	}
-	// 对话式填表分流：在填表会话中、或用户明确说要填某张表单时，走 /form/chat
 	const inFormSession = Boolean(formSessionId.value);
 	if (inFormSession || looksLikeFormIntent(text)) {
 		await sendFormMessage(text);
@@ -1289,8 +1263,6 @@ async function sendMessage(preset?: string) {
 		const res = await aiApi.chat(text);
 		const data: AiChatResponse = res.data;
 		aiMsg.text = data?.answer || '（AI 未返回正文，请换个问法重试）';
-		// 后端 tool_calls 结构是 {name, arguments, result:{ok,error,data}}；
-		// 归一化成模板要的 {tool, ok, error}，否则工具卡会显示 unknown + 失败。
 		aiMsg.toolCalls = Array.isArray(data?.tool_calls)
 			? data.tool_calls.map((t: any) => ({
 					tool: String(t?.name ?? t?.result?.tool ?? t?.tool ?? 'unknown'),
@@ -1322,11 +1294,10 @@ function onEnter(e: KeyboardEvent) {
 function clearChat() {
 	if (sending.value) return;
 	messages.value = [welcome()];
-	// 填表会话属于对话上下文：清空对话必须一起清掉，否则下一句会被误当成续填
 	resetFormSession();
 }
 
-/** 弹窗顶栏的“清空对话”按钮通过 mitt 触发，仅弹窗模式响应 */
+
 function handleClearFromDialog() {
 	if (dialogMode.value) clearChat();
 }
@@ -1341,13 +1312,12 @@ function toolSummary(tc: AiToolCall): string {
 	if (r.count !== undefined) return `${r.count} 条结果${r.tool ? ` · ${typeLabel(String(r.tool))}` : ''}`;
 	if (r.summary) return String(r.summary).slice(0, 90);
 	if (r.data && Array.isArray(r.data)) return `${r.data.length} 条数据`;
-	// 兜底也只给中文摘要，绝不把 JSON 代码展示给业务用户
 	const h = humanizeContent(r);
 	if (h.rows.length) return h.rows.slice(0, 2).map((x) => `${x.label}：${x.value}`).join('，').slice(0, 90);
 	return '已返回查询结果';
 }
 
-/** 物料展示：编码 + 名称同时出现，绝不让客户只看编码猜物料 */
+
 function skuLabel(item: any): string {
 	const code = item?.sku_code ?? item?.code ?? item?.skuCode;
 	const name = item?.sku_name ?? item?.name ?? item?.skuName;
@@ -1355,43 +1325,25 @@ function skuLabel(item: any): string {
 	return String(code || name || '物料');
 }
 
-/**
- * 把 AI 回答清洗成客户看得懂的中文结论：
- * 1) 查询/汇总类：从工具结果确定性生成一句结论（数字逐字照抄，物料带编码+名称）；
- * 2) 建议/预测类：优先用工具结果里的 summary/reason 与关键字段，转成中文；
- * 3) 其余含技术字段名/JSON 的兜底文本：抹掉字段名与代码块，保留中文叙述。
- */
+
 function humanizeAnswer(text: string, toolCalls: AiToolCall[]): string {
-	// 日期时间统一中文格式，必须在所有早退分支之前做（查询类直接 return raw）
 	let raw = humanizeDateTime(String(text || '').trim());
 	if (!raw) return '（AI 未返回正文，请换个问法重试）';
 
-	// 检测技术字段堆叠 / JSON 原文 / 工具兜底文本
 	const looksTechnical = /工具返回结果|工具：|明细：|^\s*[{[]/.test(raw) || /[a-z][a-z0-9_]{2,}\s*[:：]/.test(raw);
 
-	// 后端对查询类工具已做确定性中文渲染（逐条明细 + 物料编码名称），直接展示原文，
-	// 绝不再用前端"前3条+等"覆盖——那会把用户要的"每种物料"重新变笼统。
 	const allQuery = toolCalls.length > 0 && toolCalls.every(
 		(tc) => tc?.ok && ['query_inventory', 'inventory_summary', 'stock_movements', 'list_records'].includes(String(tc.tool || ''))
 	);
 	if (allQuery && !looksTechnical) return raw;
 
-	// 兜底：仅当后端回答含技术字段堆叠时，才用工具结果生成简洁中文结论
 	const conclusion = conclusionFromTools(toolCalls);
 	if (conclusion) return humanizeDateTime(conclusion);
-	// 建议类回答：清洗 LLM 从工具 JSON 搬出的英文状态值/仓库编码，客户只看中文
 	const cleaned = humanizeFreeText(raw, warehouseNamesFromTools(toolCalls));
 	return looksTechnical ? sanitizeText(cleaned) : cleaned;
 }
 
-/**
- * 查询类工具结果表格化。
- * 设计约束（与后端 render.py 保持一致）：
- * - 只对全部成功的查询类工具生成表格，任何失败/非查询工具都不生成，回退原文；
- * - 单元格值一律 String(原值) 逐字照抄工具 JSON，不格式化、不补零、不做算术；
- * - 物料编码与名称分成两列同时展示，不只有编码；
- * - 标题与"共 N 条"沿用后端确定性文本，不在前端重新生成数字。
- */
+
 const QUERY_TABLE_COLUMNS: Record<string, Array<{ keys: string[]; label: string }>> = {
 	query_inventory: [
 		{ keys: ['warehouse_name', 'warehouse_code'], label: '仓库' },
@@ -1422,7 +1374,6 @@ function buildAnswerTable(text: string, toolCalls: AiToolCall[]): AnswerTable | 
 	for (const tc of toolCalls) {
 		const tool = String(tc.tool || '');
 		const data: any = tc.result?.data;
-		// 全菜单列表：列定义来自工具 meta.labels（后端 entity_catalog 唯一真源）
 		if (tool === 'list_records') {
 			const meta: any = tc.result?.meta || {};
 			const labels: Record<string, string> = meta.labels || {};
@@ -1446,7 +1397,6 @@ function buildAnswerTable(text: string, toolCalls: AiToolCall[]): AnswerTable | 
 		if (!columns || !Array.isArray(data) || !data.length) continue;
 		if (!headers.length) headers.push(...columns.map((c) => c.label));
 		for (const item of data) {
-			// 单元格数字仍逐字照抄工具结果，仅做两类展示层转换：ISO 日期时间、direction 码值
 			rows.push(columns.map((c) => {
 				const raw = pickField(item, ...c.keys) || '—';
 				if (c.label === '流水类型' && (raw === '1' || raw === '2')) return raw === '1' ? '入库' : '出库';
@@ -1457,7 +1407,7 @@ function buildAnswerTable(text: string, toolCalls: AiToolCall[]): AnswerTable | 
 	return rows.length ? { title, headers, rows, footer } : null;
 }
 
-/** 从成功查询的工具结果生成中文结论（物料编码+名称同时展示） */
+
 function conclusionFromTools(toolCalls: AiToolCall[]): string {
 	const parts: string[] = [];
 	for (const tc of toolCalls || []) {
@@ -1495,7 +1445,7 @@ function conclusionFromTools(toolCalls: AiToolCall[]): string {
 	return parts.join('\n');
 }
 
-/** 抹掉技术字段名、JSON 与代码块，保留中文叙述（最后的兜底） */
+
 function sanitizeText(raw: string): string {
 	return raw
 		.replace(/```[\s\S]*?```/g, '')
@@ -1508,7 +1458,7 @@ function sanitizeText(raw: string): string {
 
 type HumanRow = { label: string; value: string; strong?: boolean };
 
-/** 解析 content：可能是 JSON 字符串或对象 */
+
 function parseContent(c: any): any {
 	if (c === null || c === undefined) return null;
 	if (typeof c === 'string') {
@@ -1517,10 +1467,7 @@ function parseContent(c: any): any {
 	return c;
 }
 
-/**
- * 把 AI 建议内容转成用户看得懂的中文行。
- * 递归收集 data/suggestions 里的业务字段，跳过工具信封元字段，字段值逐字来自工具结果（不做算术）。
- */
+
 function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] } {
 	const parsed = parseContent(content);
 	const rows: HumanRow[] = [];
@@ -1531,13 +1478,11 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 		return { rows, warnings };
 	}
 
-	// 顶层摘要
 	if (parsed.summary) rows.push({ label: '说明', value: String(parsed.summary), strong: true });
 	else if (parsed.reason) rows.push({ label: '原因', value: String(parsed.reason), strong: true });
 	else if (parsed.description) rows.push({ label: '说明', value: String(parsed.description), strong: true });
 	if (parsed.error) rows.push({ label: '执行异常', value: String(parsed.error), strong: true });
 
-	// 收集警告（所有层级）
 	contentNodes(parsed).forEach((n) => {
 		const w = n.warnings;
 		const clean = (x: any) => String(x ?? '').trim()
@@ -1546,11 +1491,9 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 		else if (typeof w === 'string' && clean(w) && !warnings.includes(clean(w))) warnings.push(clean(w));
 	});
 
-	// 递归展开业务字段（data/suggestions 节点优先，去重）
 	const seen = new Set<string>();
 	const addRow = (key: string, raw: any, overrideLabel?: string) => {
 		if (SKIP_KEYS.has(key) || key === 'warnings' || key.startsWith('_')) return;
-		// 未登记的技术键一律不直接展示，避免界面出现 value / congestion_factor 这类代码
 		if (!overrideLabel && isTechnicalKey(key)) return;
 		const label = overrideLabel || labelOf(key);
 		const value = displayValue(raw);
@@ -1561,7 +1504,7 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 		rows.push({ label, value });
 	};
 
-	/** value + unit 结构合并成一条完整中文值，例如“预估耗时：7.5 分钟” */
+	
 	const addMeasure = (key: string, raw: any) => {
 		const val = displayValue(raw.value);
 		const unit = raw.unit ? String(raw.unit).trim() : '';
@@ -1572,7 +1515,7 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 		});
 	};
 
-	/** 物料编码+名称合并：避免只显示编码让客户猜物料 */
+	
 	const skuCodeSeen = new Set<string>();
 	const addSkuPair = (node: any) => {
 		const code = pickField(node, 'sku_code', 'skuCode', 'code');
@@ -1586,7 +1529,6 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 	const walk = (node: any, depth: number) => {
 		if (depth > 4 || rows.length > 40) return;
 		if (Array.isArray(node)) {
-			// 对象数组：只展开前 5 项，用序号区分
 			node.slice(0, 5).forEach((item, i) => {
 				if (item && typeof item === 'object' && ('value' in item || 'unit' in item)) {
 					addMeasure(`第${i + 1}项`, item);
@@ -1603,13 +1545,11 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 		if (depth > 0) addSkuPair(node);
 		Object.keys(node).forEach((k) => {
 			if (SKIP_KEYS.has(k)) return;
-			// 物料名称已并入 addSkuPair，单独行跳过避免重复
 			if (k === 'sku_name' || k === 'skuName' || k === 'item_name' || k === 'product_name') return;
 			const v = node[k];
 			if (v && typeof v === 'object' && !Array.isArray(v) && ('value' in v || 'unit' in v)) {
 				addMeasure(k, v);
 			} else if (v && typeof v === 'object') {
-				// 容器字段（data/suggestions/rows/items 等）继续下钻，不自身展示
 				walk(v, depth + 1);
 			} else {
 				addRow(k, v);
@@ -1617,7 +1557,6 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 		});
 	};
 
-	// 优先 data / suggestions，其次整个对象
 	const body = parsed.data ?? parsed.suggestions;
 	if (body) walk(body, 0);
 	walk(parsed, 0);
@@ -1625,7 +1564,7 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 	return { rows, warnings };
 }
 
-/** 把审批日志里的 detail（可能是 JSON 字符串）转成人话 */
+
 function humanizeLogDetail(raw: any): string {
 	if (raw === null || raw === undefined) return '';
 	if (typeof raw !== 'object' && typeof raw !== 'string') return String(raw);
@@ -1635,12 +1574,10 @@ function humanizeLogDetail(raw: any): string {
 	}
 	if (!obj || typeof obj !== 'object') return String(obj);
 	const parts: string[] = [];
-	// 这些字段已在日志顶部单独展示，detail 里跳过避免重复
 	const topShown = new Set([
 		'action', 'event', 'status', 'from_status', 'to_status', 'from', 'to',
 		'actor', 'approver', 'created_at', 'timestamp', 'note', 'reason', 'detail',
 		'suggestion_id', 'log_id', 'recorded_at',
-		// 这些字段在卡片顶部已有中文语义，不再重复；尤其 suggestion_type 曾暴露 suggest_pick_path
 		'suggestion_type', 'execution_type', 'external_id', 'external_no',
 	]);
 	Object.keys(obj).forEach((k) => {
@@ -1650,7 +1587,7 @@ function humanizeLogDetail(raw: any): string {
 	return parts.join('；');
 }
 
-/** 审批动作中文标签 */
+
 function logActionLabel(l: any): string {
 	const a = String(l?.action || l?.event || '').toLowerCase();
 	return ({
@@ -1660,14 +1597,14 @@ function logActionLabel(l: any): string {
 	} as Record<string, string>)[a] || '操作';
 }
 
-/** 建议内容的中文渲染结果（随 detail 变化） */
+
 const humanDetail = computed(() => {
 	const d: any = detail.value;
 	if (!d) return { rows: [] as HumanRow[], warnings: [] as string[] };
 	return humanizeContent(d.content ?? d.content_json ?? d);
 });
 
-/** 执行留痕的中文展示（空数据时返回空数组，显示人话提示，不展示空 JSON） */
+
 const humanTraces = computed(() => {
 	const raw: any = traceData.value;
 	const list: any[] = Array.isArray(raw) ? raw : (raw ? [raw] : []);
@@ -1684,7 +1621,7 @@ const humanTraces = computed(() => {
 	});
 });
 
-/** 全局操作日志：加载所有 AI 执行过的任务（来自审计库） */
+
 async function loadOperationLog(silent = false) {
 	operationLogLoading.value = true;
 	try {
@@ -1710,7 +1647,7 @@ async function loadOperationLog(silent = false) {
 	}
 }
 
-/** 切到操作日志 tab 时即时加载 */
+
 function switchToOperations() {
 	activeSideTab.value = 'operations';
 	void loadOperationLog(true);
@@ -1728,7 +1665,7 @@ function statusLabel(s: string): string {
 	return ({ pending: '待审批', approved: '已批准', executed: '已执行', failed: '执行失败', rejected: '已驳回', rolled_back: '已回滚' } as Record<string, string>)[s] || s || '未知';
 }
 
-/** 所有对外可见的工具/建议类型统一中文名，禁止把内部标识直接呈现给业务用户 */
+
 const TYPE_LABELS: Record<string, string> = {
 	query_inventory: '库存查询',
 	inventory_summary: '库存汇总',
@@ -1786,7 +1723,6 @@ function executionLabel(s: string): string {
 function summaryOf(s: AiSuggestion): string {
 	const c: any = s?.content;
 	if (!c) return '暂无摘要';
-	// 摘要一律给人话，绝不返回 JSON 代码（客户看不懂也不关心）
 	const parsed = parseContent(c);
 	if (parsed && typeof parsed === 'object') {
 		if (parsed.summary) return String(parsed.summary).slice(0, 90);
@@ -1841,11 +1777,7 @@ function isBusy(id: number): boolean {
 	return busyIds.value.includes(id);
 }
 
-/**
- * 兼容层：ai.ts 已按线上 8100 服务要求发送 approver/actor，路径也来自统一契约。
- * 这里保留原生 fetch 兜底，仅用于 axios 版本不一致导致 400/422 时补发必填字段；
- * 所有路径仍由 aiApi.path.* 提供，不在页面内硬编码。
- */
+
 async function postFallback(path: string, body: Record<string, unknown>) {
 	const response = await fetch(`${AI_BASE}${path}`, {
 		method: 'POST',
@@ -1856,7 +1788,7 @@ async function postFallback(path: string, body: Record<string, unknown>) {
 	try {
 		payload = await response.json();
 	} catch {
-		/* 非 JSON 响应忽略 */
+		
 	}
 	if (!response.ok) {
 		const err: any = new Error(payload?.detail || `HTTP ${response.status}`);
@@ -1960,13 +1892,10 @@ async function rollback(row: AiSuggestion) {
 		await loadSuggestions(true);
 		if (expandedId.value === row.id) await reloadDetail(row.id);
 	} catch (e: any) {
-		// 状态冲突：后端已是终态（如已回滚/未处于可执行态），前端列表是旧状态。
-		// 主动刷新列表与详情，让用户立即看到真实状态，而不是停在一个点了没反应的旧按钮上。
 		const status = e?.response?.status ?? e?.status;
 		if (status === 409) {
 			await loadSuggestions(true);
 			if (expandedId.value === row.id) await reloadDetail(row.id);
-			// 刷新后取回真实状态，给出明确中文结论
 			const fresh = suggestions.value.find((s) => s.id === row.id);
 			ElMessage.warning(fresh?.status === 'rolled_back'
 				? '该建议此前已回滚，无需重复操作，列表已更新为最新状态'
@@ -1980,8 +1909,6 @@ async function rollback(row: AiSuggestion) {
 }
 
 // ============================================================================
-// AI 建议 → 真实 WMS 业务库写入（闭环）
-// 真实写库走 /@/utils/request（自动带登录 token）；AI 服务 8100 只出建议与留痕。
 // ============================================================================
 type ExecResult = {
 	externalId: string | number;
@@ -1992,16 +1919,16 @@ type ExecResult = {
 	warning?: string;
 };
 
-/** 执行前校验发现的可审批对象（当前为待审核出库订单） */
+
 type PendingApproval = {
 	id: number;
-	label: string;          // 单号/库位等展示标识
-	status?: number;        // 当前状态码
-	statusText?: string;    // 当前状态中文
+	label: string;
+	status?: number;
+	statusText?: string;
 	warehouse?: string;
-	reason: string;         // 为什么需要先处理
-	approved?: boolean;     // 本地审批完成标记
-	message?: string;       // 审批结果提示
+	reason: string;
+	approved?: boolean;
+	message?: string;
 };
 type BlockedError = Error & { blocked?: boolean; reasons?: string[]; pending?: PendingApproval[] };
 
@@ -2017,7 +1944,7 @@ function escHtml(v: any): string {
 	return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c] || c);
 }
 
-/** 建议 content 是 AI 工具结果，可能为 {data:[...]} 多层嵌套；做有界展开避免异常数据卡死 */
+
 function contentNodes(value: any, depth = 0, out: any[] = []): any[] {
 	if (depth > 6 || out.length > 200) return out;
 	if (Array.isArray(value)) {
@@ -2041,7 +1968,7 @@ function pickField(node: any, ...keys: string[]): string {
 	return '';
 }
 
-/** AI 建议 content 中的业务键：order_numbers（单号字符串数组） */
+
 function collectOrderNumbers(row: AiSuggestion): string[] {
 	const nums: string[] = [];
 	contentNodes(row?.content).forEach((n) => {
@@ -2052,7 +1979,7 @@ function collectOrderNumbers(row: AiSuggestion): string[] {
 	return Array.from(new Set(nums));
 }
 
-/** 只有建议类工具 + pending/approved 才显示确认执行；查询类不显示 */
+
 function canShowExecute(row: AiSuggestion): boolean {
 	return (row.status === 'pending' || row.status === 'approved') && SUGGESTION_TYPES.has(row.suggestion_type);
 }
@@ -2094,7 +2021,6 @@ function executionAvailability(row: AiSuggestion): { ok: boolean; reason: string
 			? { ok: true, reason: '' }
 			: { ok: false, reason: '建议内容为空，无法生成执行工单' };
 	}
-	// 其余预测/预警类建议统一生成 AI 执行工单，只要建议内容非空即可确认。
 	if (AI_ORDER_META[t]) {
 		return row?.content != null
 			? { ok: true, reason: '' }
@@ -2109,7 +2035,7 @@ function executionMark(id: number): string {
 	return pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '');
 }
 
-/** Admin.NET 鉴权/业务失败也是 HTTP 200，必须判 body.code */
+
 function wmsPayload(res: any): any {
 	const body = res?.data !== undefined ? res.data : res;
 	if (body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'code') && body.code !== 200) {
@@ -2133,7 +2059,7 @@ function showBlockedReasons(title: string, reasons: string[]) {
 	});
 }
 
-/** 出库订单状态码 → 中文 */
+
 function outboundStatusText(st: number): string {
 	return ({
 		0: '草稿', 1: '待审核', 2: '已审核', 3: '拣货中', 4: '复核中',
@@ -2141,10 +2067,7 @@ function outboundStatusText(st: number): string {
 	} as Record<number, string>)[st] || `状态 ${st}`;
 }
 
-/**
- * 单号 → 出库订单 id；前置校验已审核(2)、同仓。
- * 待审核订单不再只是错误文案，而是作为可审批对象随 blocked 抛出，供弹窗内直接审批。
- */
+
 async function resolveOrderIds(orderNos: string[]): Promise<{ ids: number[]; orders: any[] }> {
 	const reasons: string[] = [];
 	const pending: PendingApproval[] = [];
@@ -2187,7 +2110,7 @@ async function resolveOrderIds(orderNos: string[]): Promise<{ ids: number[]; ord
 	return { ids, orders };
 }
 
-/** 库位编码 → 库位 id（精确匹配，避免误写到相邻库位） */
+
 async function resolveLocationId(code: string): Promise<number> {
 	const page = wmsPayload(await wmsLocationApi.getPage({ keyword: code, page: 1, pageSize: 20 }));
 	const items: any[] = Array.isArray(page?.items) ? page.items : [];
@@ -2208,7 +2131,7 @@ async function executeWave(row: AiSuggestion): Promise<ExecResult> {
 	try {
 		const d = wmsPayload(await wmsWaveApi.getDetail(waveId));
 		waveNo = pickField(d, 'orderNo', 'waveNo', 'no') || waveNo;
-	} catch { /* 详情读取失败不影响已创建的波次，回退 W+Id */ }
+	} catch {  }
 
 	let issued = false;
 	let warning = '';
@@ -2303,7 +2226,7 @@ async function executeLocation(row: AiSuggestion): Promise<ExecResult> {
 	};
 }
 
-/** AI 建议 → 业务工单键：优先用建议内容里的业务标识，保证同一建议重复确认幂等 */
+
 function aiOrderBusinessKey(row: AiSuggestion): string {
 	const nodes = contentNodes(row?.content);
 	const n = nodes[0] || {};
@@ -2311,7 +2234,7 @@ function aiOrderBusinessKey(row: AiSuggestion): string {
 	return key || `suggestion-${row.id}`;
 }
 
-/** 从建议草稿中提取真实业务对象ID，写入留痕供下一步向导直接定位单据 */
+
 function extractBusinessIds(row: AiSuggestion): Record<string, number> {
 	const ids: Record<string, number> = {};
 	const sources: any[] = [row?.input_params, ...contentNodes(row?.content)];
@@ -2338,11 +2261,7 @@ function extractBusinessIds(row: AiSuggestion): Record<string, number> {
 	};
 }
 
-/**
- * 预测/预警/补货/调拨/异常/维护/路径类建议没有可直接改库存的 API。
- * 确认后调用后端新增 /api/wmsAiExecution/create 生成真实待处理工单，
- * 后端 idem_key 唯一保证重复点击不会产生重复工单。
- */
+
 async function executeAiOrder(row: AiSuggestion): Promise<ExecResult> {
 	const meta = AI_ORDER_META[row.suggestion_type];
 	if (!meta) throw blocked([`建议类型 ${row.suggestion_type} 未登记执行工单策略`]);
@@ -2388,7 +2307,7 @@ function executeSuggestion(row: AiSuggestion): Promise<ExecResult> {
 	}
 }
 
-/** AI 留痕：独立 fetch，不走 ai.ts；端点暂未就绪(404)只记日志，绝不回滚真实执行结果 */
+
 async function postExecutionTrace(row: AiSuggestion, result: ExecResult): Promise<any | null> {
 	const body = {
 		actor: APPROVER,
@@ -2404,7 +2323,6 @@ async function postExecutionTrace(row: AiSuggestion, result: ExecResult): Promis
 	});
 	try {
 		let response = await send();
-		// 8100 端点只接受 approved/executed；pending 返回 409 时补一次审批再重试（仍不影响真实执行结果）
 		if (response.status === 409 && row.status === 'pending') {
 			try {
 				try {
@@ -2419,7 +2337,7 @@ async function postExecutionTrace(row: AiSuggestion, result: ExecResult): Promis
 			}
 		}
 		let payload: any = null;
-		try { payload = await response.json(); } catch { /* 非 JSON 响应忽略 */ }
+		try { payload = await response.json(); } catch {  }
 		if (!response.ok) throw new Error(payload?.detail || `HTTP ${response.status}`);
 		console.info('[AI Copilot] 执行留痕成功', row.id, payload);
 		return payload;
@@ -2442,7 +2360,7 @@ function saveLocalTrace(row: AiSuggestion, result: ExecResult, remote: any | nul
 		source: remote ? 'ai-service' : 'local',
 	};
 	executionTraces[row.id] = trace;
-	try { localStorage.setItem(`${TRACE_KEY_PREFIX}${row.id}`, JSON.stringify(trace)); } catch { /* 隐私模式忽略 */ }
+	try { localStorage.setItem(`${TRACE_KEY_PREFIX}${row.id}`, JSON.stringify(trace)); } catch {  }
 }
 
 function hydrateTraces() {
@@ -2464,17 +2382,17 @@ function hydrateTraces() {
 				chainCtx[id] = saved.ctx || {};
 			}
 		}
-	} catch { /* 本地缓存不可用不影响主流程 */ }
+	} catch {  }
 }
 
-/** 恢复链路进度：本地缓存优先，兼容旧 trace 里保存的 chain_done/chain_ctx */
+
 function ensureChain(id: number | null) {
 	if (!id) return null;
 	const trace = executionTraces[id];
 	if (!trace) return null;
 	if (!chainDone[id]) {
 		let saved: any = null;
-		try { saved = JSON.parse(localStorage.getItem(`${CHAIN_PREFIX}${id}`) || 'null'); } catch { /* 忽略 */ }
+		try { saved = JSON.parse(localStorage.getItem(`${CHAIN_PREFIX}${id}`) || 'null'); } catch {  }
 		chainDone[id] = Array.isArray(saved?.done)
 			? saved.done
 			: (Array.isArray(trace.detail?.chain_done) ? trace.detail.chain_done : []);
@@ -2507,15 +2425,15 @@ function chainFor(id: number | null) {
 function persistChain(id: number) {
 	try {
 		localStorage.setItem(`${CHAIN_PREFIX}${id}`, JSON.stringify({ done: chainDone[id] || [], ctx: chainCtx[id] || {} }));
-	} catch { /* 隐私模式忽略 */ }
+	} catch {  }
 	const trace = executionTraces[id];
 	if (trace) {
 		trace.detail = { ...(trace.detail || {}), chain_done: chainDone[id] || [], chain_ctx: chainCtx[id] || {} };
-		try { localStorage.setItem(`${TRACE_KEY_PREFIX}${id}`, JSON.stringify(trace)); } catch { /* 忽略 */ }
+		try { localStorage.setItem(`${TRACE_KEY_PREFIX}${id}`, JSON.stringify(trace)); } catch {  }
 	}
 }
 
-/** 按出库订单号找复核包装单：ConfirmPick 按一任务一单生成，按单号前缀取最新有效单 */
+
 async function findRecheckId(ctx: Record<string, any>): Promise<number> {
 	if (ctx.recheckId) return Number(ctx.recheckId);
 	const keyword = String(ctx.orderNumbers?.[0] || ctx.outboundOrderNo || '').trim();
@@ -2693,7 +2611,7 @@ async function openNextStep() {
 						nextForm.needMovePallet = !!pre?.needMovePallet;
 						nextForm.moveTargetLocationId = pre?.moveTargets?.[0]?.locationId;
 						if (pre?.defaultContainerCode) nextForm.containerCode = pre.defaultContainerCode;
-					} catch { /* 预检失败不阻断，用户仍可填写托盘编码 */ }
+					} catch {  }
 				}
 				break;
 			}
@@ -2706,7 +2624,7 @@ async function openNextStep() {
 	}
 }
 
-/** 下一步执行：所有实物数量/原因均由用户录入，AI 不代填 */
+
 async function submitNextStep() {
 	const id = traceSuggestionId.value;
 	const chain = chainFor(id);
@@ -2800,7 +2718,7 @@ async function submitNextStep() {
 					const items: any[] = Array.isArray(page?.items) ? page.items : [];
 					const task = items.find((t: any) => Number(t.status) === 1) || items[0];
 					if (task?.id) ctx.tasks = [{ taskId: task.id, taskNo: task.taskNo || '' }];
-				} catch { /* 任务列表暂不可读时由用户手工填写托盘编码继续 */ }
+				} catch {  }
 				break;
 			}
 			case 'checkStart':
@@ -2827,7 +2745,7 @@ async function submitNextStep() {
 					const items: any[] = Array.isArray(page?.items) ? page.items : [];
 					const task = items.find((t: any) => Number(t.status) === 1) || items[0];
 					if (task?.id) ctx.tasks = [{ taskId: task.id, taskNo: task.taskNo || '' }];
-				} catch { /* 任务列表暂不可读时由用户手工填写托盘编码继续 */ }
+				} catch {  }
 				break;
 			}
 			case 'taskStart': {
@@ -2889,11 +2807,9 @@ async function confirmExecute(row: AiSuggestion) {
 		else ElMessage.success(result.message);
 		await loadSuggestions(true);
 		if (expandedId.value === row.id) await reloadDetail(row.id);
-		// 执行成功后直接打开留痕弹窗，把后续单据/任务按钮呈现给用户，无需去各页面找
 		await viewTrace(row);
 	} catch (e: any) {
 		if (e?.blocked && Array.isArray(e.reasons)) {
-			// 有待审核对象：打开表单弹窗，在当前流程内查看详情 + 审批 + 重新执行
 			if (Array.isArray(e.pending) && e.pending.length) {
 				openApprovalDialog(row, e.pending, e.reasons);
 			} else {
@@ -2907,7 +2823,7 @@ async function confirmExecute(row: AiSuggestion) {
 	}
 }
 
-/** 打开执行前审核弹窗 */
+
 function openApprovalDialog(row: AiSuggestion, pending: PendingApproval[], reasons: string[]) {
 	approvalRow.value = row;
 	approvalItems.value = pending.map((p) => ({ ...p, approved: false, message: '' }));
@@ -2915,7 +2831,7 @@ function openApprovalDialog(row: AiSuggestion, pending: PendingApproval[], reaso
 	approvalVisible.value = true;
 }
 
-/** 单条审批：调用真实出库单审核接口（含库存预检），成功后本地标记并提示 */
+
 async function approvePending(item: PendingApproval) {
 	if (!item.id) { ElMessage.error('该单据缺少有效ID，无法审核'); return; }
 	approvalBusyIds.value = [...approvalBusyIds.value, item.id];
@@ -2934,7 +2850,7 @@ async function approvePending(item: PendingApproval) {
 	}
 }
 
-/** 待审核项详情：读出库单详情并转成中文行（物料编码+名称） */
+
 async function viewApprovalDetail(item: PendingApproval) {
 	approvalDetailOrder.value = item;
 	approvalDetailVisible.value = true;
@@ -2968,7 +2884,7 @@ async function viewApprovalDetail(item: PendingApproval) {
 	}
 }
 
-/** 审核完成后重新执行原建议（不再弹二次确认，避免重复打扰） */
+
 async function retryAfterApproval() {
 	const unapproved = approvalItems.value.filter((x) => !x.approved);
 	if (unapproved.length) {
@@ -3016,7 +2932,7 @@ async function viewTrace(row: AiSuggestion) {
 		}
 		if (!response.ok) { traceError.value = `加载留痕失败（HTTP ${response.status}），当前显示本地执行记录`; return; }
 		let payload: any = null;
-		try { payload = await response.json(); } catch { /* 忽略非 JSON */ }
+		try { payload = await response.json(); } catch {  }
 		traceData.value = payload?.trace ?? payload?.items ?? payload ?? executionTraces[row.id] ?? null;
 	} catch {
 		traceError.value = '无法连接 AI 服务（8100），当前显示本地执行记录';
@@ -3030,7 +2946,7 @@ onMounted(() => {
 	void loadSuggestions(true);
 	void loadTools(true);
 	void loadOperationLog(true);
-	void loadFormHints(true); // 28 类全菜单填表触发词（/forms 唯一真源）
+	void loadFormHints(true);
 	healthTimer = window.setInterval(() => void loadHealth(true), 60000);
 	void scrollToBottom();
 	mittBus.on('clearWmsAiConversation', handleClearFromDialog);
@@ -3043,7 +2959,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 深蓝黑底 + 青蓝/琥珀强调色，玻璃拟态与克制发光（与 3D 立体库视觉一致） */
+
 .copilot {
 	--bg: #050a12;
 	--panel: rgba(10, 18, 31, 0.86);
@@ -3070,7 +2986,7 @@ onBeforeUnmount(() => {
 	color: var(--text);
 	font-family: 'Barlow', 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
 	-webkit-font-smoothing: antialiased;
-	/* 弹窗模式：高度跟随弹窗，不强制 100vh */
+	
 	&.is-dialog {
 		height: 100%;
 		min-height: 0;
@@ -3124,7 +3040,7 @@ onBeforeUnmount(() => {
 	background: linear-gradient(135deg, #38b4e8, #69c5ff);
 }
 
-/* 顶栏 */
+
 .copilot__bar {
 	position: relative;
 	z-index: 5;
@@ -3253,7 +3169,7 @@ onBeforeUnmount(() => {
 	text-shadow: 0 0 12px rgba(242, 178, 28, 0.34);
 }
 
-/* 主体 */
+
 .copilot__body {
 	flex: 1;
 	min-height: 0;
@@ -3283,7 +3199,7 @@ onBeforeUnmount(() => {
 	padding: 0 16px;
 	border-bottom: 1px solid var(--line);
 }
-/* 弹窗模式：所有顶部操作统一收进外层标题栏，内层不再保留第二行工具条 */
+
 .copilot.is-dialog .copilot__chat-head {
 	display: none;
 }
@@ -3327,7 +3243,7 @@ onBeforeUnmount(() => {
 	border: 1px solid rgba(242, 178, 28, 0.3);
 }
 
-/* 消息列表 */
+
 .copilot__messages {
 	flex: 1;
 	min-height: 0;
@@ -3335,7 +3251,7 @@ onBeforeUnmount(() => {
 	padding: 18px 20px 8px;
 	scrollbar-width: thin;
 	scrollbar-color: rgba(97, 215, 255, 0.24) transparent;
-	/* 科技感：网格 + 中心辉光，避免大片死黑 */
+	
 	background-image:
 		radial-gradient(ellipse 60% 45% at 50% 30%, rgba(77, 141, 255, 0.10) 0%, transparent 72%),
 		linear-gradient(rgba(97, 215, 255, 0.035) 1px, transparent 1px),
@@ -3432,7 +3348,7 @@ onBeforeUnmount(() => {
 .copilot__text.is-error {
 	color: #ff93a0;
 }
-/* 查询类回答表格化：数字逐字照抄工具结果，科技感深色玻璃风 */
+
 .copilot__answer-title {
 	font-size: 13px;
 	line-height: 1.6;
@@ -3593,7 +3509,7 @@ onBeforeUnmount(() => {
 	word-break: break-word;
 }
 
-/* 输入区 */
+
 .copilot__composer {
 	flex: 0 0 auto;
 	padding: 10px 16px 14px;
@@ -3724,7 +3640,7 @@ onBeforeUnmount(() => {
 	box-shadow: 0 0 0 1px rgba(97, 215, 255, 0.5) inset, 0 8px 28px rgba(97, 215, 255, 0.4);
 }
 
-/* 侧栏 */
+
 .copilot__side {
 	width: 372px;
 	flex: 0 0 372px;
@@ -3963,7 +3879,7 @@ onBeforeUnmount(() => {
 	display: block;
 	color: var(--text-mute);
 }
-/* 操作日志卡片 */
+
 .copilot__op-card {
 	padding: 9px 11px;
 	margin-bottom: 8px;
@@ -4030,7 +3946,7 @@ onBeforeUnmount(() => {
 }
 .copilot__trace-line span { flex: 0 0 60px; color: var(--text-mute); }
 .copilot__trace-line em { flex: 1; font-style: normal; color: #dce8f7; word-break: break-word; }
-/* 弹窗 append-to-body：需用 :global 命中 teleport 后的根节点 */
+
 :global(.copilot__trace-dialog) {
 	background: linear-gradient(180deg, rgba(12, 21, 36, 0.97), rgba(7, 13, 24, 0.97));
 	border: 1px solid rgba(97, 215, 255, 0.28);
@@ -4058,7 +3974,7 @@ onBeforeUnmount(() => {
 	color: rgba(255, 255, 255, 0.72);
 }
 
-/* 业务链向导：执行留痕弹窗内直接显示下一步按钮 */
+
 :global(.copilot__chain) {
 	max-width: 460px;
 	margin: 12px auto 0;
@@ -4165,7 +4081,7 @@ onBeforeUnmount(() => {
 	line-height: 1.9;
 	font-size: 12.5px;
 }
-/* 工具调用折叠成一行极简提示 */
+
 .copilot__tools-min {
 	display: flex;
 	align-items: center;
@@ -4181,7 +4097,7 @@ onBeforeUnmount(() => {
 	background: var(--mint);
 	box-shadow: 0 0 8px var(--mint);
 }
-/* 执行前审核弹窗（teleport 到 body，用 :global 命中） */
+
 :global(.copilot__approval-dialog),
 :global(.copilot__approval-detail-dialog) {
 	background: linear-gradient(180deg, rgba(12, 21, 36, 0.98), rgba(7, 13, 24, 0.98));
@@ -4376,7 +4292,7 @@ onBeforeUnmount(() => {
 	word-break: break-all;
 }
 
-/* ===== 对话式填表：可编辑预览弹窗 ===== */
+
 :global(.copilot__form-dialog.el-dialog) {
 	background: #0b1826;
 	border: 1px solid rgba(122, 182, 232, 0.22);

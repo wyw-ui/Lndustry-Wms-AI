@@ -1,4 +1,4 @@
-"""9 类预测/预警/异常/路径算法的纯函数单测（正常 + 边界各一例）。"""
+""
 from datetime import datetime, timedelta
 from decimal import Decimal
 

@@ -1,8 +1,4 @@
-"""一键清理 seed_mock_data.py 生成的模拟数据（与其成对提供）。
-
-只删除保留 ID 段内的行，并移除新增的 ai_carrier_code 列；
-不删除备份表（<原名>_bak_20261207），便于人工复核后再决定如何处理。
-"""
+""
 from __future__ import annotations
 
 import json

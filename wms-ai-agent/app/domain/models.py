@@ -1,7 +1,4 @@
-"""标准语义模型。
-
-本文件只描述通用仓储概念，不出现任何具体 WMS 的表名或列名。
-"""
+""
 from __future__ import annotations
 
 from datetime import datetime
@@ -98,7 +95,7 @@ class OutboundOrderLine(BaseModel):
     category_id: int | None = None
     quantity: Decimal = Decimal("0")
     location_code: str | None = None
-    # 体积/重量由适配器从 SKU 尺寸乘数量计算；缺失时为 0，算法层给 warning
+    
     volume_cm3: Decimal = Decimal("0")
     weight_kg: Decimal = Decimal("0")
 

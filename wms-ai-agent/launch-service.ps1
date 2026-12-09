@@ -1,5 +1,3 @@
-﻿# 由计划任务调用的单个服务启动器：在当前任务会话内前台等待服务进程。
-# 用法：powershell -NoProfile -ExecutionPolicy Bypass -File launch-service.ps1 <ollama|backend|ai|frontend>
 param(
     [Parameter(Mandatory = $true)]
     [string]$Name
@@ -83,7 +81,6 @@ try {
         }
         'ai' {
             $arguments = @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8100')
-            # AI_WORKERS：优先进程环境变量，其次 .env；默认 1（保持原行为），>1 才传 --workers。
             $workersValue = [Environment]::GetEnvironmentVariable('AI_WORKERS')
             $envFile = Join-Path $AgentDir '.env'
             if ([string]::IsNullOrWhiteSpace($workersValue) -and (Test-Path -LiteralPath $envFile)) {

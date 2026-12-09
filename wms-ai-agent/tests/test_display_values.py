@@ -1,4 +1,4 @@
-"""展示层值中文化回归测试。"""
+""
 import os
 import sys
 from pathlib import Path
@@ -13,7 +13,7 @@ def test_warehouse_code_to_name():
     out = humanize_technical_values(text, executed)
     assert "仓库1" in out
     assert "ck1" not in out
-    assert "AI-ORD-001" in out  # 业务单号不动
+    assert "AI-ORD-001" in out  
 
 
 def test_warning_prefix_stripped():
@@ -35,7 +35,7 @@ def test_status_values_translated():
 def test_numbers_untouched():
     text = "总体积 0.3330000000 立方厘米，总重量 149.20000000 千克"
     out = humanize_technical_values(text, [])
-    assert out == text  # 数字逐字不动
+    assert out == text  
 
 
 def test_business_codes_untouched():

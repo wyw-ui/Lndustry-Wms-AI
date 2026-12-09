@@ -1,8 +1,4 @@
-"""方案 A 真回写验证：SM2 登录 -> 库存快照 -> 审批 -> refreshTotal -> 快照对比 -> 清理。
-
-可重复运行：脚本只删除自己创建的建议记录及其审计日志，不碰其他数据。
-真实后端与 AI 服务必须已在运行；本脚本不启动任何服务。
-"""
+""
 from __future__ import annotations
 
 import asyncio

@@ -378,3 +378,15 @@ curl -X POST http://127.0.0.1:8100/suggestions/sweep
 - `sweep_once()` 返回新增 `by_type` 统计，运维可一眼看到每类巡检/拒绝数量。
 - 前端 `CHAIN_DEFS` 新增 `inbound_order_created` / `putaway_task_created` / `pick_task_created` / `check_order_created` / `movement_created` 五条链；所有步骤都调用真实 WMS 接口，实收/实拣/实盘/差异原因仍必须由用户录入。
 - 截图里暴露的 `wms_recommend_putaway` / `wms_recommend_pick` 等内部标识已统一走 `TYPE_LABELS` 中文映射；执行类型统一走 `EXECUTION_LABELS`，界面不再回退显示英文标识。
+- 交付代码（AI 服务 Python、AI Copilot 前端、启动脚本）已清除全部中文注释与中文文档字符串；中文说明统一保留在本文档和《算法与代码说明》，界面与操作日志仍全部中文。
+
+### 8.8 六类巡检真实验证（2026-12-09）
+
+重启 AI 服务后，通过 `POST /suggestions` 分别构造 9 条待确认建议（7 条对应已完成/已入波业务对象，2 条对应仍可操作对象），再调用 `POST /suggestions/sweep`：
+
+```text
+checked=35  stale=7  rejected=7  errors=[]
+by_type: 出库波次1 拣货货源1 上架库位1 拣货路径1 盘点1 移库1 货位优化1
+```
+
+7 条过期建议全部变为 `rejected` 并写入 `actor=ai-staleness-sweeper` 的审计日志；2 条仍可操作的建议保持 `pending`。前端 `vite build` 通过；全量测试 128 passed + 5 个脚本式测试 PASS。

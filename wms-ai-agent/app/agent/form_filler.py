@@ -1,13 +1,4 @@
-"""对话式表单填充引擎（slot filling）。
-
-职责：
-- 识别用户是否想填某张表单（intent）；
-- 用 LLM 从当前这句话里抽取字段值（只抽取，不做算术/不编造）；
-- 用确定性代码合并已收集字段、算缺失必填项、生成中文追问或预览数据；
-- AI 服务只产出"表单草稿 + 预览"，不代理写库；写入由前端用已登录 token 调 WMS API。
-
-配置驱动：config/form_definitions.yaml（唯一真源）。
-"""
+""
 from __future__ import annotations
 
 import json
@@ -56,7 +47,7 @@ def load_config() -> dict[str, Any]:
 
 
 def list_forms() -> list[dict[str, str]]:
-    """给前端的表单清单：key + 中文标题 + 问法提示。"""
+    ""
     cfg = load_config()
     return [
         {"key": key, "title": form.get("title", key), "hints": form.get("intent_hints", [])}
@@ -69,7 +60,7 @@ def _normalize(value: Any) -> str:
 
 
 async def detect_form(question: str, client: Any) -> str | None:
-    """判断用户是否想填/改表单，返回 form key；否则 None。用 LLM 分类，受控输出。"""
+    ""
     cfg = load_config()
     forms = cfg.get("forms") or {}
     if not forms:
@@ -95,7 +86,7 @@ async def detect_form(question: str, client: Any) -> str | None:
         return None
     if answer in forms:
         return answer
-    # 兜底：关键词精确匹配
+    
     for key, form in forms.items():
         for hint in form.get("intent_hints") or []:
             if str(hint) in question:
@@ -103,23 +94,23 @@ async def detect_form(question: str, client: Any) -> str | None:
     return None
 
 
-# 修改意图：用户明确说要改/编辑某张已存在的记录。
+
 _UPDATE_RE = re.compile(r"(修改|更改|改一下|改下|编辑|更新|调整|变更为|改成|改为)")
 
 
 def detect_form_mode(question: str) -> str:
-    """返回 create 或 update。只识别明确修改动词，避免把"新建"误判为修改。"""
+    ""
     text = str(question or "")
     if _UPDATE_RE.search(text) and not re.search(r"(新建|新增|填一|我要建|创建)", text):
         return "update"
     return "create"
 
 
-# 不用 \b：中文也是 \w，"库区A01"里 区/A 之间没有边界，\b 会漏掉。
+
 _CODE_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+|[A-Za-z]+\d+)(?![A-Za-z0-9])"
 )
-# 纯字母编码，如 ximenzi /西门子拼音编码；排除字段名等常见词。
+
 _PLAIN_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*)(?![A-Za-z0-9])"
 )
@@ -134,28 +125,25 @@ _KEYWORD_STOPWORDS = {
 
 
 def extract_update_keyword(question: str, client: Any) -> str:
-    """从"修改库区A01，名称改成XX"里抽取用于定位记录的关键词（编码/名称）。
-
-    优先级：显式「编码=xxx」→ 强编码 token → 引号名称 → 纯字母编码 → LLM 兜底。
-    """
+    ""
     text = str(question or "")
-    # 1) 用户明说编码/编号时，后面那个 token 就是定位词
+    
     labelled = _LABEL_TOKEN_RE.search(text)
     if labelled:
         return labelled.group(1)
-    # 2) 含连字符的大写 token，或 字母+数字 混合 token（A01 / ck1 / AI-AISLE-T）
+    
     token = _CODE_TOKEN_RE.search(text)
     if token:
         return token.group(1)
-    # 3) 中文引号内的名称
+    
     quoted = re.search(r"[「『\"']([^」』\"']{2,30})[」』\"']", text)
     if quoted:
         return quoted.group(1)
-    # 4) 纯字母编码，如 ximenzi（排除字段名等通用词）
+    
     for candidate in _PLAIN_TOKEN_RE.findall(text):
         if candidate.lower() not in _KEYWORD_STOPWORDS:
             return candidate
-    # 5) 兜底：LLM 抽取一个定位词
+    
     prompt = (
         "从用户这句话里找出要修改的那条记录的编码或名称，只输出这个关键词本身，不要解释。\n"
         f"用户说：{text}\n关键词："
@@ -185,10 +173,7 @@ def build_form_state(
     message: str | None = None,
     mode: str = "create",
 ) -> dict[str, Any]:
-    """确定性合并字段、算缺失、决定是否可预览。不调用 LLM。
-
-    mode=update 时 wms_api 自动切换为对应的 .update 端点（配置缺失则报错提示）。
-    """
+    ""
     cfg = load_config()
     form = (cfg.get("forms") or {}).get(form_key)
     if not form:
@@ -204,7 +189,7 @@ def build_form_state(
     values: dict[str, Any] = {}
     missing: list[dict[str, str]] = []
 
-    # 修改模式：Id 不在表单字段定义里，但 update 接口必须带上，显式透传。
+    
     if mode == "update" and collected.get("Id") not in (None, ""):
         values["Id"] = collected["Id"]
 
@@ -231,7 +216,7 @@ def build_form_state(
     question = ""
     action = "修改" if mode == "update" else "填写"
     if not ready:
-        # 只问前 N 个缺失必填项，避免一次问太多
+        
         ask = missing[:max_missing]
         question = "好的，我来帮您" + action + str(form.get("title", form_key)) + "。还差这些信息：\n" + "\n".join(
             f"{i + 1}. {item['prompt']}" for i, item in enumerate(ask)
@@ -239,14 +224,14 @@ def build_form_state(
         if len(missing) > max_missing:
             question += f"\n（还有 {len(missing) - max_missing} 项稍后再问）"
 
-    # 更新模式：把 wms_api 从 .add 切到 .update
+    
     wms_api = form.get("wms_api")
     if mode == "update":
         add_api = str(wms_api or "")
         if add_api.endswith(".add"):
             wms_api = add_api[:-4] + ".update"
         elif add_api.endswith(".generateCodes"):
-            # 序列号是系统生成，不支持修改
+            
             return {"error": f"{form.get('title', form_key)}由系统生成，不支持修改。"}
 
     return {
@@ -255,10 +240,10 @@ def build_form_state(
         "mode": mode,
         "wms_api": wms_api,
         "confirm_mode": settings.get("confirm_mode", "preview_only"),
-        "fields": fields,          # 前端据此渲染可编辑表单
-        "values": values,          # 已收集的值
-        "missing": missing,        # 缺失必填项
-        "ready": ready,            # 是否可弹预览
+        "fields": fields,          
+        "values": values,          
+        "missing": missing,        
+        "ready": ready,            
         "question": question,
     }
 
@@ -276,8 +261,8 @@ EXTRACT_PROMPT = (
 )
 
 
-# 明细是嵌套结构，14B 在受控 JSON 抽取里经常漏掉；用确定性规则兜底，
-# 避免用户说完"物料XXX 100个"后仍被反复追问明细。
+
+
 _MATERIAL_LABEL_RE = re.compile(
     r"(?:物料|料号|sku|编码)\s*[:：为]?\s*([A-Za-z0-9\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5\-_]{1,30})",
     re.IGNORECASE,
@@ -288,12 +273,12 @@ _WAREHOUSE_NO_RE = re.compile(r"(?:仓库|库位|库区|巷道)\s*\d+")
 
 
 def _extract_detail_rows(field: dict[str, Any], message: str) -> list[dict[str, Any]]:
-    """从"物料AI-BATTERY-01 100个"这类自然语句里确定性抽一行明细。"""
+    ""
     item_fields = field.get("item_fields") or []
     if not item_fields:
         return []
 
-    # 移库明细只有源/目标库位，没有物料与数量
+    
     location_field = next((f for f in item_fields if f.get("key") == "LocationId"), None)
     target_field = next((f for f in item_fields if f.get("key") == "TargetLocationId"), None)
     if location_field and target_field:
@@ -324,7 +309,7 @@ def _extract_detail_rows(field: dict[str, Any], message: str) -> list[dict[str, 
     if not code_field or not qty_field:
         return []
 
-    # 先去掉"仓库1"这类门牌号，避免把 1 当成数量
+    
     text = _WAREHOUSE_NO_RE.sub("", str(message or ""))
     match = _MATERIAL_LABEL_RE.search(text)
     code = match.group(1) if match else None
@@ -358,7 +343,7 @@ _WAREHOUSE_TOKEN = r"([0-9]+|[一二三四五六七八九十]+)"
 def _extract_warehouse_fields(
     form: dict[str, Any], message: str, result: dict[str, Any]
 ) -> None:
-    """仓库编号的确定性兜底：LLM 漏抽时从"入到仓库1"里补齐。"""
+    ""
     text = str(message or "")
     for field in form.get("fields") or []:
         key = field.get("key")
@@ -380,7 +365,7 @@ def _extract_warehouse_fields(
 async def extract_fields(
     form_key: str, message: str, client: Any
 ) -> dict[str, Any]:
-    """用 LLM 从用户消息抽取字段值（只抽取，校验交给确定性代码）。"""
+    ""
     cfg = load_config()
     form = (cfg.get("forms") or {}).get(form_key)
     if not form:
@@ -393,8 +378,8 @@ async def extract_fields(
             "type": field.get("type"),
             "options": field.get("options"),
         })
-    # 提示词里含示例 JSON {"字段key": 值}，不能用 str.format（会把示例当占位符），
-    # 用显式 replace 替换真实占位符，示例花括号保持原样。
+    
+    
     prompt = EXTRACT_PROMPT.replace("{fields}", json.dumps(fields, ensure_ascii=False)).replace(
         "{message}", message
     )
@@ -410,7 +395,7 @@ async def extract_fields(
         _logger.warning("字段抽取失败: %s", exc)
         result = {}
 
-    # 嵌套明细兜底：LLM 没抽到时按确定性规则补一行，防止反复追问同一项
+    
     for field in form.get("fields") or []:
         if field.get("type") != "detail_list":
             continue
@@ -421,6 +406,6 @@ async def extract_fields(
         if fallback:
             result[field["key"]] = fallback
 
-    # 仓库编号同样兜底：避免用户说了仓库仍被反复追问同一个必填项
+    
     _extract_warehouse_fields(form, message, result)
     return result
