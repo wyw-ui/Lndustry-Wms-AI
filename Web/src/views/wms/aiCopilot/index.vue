@@ -595,6 +595,18 @@
 				<el-button type="primary" :loading="formSubmitting" @click="confirmFormSubmit">确认提交</el-button>
 			</template>
 		</el-dialog>
+
+		<!-- 原生业务表单：AI 收集完字段后原样弹出对应业务的 edit*.vue，与手动新增/编辑完全一致。
+		     Teleport 到 body 使其 DOM 脱离 .copilot 深色作用域，避免 AI 深色样式污染原生浅色表单。 -->
+		<Teleport to="body">
+			<component
+				v-if="nativeFormComponent"
+				:is="nativeFormComponent"
+				ref="nativeFormRef"
+				:title="nativeFormTitle"
+				@handle-query="onNativeFormSaved"
+			/>
+		</Teleport>
 	</div>
 </template>
 
@@ -615,6 +627,7 @@ import {
 } from '/@/api/wms';
 import { useWmsCurrentUser } from '../common/wmsCurrentUser';
 import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText, humanizeDateTime } from './fieldLabels';
+import { getNativeForm, toNativeRow, type NativeFormSpec } from './nativeFormRegistry';
 
 
 function warehouseNamesFromTools(toolCalls: AiToolCall[]): Record<string, string> {
@@ -719,6 +732,14 @@ const formSubmitting = ref(false);
 const formSubmitError = ref('');
 const AI_THINKING_FALLBACK = '我已经收到您的问题，正在继续整理结果，请稍候。';
 const formValues = reactive<Record<string, any>>({});
+
+// 原生业务表单复用：AI 收集完数据后弹出对应的业务原生 edit 组件（全字段），
+// 由原生组件负责校验与提交；提交成功后回调 handleQuery → 记录 AI 操作留痕。
+const nativeFormComponent = ref<any>(null);
+const nativeFormRef = ref<any>(null);
+const nativeFormKey = ref('');
+/** 原生表单提交成功回调（由 openNativeForm 注入） */
+let nativeFormOnSaved: (() => void) | null = null;
 
 type EncodingSegment = { type: string; value?: string; format?: string };
 const ENCODING_SEG_MIN = 2;
@@ -983,6 +1004,120 @@ function resetFormSession() {
 	formSubmitting.value = false;
 	formSubmitError.value = '';
 	Object.keys(formValues).forEach((k) => delete formValues[k]);
+	nativeFormComponent.value = null;
+	nativeFormRef.value = null;
+	nativeFormKey.value = '';
+	nativeFormTitle.value = '';
+	nativeFormOnSaved = null;
+}
+
+// ============================================================================
+// 原生业务表单复用
+// ============================================================================
+
+const nativeFormTitle = ref('');
+
+/**
+ * 判断是否用原生业务表单承接该 form_key。
+ * 有原生 edit 组件且能安全复用时返回 spec，否则返回 null（走 AI 简化表单兜底）。
+ */
+function resolveNativeSpec(formKey: string): NativeFormSpec | null {
+	return getNativeForm(formKey);
+}
+
+/**
+ * 弹出原生业务表单，把 AI 收集结果预填进去。
+ * @returns 是否成功发起原生表单（false 表示应回退到 AI 简化表单）
+ */
+async function openNativeForm(state: FormState, spec: NativeFormSpec): Promise<boolean> {
+	// 合并：已有记录全字段作底，AI 本轮收集的字段覆盖（修改模式保留未改字段）
+	const merged: Record<string, any> = {
+		...(state.values || {}),
+		...formValues,
+	};
+	const row = toNativeRow(merged, spec);
+	// 原生组件以 id>0 判断编辑，确保 Id 以 camelCase 传入
+	if (state.mode === 'update' && row.id == null && merged.Id != null) {
+		row.id = merged.Id;
+	}
+
+	try {
+		const mod = await spec.loader();
+		// 记录本次会话信息，供原生表单提交成功后写操作日志
+		nativeFormOnSaved = () => {
+			void recordNativeFormSaved(state, row);
+		};
+		nativeFormTitle.value = `${state.mode === 'update' ? '修改' : '新增'}${spec.title || state.title || ''}`;
+		nativeFormKey.value = state.form_key || '';
+		// 挂载原生组件，等待 ref 就绪后主动调用 openDialog（不依赖 ref 回调时机）
+		nativeFormComponent.value = mod.default;
+		await nextTick();
+		await nextTick();
+		const inst: any = nativeFormRef.value;
+		if (!inst || typeof inst.openDialog !== 'function') {
+			console.warn('[AI Copilot] 原生表单实例未就绪，回退到简化表单');
+			nativeFormComponent.value = null;
+			nativeFormOnSaved = null;
+			return false;
+		}
+		try {
+			inst.openDialog(row);
+		} catch (e) {
+			console.warn('[AI Copilot] 原生表单预填失败，改为空白打开', e);
+			inst.openDialog({});
+		}
+		// AI 简化表单不再弹出
+		formPreviewVisible.value = false;
+		return true;
+	} catch (e) {
+		console.warn('[AI Copilot] 原生表单加载失败，回退到简化表单', e);
+		nativeFormComponent.value = null;
+		nativeFormOnSaved = null;
+		return false;
+	}
+}
+
+/** 原生表单提交成功后：写 AI 操作日志 + 回显成功消息 + 清理会话 */
+async function recordNativeFormSaved(state: FormState, row: Record<string, any>) {
+	const isUpdate = state.mode === 'update';
+	const id = row?.id ?? row?.Id ?? '';
+	const payload = { ...row };
+	try {
+		await aiApi.recordOperationLog({
+			actor: 'AI Copilot 测评台',
+			execution_type: `${isUpdate ? 'form_update' : 'form_create'}_${state.form_key}`,
+			external_id: id ? String(id) : String(Date.now()),
+			external_no: id ? String(id) : (state.title || nativeFormTitle.value),
+			detail: {
+				message: `${state.title || nativeFormTitle.value}已通过 AI 对话收集、原生表单确认${
+					isUpdate ? '修改' : '创建'
+				}`,
+				form_key: state.form_key,
+				wms_api: state.wms_api,
+				payload,
+			},
+		});
+	} catch (logError) {
+		console.warn('[AI Copilot] 原生表单操作日志留痕失败', logError);
+	}
+	messages.value.push({
+		id: seq++,
+		role: 'assistant',
+		text: `${state.title || nativeFormTitle.value}已${isUpdate ? '修改' : '提交'}成功。如需继续${
+			isUpdate ? '修改' : '填写'
+		}下一张，请直接告诉我。`,
+		toolCalls: [],
+		time: nowTime(),
+	});
+	resetFormSession();
+	scrollToBottom();
+	void loadSuggestions(true);
+}
+
+function onNativeFormSaved() {
+	const cb = nativeFormOnSaved;
+	nativeFormOnSaved = null;
+	if (cb) cb();
 }
 
 
@@ -1398,7 +1533,14 @@ async function sendFormMessage(text: string) {
 			if (applied.invalidLookups.length) {
 				ElMessage.warning(`已清除无法匹配的下拉内容，请重新选择：${applied.invalidLookups.join('、')}`);
 			}
-			formPreviewVisible.value = true;
+			// 优先弹出与前端一致的原生业务表单；无原生组件时回退到 AI 简化表单。
+			const nativeSpec = resolveNativeSpec(state.form_key || '');
+			if (nativeSpec) {
+				const opened = await openNativeForm(state, nativeSpec);
+				if (!opened) formPreviewVisible.value = true;
+			} else {
+				formPreviewVisible.value = true;
+			}
 		}
 	} catch (e: any) {
 		liveAiMsg.pending = false;
