@@ -94,6 +94,24 @@ def test_maintenance_type_code_mapped_to_chinese():
     assert "维护类型 1" not in out
 
 
+def test_small_scientific_notation_is_expanded():
+    from decimal import Decimal
+
+    assert _format_value(Decimal("1.2E-6")) == "0.0000012"
+    out = humanize_technical_values("误差 1.2E-6，总量 0E-8", [])
+    assert "1.2E-6" not in out
+    assert "0.0000012" in out
+    assert "0E-8" not in out
+
+
+def test_tool_name_leak_is_humanized():
+    text = "根据 suggest_waves 工具的建议，生成了以下波次组合"
+    out = humanize_technical_values(text, [])
+    assert "suggest_waves" not in out
+    assert "波次组合建议" in out
+    assert "工具的建议" not in out
+
+
 def test_decimal_zero_is_not_scientific_notation():
     from decimal import Decimal
 

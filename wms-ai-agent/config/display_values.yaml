@@ -23,6 +23,26 @@ value_labels:
   medium: 中
   low: 低
 
+  # Tool identities must never appear in customer-facing answers.
+  query_inventory: 库存明细查询
+  inventory_summary: 库存汇总查询
+  stock_movements: 出入库流水查询
+  list_records: 记录查询
+  suggest_waves: 波次组合建议
+  suggest_locations: 库位分配建议
+  suggest_reslot: 货位优化建议
+  suggest_pick_path: 拣货路径建议
+  forecast_demand: 需求预测
+  predict_stockout: 缺货风险预测
+  suggest_replenishment: 补货建议
+  suggest_transfer: 跨仓调拨建议
+  forecast_labor: 人力需求预测
+  detect_anomalies: 异常检测
+  predict_fulfillment_risk: 履约风险预警
+  predict_maintenance: 设备维护预测
+  wms_recommend_putaway: 上架库位推荐
+  wms_recommend_pick: 拣货货源推荐
+
   # 策略/算法代号（仅当作为独立词出现时替换）
   nearest: 最近邻
   s_shape: S形

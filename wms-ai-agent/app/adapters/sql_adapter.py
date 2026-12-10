@@ -248,7 +248,10 @@ class SqlAdapter(WmsAdapter):
             {"sku_code": sku_code, "warehouse_code": warehouse_code},
         )
         if not rows:
-            return InventorySummary()
+            raise AdapterError(
+                "查询 inventory_summary 未返回任何行；聚合查询正常应返回一行，"
+                "请检查 SQL 配置或数据源状态（禁止以零值代替缺失结果）"
+            )
         row = rows[0]
         return InventorySummary(
             total_items=int(row.get("total_items") or 0),

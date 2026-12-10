@@ -262,6 +262,13 @@ def _format_value(value: Any, adapter: str | None = None) -> str:
     ""
     if isinstance(value, Decimal) and value == 0:
         return "0"
+    if isinstance(value, (Decimal, float)):
+        text = str(value)
+        if "e" in text.lower():
+            try:
+                return format(Decimal(text), "f")
+            except InvalidOperation:
+                return text
     if isinstance(value, dict):
         return "，".join(
             f"{_label(key, adapter)}：{_format_value(item, adapter)}"
@@ -642,8 +649,26 @@ def humanize_technical_values(
             pattern = rf"({re.escape(label)}\s*[:：]?\s*)({re.escape(code_text)})(?![0-9])"
             out = re.sub(pattern, rf"\g<1>{mapped_text}", out)
 
-    # Decimal zeros serialize as 0E-8; render them as plain 0.
-    out = re.sub(r"(?<![A-Za-z0-9])0(?:\.0+)?[Ee]-[0-9]+(?![A-Za-z0-9])", "0", out)
+    # LLM occasionally narrates tool identity; keep the wording customer-facing.
+    out = re.sub(r"工具\s*的建议", "结果", out)
+    out = re.sub(r"工具\s*返回(?:的结果)?", "系统查询结果", out)
+
+    # Expand scientific notation to plain decimals, including tiny non-zero values.
+    def _expand_sci(match: re.Match[str]) -> str:
+        token = match.group(0)
+        try:
+            number = Decimal(token)
+        except InvalidOperation:
+            return token
+        if number == 0:
+            return "0"
+        return format(number, "f")
+
+    out = re.sub(
+        r"(?<![A-Za-z0-9])-?\d+(?:\.\d+)?[Ee][+-]?\d+(?![A-Za-z0-9])",
+        _expand_sci,
+        out,
+    )
 
     # English standalone keys still unmapped fall back to the field-label table.
     sections = _load_label_sections() or {}

@@ -660,6 +660,7 @@ const healthInfo = ref<Record<string, any> | null>(null);
 const healthLoading = ref(false);
 const inputText = ref('');
 const sending = ref(false);
+const chatSessionId = ref('');
 const messageListRef = ref<HTMLElement | null>(null);
 
 const formSessionId = ref('');
@@ -1170,7 +1171,9 @@ function coerceFormValue(field: FormFieldDef, value: any): { ok: boolean; value:
 	const text = String(value).trim();
 	if (field.type === 'number') {
 		const num = Number(text);
-		return Number.isFinite(num) ? { ok: true, value: num } : { ok: false, value: undefined };
+		const min = typeof field.min === 'number' ? field.min : 0;
+		if (!Number.isFinite(num) || num < min) return { ok: false, value: undefined };
+		return { ok: true, value: num };
 	}
 	if (field.type === 'enum' && field.options) {
 		if (text in field.options) return { ok: true, value: /^\d+$/.test(text) ? Number(text) : text };
@@ -1203,7 +1206,7 @@ function buildFormPayload(): { ok: boolean; payload: Record<string, any>; error:
 					}
 					const coerced = coerceFormValue(sub, raw);
 					if (!coerced.ok) {
-						const reason = sub.type === 'lookup' ? `请从下拉列表选择${sub.label}` : `请检查${sub.label}的格式`;
+						const reason = sub.type === 'lookup' ? `请从下拉列表选择${sub.label}` : (sub.type === 'number' && Number(raw) < 0) ? `${sub.label}不能为负数` : `请检查${sub.label}的格式`;
 						return { ok: false, payload: {}, error: `${field.label}中的${reason}` };
 					}
 					item[sub.key] = coerced.value;
@@ -1220,7 +1223,7 @@ function buildFormPayload(): { ok: boolean; payload: Record<string, any>; error:
 		}
 		const coerced = coerceFormValue(field, raw);
 		if (!coerced.ok) {
-			const reason = field.type === 'lookup' ? `请从下拉列表选择${field.label}` : `请检查${field.label}的格式`;
+			const reason = field.type === 'lookup' ? `请从下拉列表选择${field.label}` : (field.type === 'number' && Number(raw) < 0) ? `${field.label}不能为负数` : `请检查${field.label}的格式`;
 			return { ok: false, payload: {}, error: reason };
 		}
 		payload[field.key] = coerced.value;
@@ -1310,8 +1313,9 @@ async function sendMessage(preset?: string) {
 	sending.value = true;
 	scrollToBottom();
 	try {
-		const res = await aiApi.chat(text);
+		const res = await aiApi.chat(text, chatSessionId.value);
 		const data: AiChatResponse = res.data;
+		if (data?.session_id) chatSessionId.value = data.session_id;
 		aiMsg.text = data?.answer || '（AI 未返回正文，请换个问法重试）';
 		aiMsg.toolCalls = Array.isArray(data?.tool_calls)
 			? data.tool_calls.map((t: any) => ({
@@ -1344,6 +1348,7 @@ function onEnter(e: KeyboardEvent) {
 function clearChat() {
 	if (sending.value) return;
 	messages.value = [welcome()];
+	chatSessionId.value = '';
 	resetFormSession();
 }
 

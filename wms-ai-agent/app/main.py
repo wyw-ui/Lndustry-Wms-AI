@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .adapters.sql_adapter import SqlAdapter
 from .agent.llm_client import create_llm_client
+from .agent.ollama_client import message_content
 from .agent.orchestrator import Orchestrator
 from .agent import form_filler
 from .audit.config import load_audit_schema, load_execution_config
@@ -94,6 +95,7 @@ async def lifespan(app: FastAPI):
 
     
     app.state.form_sessions: dict[str, dict[str, Any]] = {}
+    app.state.chat_sessions: dict[str, list[dict[str, Any]]] = {}
 
     
     app.state.audit_error = None
@@ -169,6 +171,43 @@ app.add_middleware(
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, description="自然语言问题")
+    session_id: str = Field("", description="多轮会话ID；空表示新会话")
+
+
+_CONTEXT_REWRITE_PROMPT = """根据对话历史，把用户最新提问改写成不依赖上下文的完整问题。
+只输出改写后的问题；如果原问题已经完整，原样输出。
+保留历史中出现过的真实编码和单号，不要新增任何不存在的编号。
+
+对话历史：
+{history}
+
+最新提问：{question}
+改写后："""
+
+
+async def _resolve_chat_context(client: Any, history: list[dict[str, Any]], question: str) -> str:
+    """Resolve pronouns and implicit entities from the recent conversation turns."""
+    if not history:
+        return question
+    lines: list[str] = []
+    for turn in history[-6:]:
+        q = str(turn.get("q") or "")[:300]
+        a = str(turn.get("a") or "")[:300]
+        lines.append(f"用户：{q}\n助手：{a}")
+    prompt = _CONTEXT_REWRITE_PROMPT.format(
+        history="\n".join(lines), question=question
+    )
+    try:
+        response = await client.chat(
+            [{"role": "user", "content": prompt}], options={"temperature": 0}
+        )
+        text = (message_content(response) or "").strip()
+        text = text.splitlines()[0].strip() if text else ""
+        if text and len(text) <= 500:
+            return text
+    except Exception:
+        pass
+    return question
 
 
 class FormChatRequest(BaseModel):
@@ -398,13 +437,20 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     wms_backend_tools.wms_token_var.set(token)
     settings: Any = app.state.settings
     wms_backend_tools.wms_base_var.set(settings.wms_backend_base_url)
+    sessions: dict[str, list[dict[str, Any]]] = app.state.chat_sessions
+    sid = request.session_id.strip() or f"chat-{int(time.time() * 1000)}-{os.getpid()}"
+    history = sessions.get(sid, [])
+    question = await _resolve_chat_context(app.state.client, history, request.message)
     try:
-        result = await orchestrator.answer(request.message)
+        result = await orchestrator.answer(question)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Agent 执行失败 [{type(exc).__name__}]: {exc or '无错误详情'}") from exc
+    sessions[sid] = (history + [{"q": request.message, "a": result["answer"]}])[-20:]
     suggestions, audit_error = await _record_suggestion_calls(result)
     response: dict[str, Any] = {
         "question": request.message,
+        "resolved_question": question,
+        "session_id": sid,
         "answer": result["answer"],
         "mode": result["mode"],
         "tool_calls": result["tool_calls"],

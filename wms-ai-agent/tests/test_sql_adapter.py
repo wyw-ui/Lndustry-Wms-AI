@@ -2,6 +2,7 @@ import pytest
 
 from app.adapters.sql_adapter import SqlAdapter
 from app.config import BASE_DIR, AdapterConfig
+from app.domain.ports import AdapterError
 
 CONFIG_PATH = BASE_DIR / "config" / "adapters" / "admin_net_wms.yaml"
 
@@ -53,3 +54,25 @@ def test_limit_is_clamped(adapter):
 def test_unknown_query_raises(adapter):
     with pytest.raises(Exception):
         adapter.build_sql("not_exist", {})
+
+
+def test_inventory_summary_empty_rows_must_not_become_zero(adapter, monkeypatch):
+    monkeypatch.setattr(adapter, "_fetchall", lambda query, filters: [])
+    with pytest.raises(AdapterError, match="inventory_summary"):
+        adapter.inventory_summary()
+
+
+def test_inventory_summary_keeps_real_row_values(adapter, monkeypatch):
+    row = {
+        "total_items": 10,
+        "total_skus": 7,
+        "total_warehouses": 3,
+        "on_hand_qty": "1810.0000",
+        "frozen_qty": "100",
+        "locked_qty": "100",
+        "available_qty": "1610.0000",
+    }
+    monkeypatch.setattr(adapter, "_fetchall", lambda query, filters: [row])
+    summary = adapter.inventory_summary()
+    assert summary.total_items == 10
+    assert str(summary.available_qty) == "1610.0000"

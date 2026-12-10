@@ -44,6 +44,8 @@ export interface AiToolCall {
 
 export interface AiChatResponse {
 	question?: string;
+	session_id?: string;
+	resolved_question?: string;
 	answer: string;
 	tool_calls: AiToolCall[];
 	mode: string;
@@ -56,6 +58,7 @@ export interface FormFieldDef {
 	key: string;
 	label: string;
 	type: 'text' | 'number' | 'bool' | 'enum' | 'lookup' | 'datetime' | 'detail_list';
+	min?: number;
 	required?: boolean;
 	default?: any;
 	options?: Record<string, string>;
@@ -105,7 +108,7 @@ const aiApi = {
 	
 	tools: () => aiHttp.get<{ tools: AiToolMeta[] }>(AI_ENDPOINTS.tools.path),
 	
-	chat: (message: string) => aiHttp.post<AiChatResponse>(AI_ENDPOINTS.chat.path, { message }),
+	chat: (message: string, sessionId?: string) => aiHttp.post<AiChatResponse>(AI_ENDPOINTS.chat.path, { message, session_id: sessionId || '' }),
 	
 	forms: () => aiHttp.get<{ forms: Array<{ key: string; title: string; hints: string[] }>; confirm_mode: string }>(AI_ENDPOINTS['forms.list'].path),
 	
