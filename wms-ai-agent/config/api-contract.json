@@ -182,6 +182,26 @@
           "caller": [
             "Web/src/api/wms/ai.ts"
           ]
+        },
+        "chat.reset": {
+          "path": "/chat/reset",
+          "method": "POST",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "清空多轮会话缓存，避免上下文污染"
+        },
+        "chat.stream": {
+          "path": "/chat/stream",
+          "method": "POST",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "SSE 阶段进度：理解问题/查询数据/整理答案，最后返回与 /chat 相同结构"
         }
       }
     },

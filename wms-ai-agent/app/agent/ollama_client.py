@@ -15,12 +15,15 @@ class OllamaClient:
         timeout: float = 180.0,
         max_retries: int = 2,
         retry_backoff: float = 0.3,
+        num_ctx: int = 8192,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
         self.max_retries = max(0, int(max_retries))
         self.retry_backoff = max(0.0, float(retry_backoff))
+        self.num_ctx = max(2048, int(num_ctx))
+        self.default_options: dict[str, Any] = {"num_ctx": self.num_ctx}
 
     async def chat(
         self,
@@ -38,8 +41,10 @@ class OllamaClient:
             payload["tools"] = tools
         if response_format:
             payload["format"] = response_format
+        merged_options = dict(self.default_options)
         if options:
-            payload["options"] = options
+            merged_options.update(options)
+        payload["options"] = merged_options
 
         last_exc: Exception | None = None
         attempts = self.max_retries + 1

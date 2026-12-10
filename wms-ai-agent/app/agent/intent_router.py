@@ -126,7 +126,7 @@ async def resolve_intent(
                 tool = candidate
                 break
     if tool is None:
-        return None
+        return {"tool": None, "raw": raw, "method": "llm-classification", "irrelevant": True}
 
     return {
         "tool": tool,

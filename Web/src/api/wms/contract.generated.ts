@@ -25,6 +25,8 @@ export const AI_ENDPOINTS = {
   "suggestions.approve": { path: "/suggestions/{suggestion_id}/approve", method: "POST", auth: "none", risk: "write" } as const,
   "suggestions.reject": { path: "/suggestions/{suggestion_id}/reject", method: "POST", auth: "none", risk: "write" } as const,
   "suggestions.rollback": { path: "/suggestions/{suggestion_id}/rollback", method: "POST", auth: "none", risk: "write" } as const,
+  "chat.reset": { path: "/chat/reset", method: "POST", auth: "none", risk: "read" } as const,
+  "chat.stream": { path: "/chat/stream", method: "POST", auth: "none", risk: "read" } as const,
 } as const;
 
 export const WMS_ENDPOINTS = {

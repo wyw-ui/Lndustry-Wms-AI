@@ -48,6 +48,7 @@ class Settings:
     llm_base_url: str = ""
     llm_model: str = ""
     llm_api_key: str = ""
+    llm_num_ctx: int = 8192
     agent_mode: str = "auto"
     log_level: str = "INFO"
     
@@ -73,6 +74,7 @@ class Settings:
             llm_base_url=get("LLM_BASE_URL", ""),
             llm_model=get("LLM_MODEL", ""),
             llm_api_key=get("LLM_API_KEY", ""),
+            llm_num_ctx=int(get("LLM_NUM_CTX", "8192")),
             agent_mode=get("AGENT_MODE", "native"),
             log_level=get("LOG_LEVEL", "INFO"),
             wms_backend_base_url=get("WMS_BACKEND_BASE_URL", "http://127.0.0.1:5005"),

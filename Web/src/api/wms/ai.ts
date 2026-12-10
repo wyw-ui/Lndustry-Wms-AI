@@ -109,6 +109,41 @@ const aiApi = {
 	tools: () => aiHttp.get<{ tools: AiToolMeta[] }>(AI_ENDPOINTS.tools.path),
 	
 	chat: (message: string, sessionId?: string) => aiHttp.post<AiChatResponse>(AI_ENDPOINTS.chat.path, { message, session_id: sessionId || '' }),
+
+	resetChat: (sessionId: string) => aiHttp.post<{ reset: boolean }>(AI_ENDPOINTS['chat.reset'].path, { session_id: sessionId }),
+
+	chatStream: async (
+		message: string,
+		sessionId: string,
+		onStage: (text: string) => void,
+	): Promise<AiChatResponse> => {
+		const token = localStorage.getItem('access-token') || '';
+		const response = await fetch(`${AI_BASE}${AI_ENDPOINTS['chat.stream'].path}`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'X-WMS-Token': token },
+			body: JSON.stringify({ message, session_id: sessionId }),
+		});
+		if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+		const reader = response.body.getReader();
+		const decoder = new TextDecoder();
+		let buffer = '';
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			buffer += decoder.decode(value, { stream: true });
+			const blocks = buffer.split('\n\n');
+			buffer = blocks.pop() || '';
+			for (const block of blocks) {
+				const line = block.split('\n').find((item) => item.startsWith('data: '));
+				if (!line) continue;
+				const event = JSON.parse(line.slice(6));
+				if (event.stage === 'final') return event.payload as AiChatResponse;
+				if (event.stage === 'error') throw new Error(String(event.text || 'AI 服务异常'));
+				if (event.text) onStage(String(event.text));
+			}
+		}
+		throw new Error('流式响应提前结束');
+	},
 	
 	forms: () => aiHttp.get<{ forms: Array<{ key: string; title: string; hints: string[] }>; confirm_mode: string }>(AI_ENDPOINTS['forms.list'].path),
 	

@@ -202,4 +202,5 @@ def create_llm_client(settings: Any) -> OllamaClient | OpenAiCompatibleClient:
         base_url or settings.ollama_base_url,
         model or settings.ollama_model,
         timeout,
+        num_ctx=int(getattr(settings, "llm_num_ctx", 8192) or 8192),
     )

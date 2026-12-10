@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from ..tools.registry import ToolRegistry
@@ -19,6 +20,8 @@ from .render import (
 SYSTEM_PROMPT = (
     "你是 WMS 仓储助手。用户用中文自然语言提问库存、波次组合、库位分配或货位优化。"
     "你必须先调用提供的工具查询真实数据，然后只根据工具返回的数字与建议回答，禁止编造或推测数量。"
+    "所有结论性建议（建议采购、建议调拨、建议补货、优先处理、立即执行等）必须严格来自工具返回的 reason、suggestion、trigger 或 warning 字段；"
+    "工具没有给出的业务原因或结论，一律不许自行推断、补充或发散。只陈述工具确实返回的数值与提示。"
     "算术、聚类、排序、匹配一律由工具完成，你不要自己计算或改写数字。"
     "不要编造仓库编码等参数；用户未明确指定仓库时不要传 warehouse_code。"
     "标准字段含义：sku_code 物料编码，sku_name 物料名称，warehouse_name 仓库名称，"
@@ -70,6 +73,8 @@ async def _route_by_meaning(
     intent = await resolve_intent(question, client, registry.names())
     if not intent:
         return tool_calls, None
+    if not intent.get("tool"):
+        return [], intent
 
     best_tool = intent["tool"]
 
@@ -89,6 +94,9 @@ async def _route_by_meaning(
     compatible = {k: v for k, v in old_args.items() if k in best_params}
     corrected[0] = {**first, "function": {**function, "name": best_tool, "arguments": compatible}}
     return corrected, intent
+
+
+MAX_TOOL_CALLS_PER_REQUEST = 3
 
 
 class Orchestrator:
@@ -137,8 +145,17 @@ class Orchestrator:
         )
         return message_content(response) or payload
 
-    async def answer(self, question: str) -> dict[str, Any]:
+    async def answer(
+        self,
+        question: str,
+        on_progress: Callable[[str, str], None] | None = None,
+    ) -> dict[str, Any]:
         ""
+        def emit(stage: str, text: str) -> None:
+            if on_progress is not None:
+                on_progress(stage, text)
+
+        emit("intent", "正在理解您的问题…")
         system_message = {"role": "system", "content": SYSTEM_PROMPT}
         user_message = {"role": "user", "content": question}
         tools = self.registry.ollama_tools()
@@ -167,6 +184,19 @@ class Orchestrator:
 
 
         tool_calls, intent = await _route_by_meaning(question, tool_calls, self.registry, self.client)
+        if len(tool_calls) > MAX_TOOL_CALLS_PER_REQUEST:
+            tool_calls = tool_calls[:MAX_TOOL_CALLS_PER_REQUEST]
+
+        if intent and not intent.get("tool"):
+            return {
+                "answer": (
+                    "我是仓储助手，只能回答仓储相关问题（如查库存、波次、库位、预测与建议）。"
+                    "请告诉我您要处理哪项仓储业务。"
+                ),
+                "tool_calls": [],
+                "mode": "native",
+                "irrelevant": True,
+            }
 
         if not tool_calls:
             return {
@@ -175,6 +205,7 @@ class Orchestrator:
                 "mode": "native",
             }
 
+        emit("query", "正在查询真实仓储数据…")
         executed = await self._execute(tool_calls)
 
 
@@ -187,6 +218,7 @@ class Orchestrator:
                 "mode": "native",
             }
 
+        emit("summarize", "正在整理成客户能看懂的答案…")
         follow_up = await self.client.chat(
             [
                 system_message,

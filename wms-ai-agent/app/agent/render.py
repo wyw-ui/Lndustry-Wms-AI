@@ -514,6 +514,7 @@ def _render_stock_movements(
 
 _DISPLAY_VALUES_PATH = _PROJECT_ROOT / "config" / "display_values.yaml"
 _DISPLAY_VALUES_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+_LAST_GOOD_DISPLAY_VALUES: dict[str, Any] | None = None
 
 
 _FALLBACK_DISPLAY_VALUES: dict[str, Any] = {
@@ -529,6 +530,7 @@ _FALLBACK_DISPLAY_VALUES: dict[str, Any] = {
 
 def _load_display_values() -> dict[str, Any]:
     ""
+    global _LAST_GOOD_DISPLAY_VALUES
     key = str(_DISPLAY_VALUES_PATH)
     try:
         stat = _DISPLAY_VALUES_PATH.stat()
@@ -540,17 +542,27 @@ def _load_display_values() -> dict[str, Any]:
     with _LABELS_LOCK:
         cached = _DISPLAY_VALUES_CACHE.get(key)
         if cached is not None and cached[0] == stamp:
+            _LAST_GOOD_DISPLAY_VALUES = cached[1]
             return cached[1]
+    def _last_good() -> dict[str, Any]:
+        global _LAST_GOOD_DISPLAY_VALUES
+        cached = _DISPLAY_VALUES_CACHE.get(key)
+        if cached:
+            return cached[1]
+        return _LAST_GOOD_DISPLAY_VALUES or _FALLBACK_DISPLAY_VALUES
+
     try:
         raw = _DISPLAY_VALUES_PATH.read_text(encoding="utf-8")
         data = yaml.safe_load(raw) if yaml is not None else None
     except Exception as exc:
-        _logger.warning("展示值配置加载失败，使用兜底: %s (%s)", _DISPLAY_VALUES_PATH, exc)
-        return _FALLBACK_DISPLAY_VALUES
+        _logger.warning("展示值配置读取失败，沿用上一次成功的缓存: %s (%s)", _DISPLAY_VALUES_PATH, exc)
+        return _last_good()
     if not isinstance(data, dict):
-        return _FALLBACK_DISPLAY_VALUES
+        _logger.warning("展示值配置内容为空或格式错误，沿用上一次成功的缓存: %s", _DISPLAY_VALUES_PATH)
+        return _last_good()
     with _LABELS_LOCK:
         _DISPLAY_VALUES_CACHE[key] = (stamp, data)
+        _LAST_GOOD_DISPLAY_VALUES = data
     return data
 
 
@@ -650,6 +662,7 @@ def humanize_technical_values(
             out = re.sub(pattern, rf"\g<1>{mapped_text}", out)
 
     # LLM occasionally narrates tool identity; keep the wording customer-facing.
+    out = re.sub(r"工具\s*的\s*(?:查询)?结果", "结果", out)
     out = re.sub(r"工具\s*的建议", "结果", out)
     out = re.sub(r"工具\s*返回(?:的结果)?", "系统查询结果", out)
 

@@ -94,6 +94,13 @@ def test_maintenance_type_code_mapped_to_chinese():
     assert "维护类型 1" not in out
 
 
+def test_tool_narration_phrases_are_removed():
+    text = "根据 补货建议 工具的查询结果，当前没有生成建议"
+    out = humanize_technical_values(text, [])
+    assert "工具" not in out
+    assert "根据 补货建议 结果" in out
+
+
 def test_small_scientific_notation_is_expanded():
     from decimal import Decimal
 

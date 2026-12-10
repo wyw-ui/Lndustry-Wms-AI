@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -10,6 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -51,6 +53,10 @@ SUGGESTION_TOOLS = {
 }
 
 logger = logging.getLogger(__name__)
+
+CHAT_SESSION_TTL_SECONDS = 30 * 60
+MAX_CHAT_SESSIONS = 200
+MAX_REQUEST_BODY_BYTES = 10 * 1024
 
 
 async def _suggestion_sweep_loop(sweeper: StalenessSweeper) -> None:
@@ -96,6 +102,7 @@ async def lifespan(app: FastAPI):
     
     app.state.form_sessions: dict[str, dict[str, Any]] = {}
     app.state.chat_sessions: dict[str, list[dict[str, Any]]] = {}
+    app.state.chat_session_touched: dict[str, float] = {}
 
     
     app.state.audit_error = None
@@ -167,6 +174,21 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def limit_request_body(request: Request, call_next: Callable[[Request], Awaitable[Any]]) -> Any:
+    raw_length = request.headers.get("content-length")
+    if raw_length:
+        try:
+            if int(raw_length) > MAX_REQUEST_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "请求内容过大，请精简后重试（上限 10KB）"},
+                )
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Content-Length 格式错误"})
+    return await call_next(request)
 
 
 class ChatRequest(BaseModel):
@@ -438,14 +460,29 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     settings: Any = app.state.settings
     wms_backend_tools.wms_base_var.set(settings.wms_backend_base_url)
     sessions: dict[str, list[dict[str, Any]]] = app.state.chat_sessions
-    sid = request.session_id.strip() or f"chat-{int(time.time() * 1000)}-{os.getpid()}"
+    touched: dict[str, float] = app.state.chat_session_touched
+    now_ts = time.time()
+    for stale_sid in list(touched):
+        if now_ts - touched[stale_sid] > CHAT_SESSION_TTL_SECONDS:
+            touched.pop(stale_sid, None)
+            sessions.pop(stale_sid, None)
+    if len(sessions) >= MAX_CHAT_SESSIONS and touched:
+        oldest_sid = min(touched, key=lambda key: touched[key])
+        touched.pop(oldest_sid, None)
+        sessions.pop(oldest_sid, None)
+
+    sid = request.session_id.strip() or f"chat-{int(now_ts * 1000)}-{os.getpid()}"
     history = sessions.get(sid, [])
     question = await _resolve_chat_context(app.state.client, history, request.message)
     try:
         result = await orchestrator.answer(question)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Agent 执行失败 [{type(exc).__name__}]: {exc or '无错误详情'}") from exc
-    sessions[sid] = (history + [{"q": request.message, "a": result["answer"]}])[-20:]
+    if not result.get("irrelevant"):
+        sessions[sid] = (history + [{"q": request.message, "a": result["answer"]}])[-20:]
+        touched[sid] = now_ts
+    elif sid in sessions:
+        touched[sid] = now_ts
     suggestions, audit_error = await _record_suggestion_calls(result)
     response: dict[str, Any] = {
         "question": request.message,
@@ -460,6 +497,86 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     if audit_error:
         response["audit_error"] = audit_error
     return response
+
+
+@app.post("/chat/reset")
+async def reset_chat(request: dict[str, Any]) -> dict[str, Any]:
+    sid = str(request.get("session_id") or "").strip()
+    if sid:
+        app.state.chat_sessions.pop(sid, None)
+        app.state.chat_session_touched.pop(sid, None)
+    return {"reset": bool(sid)}
+
+
+@app.post("/chat/stream")
+async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingResponse:
+    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    async def worker() -> None:
+        try:
+            orchestrator: Orchestrator = app.state.orchestrator
+            token = http_request.headers.get("X-WMS-Token", "")
+            wms_backend_tools.wms_token_var.set(token)
+            settings: Any = app.state.settings
+            wms_backend_tools.wms_base_var.set(settings.wms_backend_base_url)
+            sessions: dict[str, list[dict[str, Any]]] = app.state.chat_sessions
+            touched: dict[str, float] = app.state.chat_session_touched
+            now_ts = time.time()
+            for stale_sid in list(touched):
+                if now_ts - touched[stale_sid] > CHAT_SESSION_TTL_SECONDS:
+                    touched.pop(stale_sid, None)
+                    sessions.pop(stale_sid, None)
+            if len(sessions) >= MAX_CHAT_SESSIONS and touched:
+                oldest_sid = min(touched, key=lambda key: touched[key])
+                touched.pop(oldest_sid, None)
+                sessions.pop(oldest_sid, None)
+
+            sid = request.session_id.strip() or f"chat-{int(now_ts * 1000)}-{os.getpid()}"
+            history = sessions.get(sid, [])
+            question = await _resolve_chat_context(app.state.client, history, request.message)
+
+            def emit(stage: str, text: str) -> None:
+                queue.put_nowait({"stage": stage, "text": text})
+
+            result = await orchestrator.answer(question, on_progress=emit)
+            if not result.get("irrelevant"):
+                sessions[sid] = (history + [{"q": request.message, "a": result["answer"]}])[-20:]
+                touched[sid] = now_ts
+            elif sid in sessions:
+                touched[sid] = now_ts
+            suggestions, audit_error = await _record_suggestion_calls(result)
+            payload: dict[str, Any] = {
+                "question": request.message,
+                "resolved_question": question,
+                "session_id": sid,
+                "answer": result["answer"],
+                "mode": result["mode"],
+                "tool_calls": result["tool_calls"],
+                "adapter": app.state.adapter.config.name,
+                "suggestions": suggestions,
+            }
+            if audit_error:
+                payload["audit_error"] = audit_error
+            queue.put_nowait({"stage": "final", "payload": payload})
+        except Exception as exc:
+            queue.put_nowait(
+                {"stage": "error", "text": f"Agent 执行失败 [{type(exc).__name__}]: {exc or '无错误详情'}"}
+            )
+
+    asyncio.create_task(worker())
+
+    async def events():
+        while True:
+            item = await queue.get()
+            yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+            if item.get("stage") in ("final", "error"):
+                break
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/forms")

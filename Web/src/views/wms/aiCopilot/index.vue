@@ -65,7 +65,7 @@
 								<div v-if="m.table.footer" class="copilot__answer-footer">{{ m.table.footer }}</div>
 							</template>
 							<div v-else class="copilot__text" :class="{ 'is-error': m.error }">{{ humanizeAnswer(m.text, m.toolCalls) }}</div>
-							<div v-if="m.pending" class="copilot__thinking"><i></i><i></i><i></i> 正在查询数据 / 推理，请稍候</div>
+							<div v-if="m.pending" class="copilot__thinking"><i></i><i></i><i></i> {{ m.stageText || '正在理解您的问题…' }}</div>
 							<div v-if="m.toolCalls.length && !m.pending && !m.error" class="copilot__tools-min">
 								<i></i>已核对 {{ m.toolCalls.length }} 项真实数据
 							</div>
@@ -604,6 +604,7 @@ type ChatMessage = {
 	mode?: string;
 	time: string;
 	pending?: boolean;
+	stageText?: string;
 	error?: boolean;
 };
 
@@ -1313,8 +1314,10 @@ async function sendMessage(preset?: string) {
 	sending.value = true;
 	scrollToBottom();
 	try {
-		const res = await aiApi.chat(text, chatSessionId.value);
-		const data: AiChatResponse = res.data;
+		const data: AiChatResponse = await aiApi.chatStream(text, chatSessionId.value, (stageText: string) => {
+			aiMsg.stageText = stageText;
+			scrollToBottom();
+		});
 		if (data?.session_id) chatSessionId.value = data.session_id;
 		aiMsg.text = data?.answer || '（AI 未返回正文，请换个问法重试）';
 		aiMsg.toolCalls = Array.isArray(data?.tool_calls)
@@ -1347,9 +1350,11 @@ function onEnter(e: KeyboardEvent) {
 
 function clearChat() {
 	if (sending.value) return;
+	const oldSessionId = chatSessionId.value;
 	messages.value = [welcome()];
 	chatSessionId.value = '';
 	resetFormSession();
+	if (oldSessionId) void aiApi.resetChat(oldSessionId).catch(() => undefined);
 }
 
 
