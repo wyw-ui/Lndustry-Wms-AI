@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -98,6 +99,14 @@ async def _route_by_meaning(
 
 MAX_TOOL_CALLS_PER_REQUEST = 3
 
+_COMPOUND_ACTION = (
+    r"(?:查|查询|查看|生成|做|建议|推荐|分析|预测|创建|新增|修改|安排|规划|计算|处理|补货|调拨|波次|上架|拣货|盘点|移库)"
+)
+_COMPOUND_PATTERN = re.compile(
+    r"(?:先.{0,30}(?:然后|接着|随后|再|之后).{0,40}" + _COMPOUND_ACTION + r")"
+    r"|(?:然后|接着|顺便|随后|再|之后)\s*(?:帮我|请|给我)?\s*" + _COMPOUND_ACTION
+)
+
 
 class Orchestrator:
     def __init__(self, client: OllamaClient, registry: ToolRegistry, mode: str = "auto") -> None:
@@ -156,6 +165,17 @@ class Orchestrator:
                 on_progress(stage, text)
 
         emit("intent", "正在理解您的问题…")
+        if _COMPOUND_PATTERN.search(question):
+            return {
+                "answer": (
+                    "我看到您一次提了两项仓储操作。为避免只完成一半，"
+                    "请先告诉我先处理哪一项（例如先查库存，或先生成波次建议）；"
+                    "完成后我会直接在结果里显示下一步入口。"
+                ),
+                "tool_calls": [],
+                "mode": "native",
+                "compound": True,
+            }
         system_message = {"role": "system", "content": SYSTEM_PROMPT}
         user_message = {"role": "user", "content": question}
         tools = self.registry.ollama_tools()

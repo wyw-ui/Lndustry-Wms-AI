@@ -558,19 +558,34 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
             if audit_error:
                 payload["audit_error"] = audit_error
             queue.put_nowait({"stage": "final", "payload": payload})
+        except asyncio.CancelledError:
+            queue.put_nowait({"stage": "cancelled", "text": "请求已取消，已停止后续推理"})
+            raise
         except Exception as exc:
             queue.put_nowait(
                 {"stage": "error", "text": f"Agent 执行失败 [{type(exc).__name__}]: {exc or '无错误详情'}"}
             )
 
-    asyncio.create_task(worker())
+    worker_task = asyncio.create_task(worker())
 
     async def events():
-        while True:
-            item = await queue.get()
-            yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
-            if item.get("stage") in ("final", "error"):
-                break
+        completed = False
+        try:
+            while True:
+                item = await queue.get()
+                yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+                if item.get("stage") in ("final", "error", "cancelled"):
+                    completed = True
+                    break
+        finally:
+            if not completed and not worker_task.done():
+                worker_task.cancel()
+                try:
+                    await worker_task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    logger.exception("流式聊天后台任务异常")
 
     return StreamingResponse(
         events(),

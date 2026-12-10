@@ -99,7 +99,8 @@ try {
                 [void][int]::TryParse($workersValue, [ref]$workers)
             }
             if ($workers -gt 1) {
-                $arguments += @('--workers', [string]$workers)
+                Write-Warning "当前版本对话会话保存在单个进程内；AI_WORKERS=$workers 会导致多轮上下文丢失，已强制使用 1 个 Worker。多 Worker 需先接入共享会话存储。"
+                $workers = 1
             }
             $filePath = $pythonPath
             $workDir = $AgentDir
