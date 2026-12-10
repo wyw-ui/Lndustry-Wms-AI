@@ -191,7 +191,11 @@ def _table_columns(
 
 
 def load_existing_values(
-    form_key: str, keyword: str, connection_kwargs: dict[str, Any], form: dict[str, Any] | None = None
+    form_key: str,
+    keyword: str,
+    connection_kwargs: dict[str, Any],
+    form: dict[str, Any] | None = None,
+    message: str = "",
 ) -> tuple[dict[str, Any], str]:
     ""
     titles = entity_titles()
@@ -241,15 +245,72 @@ def load_existing_values(
         numeric_id = kw_raw.isdigit() and id_field in actual
         where = ""
         params: list[Any] = []
+        lookup_hints: dict[str, list[tuple[Any, list[str]]]] = {}
         if kw_raw:
             if numeric_id:
                 where = f" WHERE `{id_field}`=%s"
                 params.append(kw_raw)
-            elif search_fields:
+            else:
                 usable = [f for f in search_fields if f in actual]
                 if usable:
                     where = " WHERE " + " OR ".join(f"`{f}` LIKE %s" for f in usable)
                     params.extend([f"%{kw_raw}%"] * len(usable))
+                else:
+                    conditions: list[str] = []
+                    for fk, lookup_spec in (spec.get("search_lookups") or {}).items():
+                        lookup_fk = str(fk or "")
+                        if not _IDENT_RE.match(lookup_fk) or lookup_fk not in actual:
+                            continue
+                        lookup_spec = lookup_spec or {}
+                        lookup_table = str(lookup_spec.get("table") or "")
+                        value_column = str(lookup_spec.get("value_column") or "id")
+                        text_columns = [str(c) for c in (lookup_spec.get("text_columns") or []) if _IDENT_RE.match(str(c))]
+                        if not _IDENT_RE.match(lookup_table) or not _IDENT_RE.match(value_column) or not text_columns:
+                            continue
+                        lookup_actual = _table_columns(connection, database, lookup_table)
+                        if value_column not in lookup_actual:
+                            continue
+                        usable_text = [c for c in text_columns if c in lookup_actual]
+                        if not usable_text:
+                            continue
+                        lookup_sql = (
+                            f"SELECT `{value_column}` FROM `{database}`.`{lookup_table}` "
+                            f"WHERE {' OR '.join(f'`{c}` LIKE %s' for c in usable_text)} LIMIT 20"
+                        )
+                        with connection.cursor() as cursor:
+                            cursor.execute(lookup_sql, [f"%{kw_raw}%"] * len(usable_text))
+                            lookup_rows = cursor.fetchall()
+                        lookup_values = [r[value_column] for r in lookup_rows if r.get(value_column) is not None]
+                        lookup_hints[lookup_fk] = [
+                            (r[value_column], [str(r.get(c) or "") for c in usable_text])
+                            for r in lookup_rows
+                            if r.get(value_column) is not None
+                        ]
+                        hint_text = str(message or "").strip().lower()
+                        if hint_text:
+                            hint_sql = (
+                                f"SELECT `{value_column}`, "
+                                + ", ".join(f"`{c}`" for c in usable_text)
+                                + f" FROM `{database}`.`{lookup_table}` LIMIT 200"
+                            )
+                            with connection.cursor() as cursor:
+                                cursor.execute(hint_sql)
+                                for row in cursor.fetchall():
+                                    values = [str(row.get(c) or "") for c in usable_text]
+                                    if any(v and v.lower() in hint_text for v in values):
+                                        lookup_hints[lookup_fk].append((row.get(value_column), values))
+                        if lookup_values:
+                            conditions.append(
+                                f"`{lookup_fk}` IN ({', '.join(['%s'] * len(lookup_values))})"
+                            )
+                            params.extend(lookup_values)
+                    if conditions:
+                        where = " WHERE " + " OR ".join(conditions)
+                    else:
+                        return {}, (
+                            f"没有找到匹配「{kw_raw}」的{titles.get(entity, entity)}记录，"
+                            "请提供编号/编码/名称或改为新增。"
+                        )
         sql = f"SELECT {', '.join(f'`{c}`' for c in columns)} FROM `{database}`.`{table}`{where} LIMIT 5"
         with connection.cursor() as cursor:
             cursor.execute(sql, params)
@@ -258,11 +319,24 @@ def load_existing_values(
             return {}, f"没有找到匹配「{kw_raw}」的{titles.get(entity, entity)}记录，请确认编码/名称或改为新增。"
 
         row = rows[0]
-        if kw:
+        if kw or lookup_hints:
+            message_text = str(message or "").lower()
+            best_score = -1
             for candidate_row in rows:
-                if any(str(v or "").strip().lower() == kw for v in candidate_row.values()):
+                score = 0
+                if kw and any(str(v or "").strip().lower() == kw for v in candidate_row.values()):
+                    score += 100
+                for fk, pairs in lookup_hints.items():
+                    for lookup_id, texts in pairs:
+                        if str(candidate_row.get(fk)) != str(lookup_id):
+                            continue
+                        if any(text and text.lower() in message_text for text in texts):
+                            score += 10
+                        if fk in actual and kw and str(candidate_row.get(fk)).strip().lower() == kw:
+                            score += 10
+                if score > best_score:
+                    best_score = score
                     row = candidate_row
-                    break
 
         values: dict[str, Any] = {}
         for field in fields:

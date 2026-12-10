@@ -275,6 +275,19 @@ entities:
     table: wms_item_stock_warning
     id_field: id
     search_fields: []
+    search_lookups:
+      sku_id:
+        table: wms_item_sku
+        value_column: id
+        text_columns:
+        - code
+        - name
+      warehouse_id:
+        table: wms_warehouse
+        value_column: id
+        text_columns:
+        - code
+        - name
     fields:
     - column: id
       label: 编号

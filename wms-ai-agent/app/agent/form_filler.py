@@ -59,12 +59,40 @@ def _normalize(value: Any) -> str:
     return str(value).strip() if value is not None else ""
 
 
+_MAINTENANCE_INTENT_RE = re.compile(
+    r"(设备维护|维护记录|维护单|报修|维护标题|维护类型|处理方案|执行保养|完成保养)"
+)
+_DEVICE_PROFILE_INTENT_RE = re.compile(
+    r"(设备档案|设备编码|设备名称|设备类型|保养周期|设备IP|端口|协议类型|修改设备|更新设备|编辑设备)"
+)
+# 波次配置与作业策略字段高度相似（都有策略编码/策略名称/优先级/仓库），
+# 必须用实体专属词做前置区分，否则 14B 会把「修改波次配置」误判成「作业策略」。
+_WAVE_CONFIG_INTENT_RE = re.compile(
+    r"(波次配置|波次策略配置|新建波次|新增波次|修改波次|编辑波次|更新波次|波次策略)"
+)
+_STRATEGY_INTENT_RE = re.compile(
+    r"(作业策略|分配规则|策略类型|新建策略|新增策略|修改策略|编辑策略|更新策略|填一个策略)"
+)
+
+
 async def detect_form(question: str, client: Any) -> str | None:
     ""
     cfg = load_config()
     forms = cfg.get("forms") or {}
     if not forms:
         return None
+    text = str(question or "")
+    if _MAINTENANCE_INTENT_RE.search(text) and not re.search(
+        r"(设备档案|保养周期|设备IP|协议类型)", text, re.IGNORECASE
+    ):
+        return "device_maintenance" if "device_maintenance" in forms else None
+    if _DEVICE_PROFILE_INTENT_RE.search(text):
+        return "device" if "device" in forms else None
+    # 波次配置优先于作业策略：用户说「波次」时不应落到作业策略上。
+    if _WAVE_CONFIG_INTENT_RE.search(text):
+        return "wave_strategy_config" if "wave_strategy_config" in forms else None
+    if _STRATEGY_INTENT_RE.search(text):
+        return "strategy" if "strategy" in forms else None
     lines = []
     for key, form in forms.items():
         hints = "、".join(str(h) for h in (form.get("intent_hints") or [])[:6])
@@ -87,10 +115,15 @@ async def detect_form(question: str, client: Any) -> str | None:
     if answer in forms:
         return answer
 
-    for key, form in forms.items():
-        for hint in form.get("intent_hints") or []:
-            if str(hint) in question:
-                return key
+    hint_pairs = [
+        (str(hint), key)
+        for key, form in forms.items()
+        for hint in (form.get("intent_hints") or [])
+    ]
+    hint_pairs.sort(key=lambda item: len(item[0]), reverse=True)
+    for hint, key in hint_pairs:
+        if hint and hint in question:
+            return key
     return None
 
 
@@ -131,6 +164,16 @@ def extract_update_keyword(question: str, client: Any) -> str:
     labelled = _LABEL_TOKEN_RE.search(text)
     if labelled:
         return labelled.group(1)
+
+    # 中文名称定位：客户常用「策略名称是XXX」「名称叫XXX」指定要修改的记录。
+    # 不取「编码」是因为编码常被说成枚举显示名（如「先进先出」= WAVE_FIFO），无法定位。
+    cn_named = re.search(
+        r"(?:名称|单号|标题)\s*[:：]?\s*(?:是|叫|为)\s*"
+        r"([A-Za-z0-9\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9_-]{1,40})",
+        text,
+    )
+    if cn_named:
+        return cn_named.group(1).strip()
 
     token = _CODE_TOKEN_RE.search(text)
     if token:
@@ -454,6 +497,27 @@ def _extract_item_sku_fields(form_key: str, message: str, result: dict[str, Any]
                 result["Spec"] = spec_tokens[0]
 
 
+def _extract_label_named_fields(
+    form_key: str, message: str, result: dict[str, Any]
+) -> None:
+    text = str(message or "")
+    form = (load_config().get("forms") or {}).get(form_key) or {}
+    for field in form.get("fields") or []:
+        key = str(field.get("key") or "")
+        label = str(field.get("label") or "")
+        if not key or not label.endswith("名称") or field.get("type") != "text":
+            continue
+        if _field_value_present(result.get(key)):
+            continue
+        match = re.search(
+            re.escape(label)
+            + r"\s*(?:改为|改成|变更为|修改为|调整为|设为|是|为|[:：])\s*([^\s，,。；;「」]+)",
+            text,
+        )
+        if match:
+            result[key] = match.group(1).strip()
+
+
 async def extract_fields(
     form_key: str, message: str, client: Any
 ) -> dict[str, Any]:
@@ -503,4 +567,5 @@ async def extract_fields(
 
     _extract_warehouse_fields(form, message, result)
     _extract_item_sku_fields(form_key, message, result)
+    _extract_label_named_fields(form_key, message, result)
     return result

@@ -443,7 +443,7 @@ forms:
       - { key: Title, label: 维护标题, type: text, required: true, prompt: 请提供维护标题？ }
       - { key: Description, label: 维护说明, type: text, required: false }
       - { key: ReportTime, label: 报修时间, type: datetime, required: false }
-      - { key: AssigneeId, label: 处理人, type: text, required: false }
+      - { key: AssigneeId, label: 处理人, type: lookup, lookup: user, required: false, prompt: 处理人是谁？ }
       - { key: Solution, label: 处理方案, type: text, required: false }
 
   wave_strategy_config:

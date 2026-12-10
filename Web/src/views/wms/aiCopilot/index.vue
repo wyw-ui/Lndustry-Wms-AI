@@ -487,14 +487,61 @@
 			destroy-on-close
 		>
 			<div class="copilot__form-tip">{{ formState?.mode === 'update' ? 'AI 已加载现有记录，请修改需要变更的字段后确认。确认前不会写入业务系统。' : 'AI 已根据对话填好以下信息，请核对后再确认。确认前不会写入业务系统。' }}</div>
+			<div v-if="formSubmitError" class="copilot__form-error">
+				<div class="copilot__form-error-title">系统校验提示</div>
+				<div class="copilot__form-error-text">{{ formSubmitError }}</div>
+				<div class="copilot__form-error-hint">请根据提示修改上方内容后再次提交，我会继续为您校验。</div>
+			</div>
 			<div v-if="!formState" class="copilot__empty">表单数据未就绪</div>
 			<div v-else class="copilot__form-grid">
-				<div v-for="f in formState.fields" :key="f.key" class="copilot__form-field" :class="{ 'is-full': f.type === 'detail_list' }">
+				<div
+					v-for="f in formState.fields"
+					:key="f.key"
+					class="copilot__form-field"
+					:class="{ 'is-full': f.type === 'detail_list' || (formState.form_key === 'encoding_rule' && f.key === 'SegmentConfig') }"
+				>
 					<label>
 						{{ f.label }}
 						<span v-if="f.required" class="copilot__form-req">*</span>
 					</label>
-					<template v-if="f.type === 'detail_list'">
+					<template v-if="formState.form_key === 'encoding_rule' && f.key === 'SegmentConfig'">
+						<div class="copilot__segment-list">
+							<div v-for="(seg, si) in encodingSegments" :key="si" class="copilot__segment-row">
+								<span class="copilot__segment-index">{{ si + 1 }}</span>
+								<el-select v-model="seg.type" size="small" class="copilot__segment-type">
+									<el-option v-for="t in ENCODING_SEG_TYPES" :key="t.value" :label="t.label" :value="t.value" />
+								</el-select>
+								<el-input
+									v-if="seg.type === 'FIXED'"
+									v-model="seg.value"
+									size="small"
+									class="copilot__segment-input"
+									placeholder="固定文本，如 AI"
+								/>
+								<el-select
+									v-else-if="seg.type === 'DATE'"
+									v-model="seg.format"
+									size="small"
+									filterable
+									allow-create
+									default-first-option
+									class="copilot__segment-input"
+									placeholder="日期格式，如 yyyyMMdd"
+								>
+									<el-option v-for="df in ENCODING_DATE_FORMATS" :key="df" :label="df" :value="df" />
+								</el-select>
+								<span v-else class="copilot__segment-tip">流水号，位数取「流水位数」</span>
+								<span class="copilot__segment-ops">
+									<el-button size="small" text :disabled="si === 0" @click="moveEncodingSegment(si, -1)">上移</el-button>
+									<el-button size="small" text :disabled="si === encodingSegments.length - 1" @click="moveEncodingSegment(si, 1)">下移</el-button>
+									<el-button size="small" text type="danger" :disabled="encodingSegments.length <= ENCODING_SEG_MIN" @click="removeEncodingSegment(si)">删除</el-button>
+								</span>
+							</div>
+							<el-button size="small" text type="primary" :disabled="encodingSegments.length >= ENCODING_SEG_MAX" @click="addEncodingSegment">+ 添加分段</el-button>
+							<div class="copilot__segment-hint">各段按顺序用「分隔符号」拼接，最少 2 段、最多 3 段。</div>
+						</div>
+					</template>
+					<template v-else-if="f.type === 'detail_list'">
 						<div v-for="(row, ri) in formDetailRows(f)" :key="ri" class="copilot__form-detail-row">
 							<template v-for="sub in (f.item_fields || [])" :key="sub.key">
 								<el-select
@@ -552,7 +599,7 @@
 </template>
 
 <script setup lang="ts" name="wmsAiCopilot">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import aiApi, { type AiChatResponse, type AiSuggestion, type AiToolCall, type AiToolMeta, type FormState, type FormFieldDef } from '/@/api/wms/ai';
 import mittBus from '/@/utils/mitt';
@@ -563,6 +610,7 @@ import {
 	wmsOutboundOrderApi, wmsRack3DApi, wmsLocationApi, wmsAiExecutionApi,
 	wmsWarehouseApi, wmsZoneApi, wmsItemSkuApi, wmsItemCategoryApi,
 	wmsAisleApi, wmsContainerApi, wmsBrandApi, wmsMerchantApi, wmsBatchApi, wmsDeviceApi,
+	wmsUserSelectApi,
 	wmsInboundOrderApi, wmsQcOrderApi, wmsPutawayTaskApi, wmsCheckOrderApi, wmsMovementApi,
 } from '/@/api/wms';
 import { useWmsCurrentUser } from '../common/wmsCurrentUser';
@@ -668,7 +716,20 @@ const formSessionId = ref('');
 const formState = ref<FormState | null>(null);
 const formPreviewVisible = ref(false);
 const formSubmitting = ref(false);
+const formSubmitError = ref('');
+const AI_THINKING_FALLBACK = '我已经收到您的问题，正在继续整理结果，请稍候。';
 const formValues = reactive<Record<string, any>>({});
+
+type EncodingSegment = { type: string; value?: string; format?: string };
+const ENCODING_SEG_MIN = 2;
+const ENCODING_SEG_MAX = 3;
+const ENCODING_SEG_TYPES = [
+	{ value: 'FIXED', label: '固定文本' },
+	{ value: 'DATE', label: '日期' },
+	{ value: 'SEQ', label: '流水' },
+];
+const ENCODING_DATE_FORMATS = ['yyyyMMdd', 'yyyyMMddHHmmss', 'yyMMdd', 'yyyy-MM-dd', 'yyyyMM'];
+const encodingSegments = reactive<EncodingSegment[]>([]);
 
 const formLookups = reactive<Record<string, Array<{ value: any; label: string; code?: string }>>>({});
 const formLookupsLoaded = ref(false);
@@ -920,6 +981,7 @@ function resetFormSession() {
 	formState.value = null;
 	formPreviewVisible.value = false;
 	formSubmitting.value = false;
+	formSubmitError.value = '';
 	Object.keys(formValues).forEach((k) => delete formValues[k]);
 }
 
@@ -948,12 +1010,12 @@ function pickLookupOptions(
 }
 
 
-async function loadFormLookups() {
-	if (formLookupsLoaded.value) return;
-	formLookupsLoaded.value = true;
+async function loadFormLookups(force = false, onlyKeys?: string[]) {
+	if (formLookupsLoaded.value && !force && !onlyKeys?.length) return;
+	if (!onlyKeys?.length) formLookupsLoaded.value = true;
 	const tasks: Array<[string, () => Promise<any>, string, string[], string]> = [
-		['warehouse', () => wmsWarehouseApi.getList(), 'id', ['name', 'code'], ''],
-		['zone', () => wmsZoneApi.getList(), 'id', ['name', 'code'], ''],
+		['warehouse', () => wmsWarehouseApi.getList(), 'id', ['name', 'code'], 'code'],
+		['zone', () => wmsZoneApi.getList(), 'id', ['name', 'code'], 'code'],
 		['sku', () => wmsItemSkuApi.getList(), 'id', ['name', 'code'], 'code'],
 		['category', () => wmsItemCategoryApi.getList(), 'id', ['name', 'code'], ''],
 		['location', () => wmsLocationApi.getList(), 'id', ['code', 'name'], 'code'],
@@ -963,8 +1025,10 @@ async function loadFormLookups() {
 		['merchant', () => wmsMerchantApi.getList(), 'id', ['name', 'code'], 'code'],
 		['batch', () => wmsBatchApi.getList(), 'id', ['batchNo'], 'batchNo'],
 		['device', () => wmsDeviceApi.getList(), 'id', ['deviceName', 'deviceCode'], 'deviceCode'],
+		['user', () => wmsUserSelectApi.list(), 'id', ['realName', 'displayName', 'account'], ''],
 	];
 	for (const [key, loader, valueKey, labelKeys, codeKey] of tasks) {
+		if (onlyKeys?.length && !onlyKeys.includes(key)) continue;
 		try {
 			const body = wmsPayload(await loader());
 			const rows = Array.isArray(body) ? body : (body?.items || []);
@@ -985,14 +1049,20 @@ function resolveLookupValue(field: FormFieldDef, value: any): { ok: boolean; val
 	}
 	const opts = formLookups[field.lookup || ''] || [];
 	const text = String(value).trim();
+	const normalizedText = text.toLowerCase();
+	const normalize = (v: any) => String(v ?? '').trim().toLowerCase();
 	if (opts.length) {
-		const hit = opts.find(
-			(o) => String(o.value) === text
-				|| o.label === text
-				|| (o.code && o.code === text)
-				|| o.label.startsWith(`${text}（`)
-				|| o.label.includes(`（${text}）`),
-		);
+		const hit = opts.find((o) => {
+			const label = String(o.label ?? '');
+			const normalizedLabel = normalize(label);
+			return normalize(o.value) === normalizedText
+				|| normalize(o.code) === normalizedText
+				|| normalizedLabel === normalizedText
+				|| label.startsWith(`${text}（`)
+				|| label.includes(`（${text}）`)
+				|| normalizedLabel.startsWith(`${normalizedText}（`)
+				|| normalizedLabel.includes(`（${normalizedText}）`);
+		});
 		return hit ? { ok: true, value: hit.value } : { ok: false, value: undefined };
 	}
 	if (/^-?\d+$/.test(text)) return { ok: true, value: Number(text) };
@@ -1033,11 +1103,161 @@ function removeFormDetail(field: FormFieldDef, index: number) {
 	if (!rows.length) rows.push(makeDetailRow(field));
 }
 
+function parseEncodingSegments(json?: any): EncodingSegment[] {
+	try {
+		const arr = typeof json === 'string' ? JSON.parse(json || '[]') : json;
+		if (Array.isArray(arr)) {
+			return arr
+				.filter((s: any) => s && s.type)
+				.slice(0, ENCODING_SEG_MAX)
+				.map((s: any) => ({ type: String(s.type), value: s.value == null ? '' : String(s.value), format: s.format == null ? '' : String(s.format) }));
+		}
+	} catch {
+		return [];
+	}
+	return [];
+}
 
-function applyFormState(state: FormState): string[] {
+function buildEncodingSegmentJson(): string {
+	return JSON.stringify(encodingSegments.map((s) => (
+		s.type === 'FIXED'
+			? { type: 'FIXED', value: String(s.value || '').trim() }
+			: s.type === 'DATE'
+				? { type: 'DATE', format: String(s.format || '').trim() }
+				: { type: 'SEQ' }
+	)));
+}
+
+function syncEncodingSegmentJson() {
+	if (formState.value?.form_key === 'encoding_rule' && formValues.SegmentConfig !== undefined) {
+		formValues.SegmentConfig = buildEncodingSegmentJson();
+	}
+}
+
+function addEncodingSegment() {
+	if (encodingSegments.length >= ENCODING_SEG_MAX) return;
+	encodingSegments.push({ type: 'FIXED', value: '' });
+	syncEncodingSegmentJson();
+}
+
+function moveEncodingSegment(index: number, dir: number) {
+	const target = index + dir;
+	if (target < 0 || target >= encodingSegments.length) return;
+	const current = { ...encodingSegments[index] };
+	encodingSegments[index] = { ...encodingSegments[target] };
+	encodingSegments[target] = current;
+	syncEncodingSegmentJson();
+}
+
+function removeEncodingSegment(index: number) {
+	if (encodingSegments.length <= ENCODING_SEG_MIN) return;
+	encodingSegments.splice(index, 1);
+	syncEncodingSegmentJson();
+}
+
+watch(encodingSegments, () => syncEncodingSegmentJson(), { deep: true });
+
+
+type AutoCategoryResult = {
+	ok: boolean;
+	value?: any;
+	name?: string;
+	created?: boolean;
+	message?: string;
+};
+
+function extractCreatedCategoryId(payload: any, depth = 0): number | undefined {
+	if (depth > 4) return undefined;
+	if (typeof payload === 'number') return payload > 0 ? payload : undefined;
+	if (typeof payload === 'string') {
+		const text = payload.trim();
+		return /^\d+$/.test(text) && Number(text) > 0 ? Number(text) : undefined;
+	}
+	if (!payload || typeof payload !== 'object') return undefined;
+	return extractCreatedCategoryId(
+		payload.id ?? payload.Id ?? payload.value ?? payload.Value ?? payload.result ?? payload.Result ?? payload.data ?? payload.Data,
+		depth + 1,
+	);
+}
+
+function categoryMatchesText(row: any, text: string): boolean {
+	const normalize = (v: any) => String(v ?? '').trim().toLowerCase();
+	const target = normalize(text);
+	if (!target) return false;
+	const name = row?.name ?? row?.Name;
+	const code = row?.code ?? row?.Code;
+	const candidates = [name, code, code && name ? `${code}（${name}）` : ''];
+	return candidates.some((candidate) => {
+		const value = normalize(candidate);
+		return value === target || value.startsWith(`${target}（`) || value.includes(`（${target}）`);
+	});
+}
+
+async function ensureItemCategory(field: FormFieldDef, rawValue: any): Promise<AutoCategoryResult> {
+	if (formState.value?.form_key !== 'item_sku' || field.key !== 'CategoryId' || field.lookup !== 'category') {
+		return { ok: false };
+	}
+	const name = String(rawValue ?? '')
+		.trim()
+		.replace(/^(物料分类|分类|类型)\s*[:：是为]?\s*/, '')
+		.replace(/[，,。；;]+$/, '')
+		.trim();
+	if (!name || /^\d+$/.test(name)) return { ok: false };
+
+	let rows: any[] = [];
+	try {
+		const body = wmsPayload(await wmsItemCategoryApi.getList());
+		rows = Array.isArray(body) ? body : (body?.items || []);
+	} catch {
+		rows = [];
+	}
+	const existing = rows.find((row) => categoryMatchesText(row, name));
+	if (existing) {
+		const id = existing.id ?? existing.Id;
+		const isLeaf = !existing.hasChildren && !existing.children?.length;
+		if (id && isLeaf) {
+			return { ok: true, value: Number(id), name: String(existing.name ?? existing.Name ?? name), created: false };
+		}
+		return { ok: false, message: `分类【${name}】已经存在，但它下面还有子分类，请选择它下面的末级分类。` };
+	}
+
+	try {
+		const created = wmsPayload(await wmsItemCategoryApi.add({
+			Name: name,
+			Code: '',
+			Remark: 'AI自动创建',
+			ParentId: 0,
+		}));
+		const id = extractCreatedCategoryId(created);
+		if (!id) return { ok: false, message: `分类【${name}】已提交新增，但系统没有返回编号，请稍后重试。` };
+		await loadFormLookups(true, ['category']);
+		const resolved = resolveLookupValue(field, id);
+		return { ok: true, value: resolved.ok ? resolved.value : id, name, created: true };
+	} catch {
+		try {
+			const body = wmsPayload(await wmsItemCategoryApi.getList());
+			const refreshed = Array.isArray(body) ? body : (body?.items || []);
+			const hit = refreshed.find((row) => categoryMatchesText(row, name));
+			const id = hit?.id ?? hit?.Id;
+			if (id && !hit?.hasChildren && !hit?.children?.length) {
+				await loadFormLookups(true, ['category']);
+				const resolved = resolveLookupValue(field, id);
+				return { ok: true, value: resolved.ok ? resolved.value : Number(id), name, created: true };
+			}
+		} catch {
+			rows = [];
+		}
+		return { ok: false, message: `分类【${name}】暂时无法自动新增，请检查名称后重试，或先在物料类型管理中新增该分类。` };
+	}
+}
+
+async function applyFormState(state: FormState): Promise<{ invalidLookups: string[]; autoCreatedCategories: string[]; notes: string[] }> {
 	formState.value = state;
+	formSubmitError.value = '';
 	Object.keys(formValues).forEach((k) => delete formValues[k]);
 	const invalidLookups: string[] = [];
+	const autoCreatedCategories: string[] = [];
+	const notes: string[] = [];
 	for (const field of state.fields || []) {
 		if (field.type === 'detail_list') {
 			const raw = state.values?.[field.key];
@@ -1057,10 +1277,26 @@ function applyFormState(state: FormState): string[] {
 			continue;
 		}
 		let value = state.values?.[field.key] !== undefined ? state.values[field.key] : field.default;
+		if (formState.value?.form_key === 'encoding_rule' && field.key === 'SegmentConfig') {
+			encodingSegments.splice(0, encodingSegments.length, ...parseEncodingSegments(value));
+			while (encodingSegments.length < ENCODING_SEG_MIN) encodingSegments.push({ type: 'FIXED', value: '' });
+			value = buildEncodingSegmentJson();
+		}
 		if (field.type === 'lookup') {
 			const resolved = resolveLookupValue(field, value);
-			if (!resolved.ok) invalidLookups.push(field.label);
-			value = resolved.value;
+			if (resolved.ok) {
+				value = resolved.value;
+			} else {
+				const auto = await ensureItemCategory(field, value);
+				if (auto.ok && auto.value !== undefined) {
+					value = auto.value;
+					if (auto.created && auto.name) autoCreatedCategories.push(auto.name);
+				} else {
+					if (auto.message) notes.push(auto.message);
+					invalidLookups.push(field.label);
+					value = undefined;
+				}
+			}
 		}
 		if (field.type === 'enum' && field.options && value !== undefined && value !== null && value !== '') {
 			const text = String(value).trim();
@@ -1073,18 +1309,28 @@ function applyFormState(state: FormState): string[] {
 		}
 		if (field.type === 'bool' && typeof value === 'string') value = value === 'true' || value === '是' || value === '需要';
 		formValues[field.key] = value ?? (field.type === 'number' ? undefined : '');
+		if (state.values && typeof state.values === 'object') state.values[field.key] = value;
 	}
-	return invalidLookups;
+	return { invalidLookups, autoCreatedCategories, notes };
 }
 
 
+const FORM_CREATE_RE = /(新建|新增|创建|填写|填一[张个]|建一[张个]|我要建|我要填|录入|登记|预约)/;
 const FORM_MODIFY_RE = /(修改|更改|改成|改为|编辑|更新|调整为)/;
+
+function isFormModifyText(text: string): boolean {
+	return FORM_MODIFY_RE.test(text) && !FORM_CREATE_RE.test(text);
+}
 
 const MODIFY_STOPWORDS = new Set(['ai', 'id', 'code', 'no', 'name', 'the', 'and', 'for', 'update', 'edit', 'modify', 'change', 'set', 'to']);
 
 function extractModifyKeyword(text: string): string {
 	const labelled = text.match(/(?:编码|编号|代码|code)\s*[:：是为]?\s*([A-Za-z0-9][A-Za-z0-9_-]{1,40})/i);
 	if (labelled) return labelled[1];
+	// 中文名称定位：客户常用「策略名称是XXX」「名称叫XXX」指定要修改的记录。
+	// 不取「编码」是因为编码常被说成枚举显示名（如「先进先出」= WAVE_FIFO），无法定位。
+	const cnNamed = text.match(/(?:名称|单号|标题)\s*[:：]?\s*(?:是|叫|为)\s*([A-Za-z0-9\u4e00-\u9fa5][\u4e00-\u9fa5A-Za-z0-9_-]{1,40})/);
+	if (cnNamed) return cnNamed[1].trim();
 	const token = text.match(/(?<![A-Za-z0-9])([A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+|[A-Za-z]+\d+)(?![A-Za-z0-9])/);
 	if (token) return token[1];
 	const quoted = text.match(/[「『"']([^」』"']{2,30})[」』"']/);
@@ -1096,6 +1342,14 @@ function extractModifyKeyword(text: string): string {
 	return '';
 }
 
+
+function appendCustomerNote(base: string, note: string): string {
+	const cleanBase = String(base || '').trim();
+	const cleanNote = String(note || '').trim();
+	if (!cleanNote) return cleanBase;
+	if (!cleanBase) return cleanNote;
+	return `${cleanBase}${/[。！？.!?]$/.test(cleanBase) ? '' : '。'}${cleanNote}`;
+}
 
 async function sendFormMessage(text: string) {
 	if (FORM_CANCEL_RE.test(text)) {
@@ -1111,13 +1365,14 @@ async function sendFormMessage(text: string) {
 	messages.value.push({ id: seq++, role: 'user', text, toolCalls: [], time: nowTime() });
 	const aiMsg: ChatMessage = { id: seq++, role: 'assistant', text: '', toolCalls: [], time: nowTime(), pending: true };
 	messages.value.push(aiMsg);
+	const liveAiMsg = messages.value[messages.value.length - 1];
 	inputText.value = '';
 	sending.value = true;
 	scrollToBottom();
 	try {
-		await loadFormLookups();
 		const isNewSession = !formSessionId.value;
-		const isModify = isNewSession && FORM_MODIFY_RE.test(text);
+		await loadFormLookups(isNewSession);
+		const isModify = isNewSession && isFormModifyText(text);
 		const res = await aiApi.formChat({
 			message: text,
 			session_id: formSessionId.value,
@@ -1125,23 +1380,30 @@ async function sendFormMessage(text: string) {
 		});
 		const state = res.data as FormState;
 		formSessionId.value = state?.session_id || formSessionId.value;
-		aiMsg.text = state?.answer || '我已经记下了，请继续补充信息。';
-		aiMsg.pending = false;
+		liveAiMsg.text = state?.answer || '我已经记下了，请继续补充信息。';
+		liveAiMsg.pending = false;
 		if (state?.error) {
 			resetFormSession();
 			return;
 		}
 		if (state?.ready) {
-			const invalidLookups = applyFormState(state);
-			if (invalidLookups.length) {
-				ElMessage.warning(`已清除无法匹配的下拉内容，请重新选择：${invalidLookups.join('、')}`);
+			const applied = await applyFormState(state);
+			if (applied.autoCreatedCategories.length) {
+				const names = applied.autoCreatedCategories.join('、');
+				liveAiMsg.text = appendCustomerNote(liveAiMsg.text, `分类【${names}】原先不存在，我已经为您新增并填入表单。`);
+			}
+			for (const note of applied.notes) {
+				liveAiMsg.text = appendCustomerNote(liveAiMsg.text, note);
+			}
+			if (applied.invalidLookups.length) {
+				ElMessage.warning(`已清除无法匹配的下拉内容，请重新选择：${applied.invalidLookups.join('、')}`);
 			}
 			formPreviewVisible.value = true;
 		}
 	} catch (e: any) {
-		aiMsg.pending = false;
-		aiMsg.error = true;
-		aiMsg.text = friendlyError(e, '填表服务暂时不可用，请稍后重试');
+		liveAiMsg.pending = false;
+		liveAiMsg.error = true;
+		liveAiMsg.text = friendlyError(e, '填表服务暂时不可用，请稍后重试');
 	} finally {
 		sending.value = false;
 		scrollToBottom();
@@ -1245,15 +1507,28 @@ async function confirmFormSubmit() {
 	if (!state || formSubmitting.value) return;
 	const built = buildFormPayload();
 	if (!built.ok) {
-		ElMessage.warning(built.error);
+		formSubmitError.value = built.error;
 		return;
 	}
 	const endpoint = (WMS_ENDPOINTS as Record<string, any>)[state.wms_api || ''];
 	if (!endpoint) {
-		ElMessage.error(`接口契约未配置 ${state.wms_api}，请检查 form_definitions.yaml`);
+		const reason = '当前业务接口尚未配置，暂时无法提交。请稍后重试或联系管理员。';
+		formSubmitError.value = reason;
+		messages.value.push({
+			id: seq++, role: 'assistant',
+			text: reason, toolCalls: [], time: nowTime(),
+		});
 		return;
 	}
 	formSubmitting.value = true;
+	formSubmitError.value = '';
+	const submitMsg: ChatMessage = {
+		id: seq++, role: 'assistant', text: '', toolCalls: [],
+		time: nowTime(), pending: true, stageText: '正在提交并校验业务规则…',
+	};
+	messages.value.push(submitMsg);
+	const liveSubmitMsg = messages.value[messages.value.length - 1];
+	scrollToBottom();
 	try {
 		const payload = built.payload;
 		const isUpdate = state.mode === 'update';
@@ -1279,19 +1554,21 @@ async function confirmFormSubmit() {
 			console.warn('[AI Copilot] 操作日志留痕失败', logError);
 		}
 
-		messages.value.push({
-			id: seq++, role: 'assistant',
-			text: `${state.title}已${isUpdate ? '修改' : '提交'}，业务系统返回${id ? `单据编号 ${id}` : '操作成功'}。如需继续${isUpdate ? '修改' : '填写'}下一张，请直接告诉我。`,
-			toolCalls: [], time: nowTime(),
-		});
+		liveSubmitMsg.pending = false;
+		liveSubmitMsg.text = `${state.title}已${isUpdate ? '修改' : '提交'}，业务系统返回${id ? `单据编号 ${id}` : '操作成功'}。如需继续${isUpdate ? '修改' : '填写'}下一张，请直接告诉我。`;
 		formPreviewVisible.value = false;
 		resetFormSession();
 		scrollToBottom();
 		void loadSuggestions(true);
 	} catch (e: any) {
-		ElMessage.error(wmsErrorText(e) || '提交失败，请核对后重试');
+		const reason = customerValidationText(e, state);
+		formSubmitError.value = reason;
+		liveSubmitMsg.pending = false;
+		liveSubmitMsg.text = `系统校验没有通过，${state.title}暂未提交。\n校验提示：${reason}\n请根据提示修改上方内容后再次提交，我会继续为您校验。`;
+		scrollToBottom();
 	} finally {
 		formSubmitting.value = false;
+		scrollToBottom();
 	}
 }
 
@@ -1319,7 +1596,7 @@ async function sendMessage(preset?: string) {
 			scrollToBottom();
 		});
 		if (data?.session_id) chatSessionId.value = data.session_id;
-		aiMsg.text = data?.answer || '（AI 未返回正文，请换个问法重试）';
+		aiMsg.text = data?.answer || AI_THINKING_FALLBACK;
 		aiMsg.toolCalls = Array.isArray(data?.tool_calls)
 			? data.tool_calls.map((t: any) => ({
 					tool: String(t?.name ?? t?.result?.tool ?? t?.tool ?? 'unknown'),
@@ -1388,7 +1665,7 @@ function skuLabel(item: any): string {
 
 function humanizeAnswer(text: string, toolCalls: AiToolCall[]): string {
 	let raw = humanizeDateTime(String(text || '').trim());
-	if (!raw) return '（AI 未返回正文，请换个问法重试）';
+	if (!raw) return AI_THINKING_FALLBACK;
 
 	const looksTechnical = /工具返回结果|工具：|明细：|^\s*[{[]/.test(raw) || /[a-z][a-z0-9_]{2,}\s*[:：]/.test(raw);
 
@@ -2140,6 +2417,77 @@ function wmsErrorText(e: any): string {
 	const d = e?.response?.data;
 	if (d && typeof d === 'object') return String(d.message || d.detail || JSON.stringify(d.errors || '') || e?.message || '未知错误');
 	return String(e?.message || e || '未知错误');
+}
+
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function humanizeValidationCodes(text: string, state?: FormState | null): string {
+	const pairs: Array<[string, string]> = [];
+	for (const field of state?.fields || []) {
+		for (const [key, label] of Object.entries(field.options || {})) {
+			if (!key || /^\d+$/.test(key) || key === label) continue;
+			pairs.push([key, String(label)]);
+		}
+	}
+	pairs.sort((a, b) => b[0].length - a[0].length);
+	let out = text;
+	const seen = new Set<string>();
+	for (const [key, label] of pairs) {
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out = out.replace(new RegExp(`\\b${escapeRegExp(key)}\\b`, 'g'), label);
+	}
+	out = out
+		.replace(/「([^」]+)」不属于(.+?)可用规则，可用：([^\s。]+)/, '「$1」不适用于$2可选规则：$3')
+		.replace(/(可选规则：)([^\s。]+)/, (_m, prefix: string, list: string) => `${prefix}${list.replace(/\//g, '、')}`);
+	return out;
+}
+
+function customerValidationText(e: any, state?: FormState | null): string {
+	let text = wmsErrorText(e).trim();
+	text = text
+		.replace(/^接口调用失败\s*[:：]?/, '')
+		.replace(/^请求失败\s*[:：]?/, '')
+		.replace(/^服务器错误\s*[:：]?/, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	if (!text || text === '未知错误') {
+		return '业务系统没有通过本次提交，请检查必填项、编号是否重复以及所选对象是否符合业务规则。';
+	}
+
+	const duplicate = text.match(/Duplicate entry\s+'([^']+)'\s+for key\s+'([^']+)'/i);
+	if (duplicate) {
+		const entry = duplicate[1];
+		const key = duplicate[2];
+		if (/aisle/i.test(key) || state?.form_key === 'aisle') {
+			const withWarehouse = entry.match(/^\d+-(.+)$/);
+			const code = withWarehouse ? withWarehouse[1] : entry;
+			return `巷道编码 ${code} 在当前仓库下已经存在，请换一个巷道编码后重新提交。`;
+		}
+		const value = entry.length <= 32 ? entry : '';
+		return value
+			? `${value} 已存在，请更换编号或名称后重新提交。`
+			: '填写的编号或名称已存在，请更换后重新提交。';
+	}
+	if (/already\s+exists/i.test(text)) {
+		return '填写的编号或名称已存在，请更换后重新提交。';
+	}
+	if (/cannot be null|doesn't have a default value|is required/i.test(text)) {
+		return '还有必填信息没有填写完整，请检查表单中标有星号的项目后重新提交。';
+	}
+	if (/foreign key constraint|constraint fails/i.test(text)) {
+		return '所选关联对象不存在或已被停用，请重新选择后提交。';
+	}
+	if (/data too long/i.test(text)) {
+		return '填写内容过长，请缩短后重新提交。';
+	}
+	if (/incorrect|invalid|truncated/i.test(text)) {
+		return '填写内容格式不符合系统要求，请检查后重新提交。';
+	}
+	const finalText = text.length > 300 ? `${text.slice(0, 300)}…` : text;
+	return humanizeValidationCodes(finalText, state);
 }
 
 function showBlockedReasons(title: string, reasons: string[]) {
@@ -4586,6 +4934,29 @@ onBeforeUnmount(() => {
 	font-size: 11.5px;
 	line-height: 1.6;
 }
+.copilot__form-error {
+	margin: -4px 0 14px;
+	padding: 10px 12px;
+	border-radius: 6px;
+	background: rgba(255, 184, 77, 0.09);
+	border: 1px solid rgba(255, 184, 77, 0.32);
+	color: #ffd89a;
+	font-size: 12px;
+	line-height: 1.6;
+}
+.copilot__form-error-title {
+	font-weight: 600;
+	margin-bottom: 4px;
+}
+.copilot__form-error-text {
+	color: #ffe9c2;
+	word-break: break-word;
+}
+.copilot__form-error-hint {
+	margin-top: 4px;
+	color: rgba(255, 216, 154, 0.78);
+	font-size: 11px;
+}
 .copilot__form-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4619,6 +4990,45 @@ onBeforeUnmount(() => {
 .copilot__form-detail-input {
 	flex: 1;
 	min-width: 0;
+}
+.copilot__segment-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.copilot__segment-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.copilot__segment-index {
+	width: 18px;
+	color: #8ec8ec;
+	font-size: 12px;
+	text-align: center;
+}
+.copilot__segment-type {
+	width: 104px;
+	flex: 0 0 104px;
+}
+.copilot__segment-input {
+	flex: 1;
+	min-width: 0;
+}
+.copilot__segment-tip {
+	flex: 1;
+	color: #8fb9d4;
+	font-size: 11.5px;
+}
+.copilot__segment-ops {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+.copilot__segment-hint {
+	color: rgba(168, 206, 232, 0.72);
+	font-size: 11px;
+	line-height: 1.5;
 }
 
 @media (max-width: 1180px) {

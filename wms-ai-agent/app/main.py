@@ -629,7 +629,7 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
             if keyword:
                 adapter: Any = app.state.adapter
                 existing, load_note = entity_tools.load_existing_values(
-                    form_key, keyword, adapter.connection_kwargs, form
+                    form_key, keyword, adapter.connection_kwargs, form, request.message
                 )
                 collected.update(existing)
             else:
