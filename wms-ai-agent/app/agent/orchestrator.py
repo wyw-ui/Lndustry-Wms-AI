@@ -4,8 +4,15 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+try:
+    import yaml
+except ImportError:  # pragma: no cover
+    yaml = None
+
+from ..config import BASE_DIR
 from ..tools.registry import ToolRegistry
 from .intent_router import resolve_intent
 from .ollama_client import OllamaClient, message_content
@@ -160,46 +167,100 @@ def _extract_wave_no(question: str) -> str | None:
     return None
 
 
-# 用户问“当前物料都配置了什么”这类全量清单时，14B 会正确选出 list_records，
-# 但偶尔漏填 entity。这里按业务词补全实体，避免把可回答的问题变成追问。
-_LIST_ENTITY_PATTERNS: tuple[tuple[str, str], ...] = (
-    (r"物料.{0,12}分类|item_category", "item_category"),
-    (r"库存\s*预警|预警\s*配置|item_stock_warning", "item_stock_warning"),
-    (r"波次\s*配置|wave_strategy_config", "wave_strategy_config"),
-    (r"作业\s*策略|策略\s*配置|strategy", "strategy"),
-    (r"编码\s*规则|encoding_rule", "encoding_rule"),
-    (r"设备\s*维护|device_maintenance", "device_maintenance"),
-    (r"设备\s*档案|设备\s*列表|device", "device"),
-    (r"仓库|warehouse", "warehouse"),
-    (r"库区|zone", "zone"),
-    (r"库位|location", "location"),
-    (r"巷道|aisle", "aisle"),
-    (r"容器\s*装载|container_content", "container_content"),
-    (r"容器|container", "container"),
-    (r"批次|batch", "batch"),
-    (r"品牌|brand", "brand"),
-    (r"往来单位|供应商|merchant", "merchant"),
-    (r"入库\s*预约|inbound_reserve", "inbound_reserve"),
-    (r"入库\s*单|inbound_order", "inbound_order"),
-    (r"质检\s*单|qc_order", "qc_order"),
-    (r"上架\s*任务|putaway_task", "putaway_task"),
-    (r"出库\s*预约|outbound_reserve", "outbound_reserve"),
-    (r"出库\s*单|outbound_order", "outbound_order"),
-    (r"拣货\s*任务|pick_task", "pick_task"),
-    (r"复核\s*包装|recheck_order", "recheck_order"),
-    (r"盘点\s*单|check_order", "check_order"),
-    (r"移库\s*单|stock_transfer", "stock_transfer"),
-    (r"序列号|inventory_sn", "inventory_sn"),
-    (r"物料\s*档案|物料|item_sku", "item_sku"),
-    (r"波次|wave", "wave"),
-)
+# 全菜单清单问法兜底。14B 能正确选出 list_records，但偶尔漏填 entity/keyword；
+# 别名、歧义优先级和关键词规则统一来自 config/list_query_aliases.yaml，新增菜单不改代码。
+_LIST_ALIASES_PATH = BASE_DIR / "config" / "list_query_aliases.yaml"
+_LIST_ALIAS_CACHE: dict[str, Any] = {}
+
+
+def _load_list_query_aliases() -> dict[str, Any]:
+    """Load menu query aliases with mtime-based hot reload."""
+    try:
+        stat = _LIST_ALIASES_PATH.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return {"rules": (), "keyword_patterns": (), "aliases": {}, "keyword_strip_suffixes": ()}
+    cached = _LIST_ALIAS_CACHE.get("value")
+    if cached is not None and _LIST_ALIAS_CACHE.get("stamp") == stamp:
+        return cached
+    try:
+        data = yaml.safe_load(_LIST_ALIASES_PATH.read_text(encoding="utf-8")) if yaml else None
+    except Exception:
+        data = None
+    rules: list[tuple[str, tuple[re.Pattern[str], ...], tuple[re.Pattern[str], ...]]] = []
+    aliases: dict[str, tuple[str, ...]] = {}
+    for raw in ((data or {}).get("rules") or []):
+        if not isinstance(raw, dict):
+            continue
+        entity = str(raw.get("entity") or "").strip()
+        if not entity:
+            continue
+        patterns: list[re.Pattern[str]] = []
+        for value in raw.get("patterns") or []:
+            try:
+                patterns.append(re.compile(str(value), re.IGNORECASE))
+            except re.error:
+                continue
+        excludes: list[re.Pattern[str]] = []
+        for value in raw.get("exclude") or []:
+            try:
+                excludes.append(re.compile(str(value), re.IGNORECASE))
+            except re.error:
+                continue
+        if not patterns:
+            continue
+        rules.append((entity, tuple(patterns), tuple(excludes)))
+        aliases[entity] = tuple(
+            str(value) for value in (raw.get("patterns") or []) if str(value).strip()
+        )
+    keyword_patterns: list[re.Pattern[str]] = []
+    for value in ((data or {}).get("keyword_patterns") or []):
+        try:
+            keyword_patterns.append(re.compile(str(value), re.IGNORECASE))
+        except re.error:
+            continue
+    loaded = {
+        "rules": tuple(rules),
+        "keyword_patterns": tuple(keyword_patterns),
+        "aliases": aliases,
+        "keyword_strip_suffixes": tuple(
+            str(value) for value in ((data or {}).get("keyword_strip_suffixes") or []) if str(value).strip()
+        ),
+    }
+    _LIST_ALIAS_CACHE["stamp"] = stamp
+    _LIST_ALIAS_CACHE["value"] = loaded
+    return loaded
 
 
 def _infer_list_entity(question: str) -> str | None:
     text = str(question or "")
-    for pattern, entity in _LIST_ENTITY_PATTERNS:
-        if re.search(pattern, text, re.IGNORECASE):
+    for entity, patterns, excludes in _load_list_query_aliases()["rules"]:
+        if any(pattern.search(text) for pattern in excludes):
+            continue
+        if any(pattern.search(text) for pattern in patterns):
             return entity
+    return None
+
+
+def _extract_list_keyword(question: str, entity: str) -> str | None:
+    text = str(question or "").strip()
+    config = _load_list_query_aliases()
+    for pattern in config["keyword_patterns"]:
+        match = pattern.search(text)
+        if not match or not match.groups():
+            continue
+        punct = " ：:,，。？?！!；;"
+        value = str(match.group(1) or "").strip(punct)
+        suffixes = set(config["keyword_strip_suffixes"])
+        suffixes.update(config["aliases"].get(entity, ()))
+        for alias in sorted((item for item in suffixes if item), key=len, reverse=True):
+            if value.endswith(alias) and len(value) > len(alias):
+                value = value[: -len(alias)].strip(punct)
+                break
+        while value.endswith("的"):
+            value = value[:-1].strip(punct)
+        if value and not _is_placeholder_argument(value):
+            return value
     return None
 
 
@@ -240,6 +301,12 @@ class Orchestrator:
                     value = None
                 if value:
                     cleaned[key] = value
+            if name == "list_records":
+                entity_value = str(cleaned.get("entity") or "")
+                if entity_value and "keyword" not in cleaned:
+                    keyword = _extract_list_keyword(question, entity_value)
+                    if keyword:
+                        cleaned["keyword"] = keyword
             function["arguments"] = cleaned
 
     async def _execute(self, tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
