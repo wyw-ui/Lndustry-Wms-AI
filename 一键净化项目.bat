@@ -1,4 +1,5 @@
 @echo OFF
+chcp 65001 >nul
 setlocal enabledelayedexpansion
 
 echo 正在清理项目文件...

@@ -1,4 +1,4 @@
-# 启用UTF-8编码
+﻿# 启用UTF-8编码
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 # 获取脚本所在目录
