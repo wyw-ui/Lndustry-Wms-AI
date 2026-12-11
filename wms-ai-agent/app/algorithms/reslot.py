@@ -180,7 +180,7 @@ def suggest_reslot(
         ]
         related_count = len(related.get(sku_id, set()))
         if related_count:
-            reasons.append(f"与{related_count}个SKU同单共现，建议相邻存放")
+            reasons.append(f"与{related_count}个物料同单共现，建议相邻存放")
         if (sku.weight or Decimal("0")) > heavy_threshold:
             reasons.append("重品优先下层")
 
@@ -196,7 +196,7 @@ def suggest_reslot(
 
     warnings: list[str] = []
     if no_change_count:
-        warnings.append(f"{no_change_count} 个SKU已在最优库位，未生成无效搬移建议")
+        warnings.append(f"{no_change_count} 个物料已在最优库位，未生成无效搬移建议")
     if sample_days < 30 or len(movables) < 20:
         warnings.append(
             f"样本不足：跨度{sample_days}天 / {len(movables)}条流水，建议仅供人工复核"

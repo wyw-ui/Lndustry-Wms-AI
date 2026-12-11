@@ -108,7 +108,7 @@ def suggest_locations(
                 continue
             risks.append(f"超容积：{volume} > {location.max_volume}")
         elif volume is None:
-            risks.append("SKU 尺寸缺失，未做容积校验")
+            risks.append("物料尺寸缺失，未做容积校验")
         elif location.max_volume is not None:
             matched.append("VOLUME_FIT")
         else:

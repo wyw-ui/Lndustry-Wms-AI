@@ -11,6 +11,7 @@ import pymysql
 from pymysql.cursors import DictCursor
 
 from .config import AuditSchema, ExecutionConfig
+from .identity import identity_hash as _identity_hash
 from .state import AuditConflict, AuditNotFound, transition
 
 _JSON_FIELDS = {"input_params", "content", "execution_result", "rows_json"}
@@ -63,6 +64,53 @@ class AuditStore:
                         self.schema.ddl[logical].format(
                             table=_ident(self.schema.table(logical))
                         )
+                    )
+                # 幂等迁移：老库可能没有 identity_hash 列/索引。CREATE TABLE IF NOT EXISTS
+                # 不会修改已存在表，因此这里显式补齐，保证幂等写入在所有环境生效。
+                cursor.execute(
+                    "SELECT COUNT(*) AS n FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s AND COLUMN_NAME='identity_hash'",
+                    (self.schema.database, self.schema.table("suggestion")),
+                )
+                if not cursor.fetchone()["n"]:
+                    cursor.execute(
+                        f"ALTER TABLE {_ident(self.schema.table('suggestion'))} "
+                        "ADD COLUMN identity_hash VARCHAR(32) NULL"
+                    )
+                cursor.execute(
+                    "SELECT COUNT(*) AS n FROM information_schema.STATISTICS "
+                    "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s AND INDEX_NAME='idx_identity'",
+                    (self.schema.database, self.schema.table("suggestion")),
+                )
+                if not cursor.fetchone()["n"]:
+                    cursor.execute(
+                        f"ALTER TABLE {_ident(self.schema.table('suggestion'))} "
+                        "ADD KEY idx_identity (identity_hash, status)"
+                    )
+                # 回填/刷新历史行的身份哈希。每次启动全量重算（幂等）：
+                # 身份算法升级后旧 hash 会过期，全量重算能保证写入去重与读取去重一致。
+                table = _ident(self.schema.table("suggestion"))
+                type_col = _ident(self.schema.column("suggestion", "suggestion_type"))
+                content_col = _ident(self.schema.column("suggestion", "content"))
+                id_col = _ident(self.schema.column("suggestion", "id"))
+                hash_col = _ident(self.schema.column("suggestion", "identity_hash"))
+                cursor.execute(
+                    f"SELECT {id_col} AS id, {type_col} AS suggestion_type, {content_col} AS content "
+                    f"FROM {table}"
+                )
+                for row in cursor.fetchall():
+                    try:
+                        content = row["content"]
+                        if isinstance(content, str):
+                            content = json.loads(content)
+                        digest = _identity_hash(
+                            str(row["suggestion_type"] or ""), content
+                        )
+                    except (TypeError, ValueError):
+                        digest = ""
+                    cursor.execute(
+                        f"UPDATE {table} SET {hash_col}=%s WHERE {id_col}=%s",
+                        (digest, row["id"]),
                     )
         finally:
             connection.close()
@@ -143,7 +191,51 @@ class AuditStore:
         finally:
             connection.close()
 
-    
+    def list_deduped(
+        self,
+        status: str | None,
+        suggestion_type: str | None,
+        limit: int,
+    ) -> list[dict]:
+        """按业务身份全局去重：同一 identity_hash 只返回 id 最大（最新）的一条。
+
+        与状态无关——已驳回/已执行的旧快照不再重复展示，但数据库记录与审计日志
+        全部保留。SQL 层面完成去重，避免 API 分页取不到最新记录。
+        """
+        table = _ident(self.schema.table("suggestion"))
+        id_col = _ident(self.schema.column("suggestion", "id"))
+        hash_col = _ident(self.schema.column("suggestion", "identity_hash"))
+        type_col = _ident(self.schema.column("suggestion", "suggestion_type"))
+        status_col = _ident(self.schema.column("suggestion", "status"))
+        # 每个身份取最大 id；hash 为空的历史行用自身 id 作为独立身份（不互相合并）。
+        sql = (
+            f"SELECT * FROM {table} WHERE {id_col} IN ("
+            f"  SELECT MAX({id_col}) FROM {table} WHERE 1=1"
+        )
+        params: list[Any] = []
+        if status:
+            sql += f" AND {status_col}=%s"
+            params.append(status)
+        if suggestion_type:
+            sql += f" AND {type_col}=%s"
+            params.append(suggestion_type)
+        sql += (
+            f"  GROUP BY CASE WHEN {hash_col} IS NULL OR {hash_col}='' "
+            f"THEN CONCAT('id:', {id_col}) ELSE {hash_col} END"
+            f") ORDER BY {id_col} DESC LIMIT %s"
+        )
+        params.append(int(limit))
+        connection = pymysql.connect(**self._root_kwargs(self.schema.database))
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(sql, params)
+                return [
+                    self._to_logical("suggestion", row) or {}
+                    for row in cursor.fetchall()
+                ]
+        finally:
+            connection.close()
+
     def create(
         self,
         suggestion_type: str,
@@ -157,34 +249,79 @@ class AuditStore:
         try:
             with connection.cursor() as cursor:
                 now = datetime.now()
+                digest = _identity_hash(suggestion_type, content)
+                table = _ident(self.schema.table("suggestion"))
+                id_col = _ident(self.schema.column("suggestion", "id"))
+                status_col = _ident(self.schema.column("suggestion", "status"))
+                hash_col = _ident(self.schema.column("suggestion", "identity_hash"))
+                content_col = _ident(self.schema.column("suggestion", "content"))
+                params_col = _ident(self.schema.column("suggestion", "input_params"))
+                created_col = _ident(self.schema.column("suggestion", "created_at"))
+                updated_col = _ident(self.schema.column("suggestion", "updated_at"))
+                # 幂等：同一业务对象的待处理建议已存在时刷新它，不新增。
+                # 只合并 pending —— 已审批/执行/驳回的是历史决策，必须保留。
                 cursor.execute(
-                    f"INSERT INTO {_ident(self.schema.table('suggestion'))} ("
-                    f"{self._columns('suggestion', 'suggestion_type', 'adapter', 'agent_mode', 'input_params', 'content', 'status', 'created_at', 'execution_mode', 'updated_at')}"
-                    ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (
-                        suggestion_type,
-                        adapter,
-                        agent_mode,
-                        _dump(dict(input_params)),
-                        _dump(dict(content)),
-                        "pending",
-                        now,
-                        execution_mode,
-                        now,
-                    ),
+                    f"SELECT {id_col} AS id FROM {table} "
+                    f"WHERE {hash_col}=%s AND {status_col}='pending' "
+                    f"ORDER BY {id_col} DESC LIMIT 1",
+                    (digest,),
                 )
-                suggestion_id = int(cursor.lastrowid)
-                self._log(
-                    cursor,
-                    suggestion_id,
-                    "create",
-                    "ai",
-                    {
-                        "suggestion_type": suggestion_type,
-                        "status": "pending",
-                        "execution_mode": execution_mode,
-                    },
-                )
+                existing = cursor.fetchone()
+                if existing:
+                    suggestion_id = int(existing["id"])
+                    cursor.execute(
+                        f"UPDATE {table} SET {content_col}=%s, {params_col}=%s, "
+                        f"{created_col}=%s, {updated_col}=%s WHERE {id_col}=%s",
+                        (
+                            _dump(dict(content)),
+                            _dump(dict(input_params)),
+                            now,
+                            now,
+                            suggestion_id,
+                        ),
+                    )
+                    self._log(
+                        cursor,
+                        suggestion_id,
+                        "refresh",
+                        "ai",
+                        {
+                            "suggestion_type": suggestion_type,
+                            "identity_hash": digest,
+                            "status": "pending",
+                        },
+                    )
+                else:
+                    cursor.execute(
+                        f"INSERT INTO {table} ("
+                        f"{self._columns('suggestion', 'suggestion_type', 'adapter', 'agent_mode', 'input_params', 'content', 'status', 'created_at', 'execution_mode', 'updated_at', 'identity_hash')}"
+                        ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (
+                            suggestion_type,
+                            adapter,
+                            agent_mode,
+                            _dump(dict(input_params)),
+                            _dump(dict(content)),
+                            "pending",
+                            now,
+                            execution_mode,
+                            now,
+                            digest,
+                        ),
+                    )
+                    suggestion_id = int(cursor.lastrowid)
+                    self._log(
+                        cursor,
+                        suggestion_id,
+                        "create",
+                        "ai",
+                        {
+                            "suggestion_type": suggestion_type,
+                            "status": "pending",
+                            "execution_mode": execution_mode,
+                            "identity_hash": digest,
+                        },
+                    )
             connection.commit()
             return self.get(suggestion_id) or {}
         except Exception:

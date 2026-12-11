@@ -150,7 +150,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     requires_confirmation=True,
                     as_of=as_of.isoformat(),
                     source_inventory_limit=200,
-                    basis="需求预测 + 可用库存 + 同SKU在途入库 + 预警阈值",
+                    basis="需求预测 + 可用库存 + 同物料在途入库 + 预警阈值",
                     reason_code=reason_code(
                         len(result), no_data=not movements, all_zero=all_zero
                     ),
@@ -191,7 +191,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     requires_confirmation=True,
                     as_of=as_of.isoformat(),
                     source_inventory_limit=200,
-                    basis="库存快照 + 同SKU在途入库 + 未带SKU任务提示",
+                    basis="库存快照 + 同物料在途入库 + 未带物料任务提示",
                     reason_code=reason_code(len(result), no_data=not movements),
                 ),
             ).model_dump()

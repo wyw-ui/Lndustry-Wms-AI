@@ -27,6 +27,11 @@ def _dec(value: Any) -> Decimal:
     return Decimal(str(value))
 
 
+def _dict_key(value: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    """Stable identity for a finding, independent of dict insertion order."""
+    return tuple(sorted((str(key), str(item)) for key, item in value.items()))
+
+
 def _is_outbound(movement: StockMovement) -> bool:
     return movement.movement_type == "SALES_OUT" or (
         movement.direction in {2, -1} and abs(movement.quantity) > 0
@@ -489,12 +494,12 @@ def suggest_transfer(
                 "lead_time_days": lead_time_days,
                 "reason": f"{source_warehouse} 可用 {source_qty.quantize(Decimal('0.01'))}，富余 {source_surplus.quantize(Decimal('0.01'))}；"
                 f"{target_warehouse} 可用 {target_qty.quantize(Decimal('0.01'))}，原始缺口 {(-target_surplus).quantize(Decimal('0.01'))}，"
-                f"同 SKU 在途入库 {counted_target_transit.quantize(Decimal('0.01'))}，实际缺口 {target_gap.quantize(Decimal('0.01'))}；"
+                f"同物料在途入库 {counted_target_transit.quantize(Decimal('0.01'))}，实际缺口 {target_gap.quantize(Decimal('0.01'))}；"
                 f"需求口径 max(日均{daily}×提前期{lead_time_days}天, 安全库存{min_stock})={required.quantize(Decimal('0.01'))}，"
                 f"建议调拨 {qty.quantize(Decimal('0.01'))}",
                 "in_transit_basis": (
-                    f"同 SKU 在途入库已扣减 {counted_target_transit.quantize(Decimal('0.01'))}，"
-                    f"预计到货 {transit_arrival} 天；未带 SKU 的未完成任务仅提示：{', '.join(related_tasks) or '无'}"
+                    f"同物料在途入库已扣减 {counted_target_transit.quantize(Decimal('0.01'))}，"
+                    f"预计到货 {transit_arrival} 天；未带物料信息的未完成任务仅提示：{', '.join(related_tasks) or '无'}"
                 ),
             }
         )
@@ -656,7 +661,17 @@ def detect_anomalies(
                     "clue": f"任务状态 {task.status}，执行人 {task.executor_name or '未分配'}",
                 }
             )
-    return findings[:50]
+    # 同一盘点单/任务在多张明细行上重复出现时，业务上只需要一条异常记录。
+    # 这里按稳定业务字段去重，避免详情里出现几十条“看起来一样”的数据。
+    unique_findings: list[dict[str, Any]] = []
+    seen_findings: set[tuple[tuple[str, str], ...]] = set()
+    for finding in findings:
+        key = _dict_key(finding)
+        if key in seen_findings:
+            continue
+        seen_findings.add(key)
+        unique_findings.append(finding)
+    return unique_findings[:50]
 
 
 def predict_fulfillment_risk(

@@ -138,9 +138,9 @@ def _hard_metrics(orders: list[OutboundOrder]) -> tuple[bool, bool, list[str]]:
     has_weight = any(_metrics(o)[4] for o in orders)
     warnings: list[str] = []
     if not has_volume:
-        warnings.append("容量数据缺失：SKU 长宽高未维护，未做体积硬校验")
+        warnings.append("容量数据缺失：物料长宽高未维护，未做体积硬校验")
     if not has_weight:
-        warnings.append("容量数据缺失：SKU 重量未维护，未做重量硬校验")
+        warnings.append("容量数据缺失：物料重量未维护，未做重量硬校验")
     return has_volume, has_weight, warnings
 
 

@@ -85,6 +85,35 @@ const VALUE_LABELS: Record<string, string> = {
 	PRIORITY_AND_PLAN_TIME: '按优先级与计划时间',
 	FIFO: '先进先出',
 	FEFO: '先到期先出',
+	WEIGHT_FIT: '承重适配',
+	VOLUME_FIT: '容积适配',
+	WEIGHT: '承重优先',
+	VOLUME: '容积优先',
+	CATEGORY: '品类优先',
+	NEAREST: '距离最近',
+	LOCATION_NEAREST: '就近库位',
+	CATEGORY_AFFINITY: '同类物料聚集',
+	AFFINITY_RULE: '关联物料聚集',
+	COI: '周转率优先',
+	PICK_PALLET_FIRST: '整托优先拣选',
+	PALLET_FIRST: '整托优先',
+	PUTAWAY_EMPTY: '空库位优先上架',
+	EMPTY_LOCATION: '空库位优先',
+	SKU: '物料', sku: '物料',
+	SAVINGS: '节约法分组',
+	SEED: '种子分批',
+	SEED_AND_SHIFT_LOCAL_SEARCH: '种子分批加邻域优化',
+	CLARKE_WRIGHT_SAVINGS: '克拉克赖特节约法',
+	S_SHAPE: 'S形路径',
+	RETURN: '往返路径',
+	PRIORITY: '优先级优先',
+	SALES_OUT: '销售出库',
+	AVAILABLE: '可用',
+	ENABLED: '启用',
+	DISABLED: '停用',
+	LOCKED: '锁定',
+	BLOCKED: '冻结',
+	UNKNOWN: '未知',
 	HIGH: '高', MEDIUM: '中', LOW: '低',
 	high: '高', medium: '中', low: '低',
 	query_inventory: '库存查询', inventory_summary: '库存汇总',
@@ -107,7 +136,7 @@ const METHOD_TECH_RE = /(移动平均|平滑趋势|分母|钳制|early\+|TSP|gre
 export function valueText(v: any): string {
 	const s = String(v ?? '').trim();
 	if (VALUE_LABELS[s]) return VALUE_LABELS[s];
-	if (METHOD_TECH_RE.test(s)) return '依据历史趋势估算，仅供参考';
+	if (METHOD_TECH_RE.test(s)) return '依据历史趋势估算，需人工确认';
 	return s;
 }
 
@@ -133,7 +162,9 @@ export function humanizeFreeText(text: string, warehouseNames: Record<string, st
 		out = out.replace(new RegExp(`(?<![A-Za-z0-9_])${code}(?![A-Za-z0-9_])`, 'g'), name);
 	}
 	out = out.replace(/(?<![A-Za-z0-9_])(location_unavailable|location_available|no_location)\s*[:：]\s*/gi, '');
-	out = out.replace(/[^，。；\n]*?(?:移动平均|平滑趋势|分母\s*early|钳制\s*\[|TSP\s*greedy|欧氏距离|行列坐标)[^，。；\n]*/gi, '依据历史趋势估算');
+	out = out.replace(/[^，。；\n]*?(?:移动平均|平滑趋势|分母\s*early|钳制\s*\[|TSP\s*greedy|欧氏距离|行列坐标)[^，。；\n]*/gi, '依据历史趋势估算，需人工确认');
+	// 后端已中文化的文案里可能已含该短语，替换后去掉紧邻重复，避免"…需人工确认，依据历史趋势估算，需人工确认…"。
+	out = out.replace(/(依据历史趋势估算，需人工确认)[，,\s]*(依据历史趋势估算，需人工确认)+/g, '$1');
 	const keys = Object.keys(VALUE_LABELS).sort((a, b) => b.length - a.length);
 	for (const k of keys) {
 		out = out.replace(
@@ -159,7 +190,7 @@ export function displayValue(v: any): string {
 					.filter((s) => !s.endsWith('：—'));
 				return inner.join('，');
 			}
-			return valueText(x);
+			return typeof x === 'string' ? humanizeFreeText(x) : valueText(x);
 		}).filter(Boolean);
 		return parts.length ? parts.join('、') : '无';
 	}
@@ -171,5 +202,6 @@ export function displayValue(v: any): string {
 			.filter((s) => !s.endsWith('：—'));
 		return parts.length ? parts.join('，') : '—';
 	}
+	if (typeof v === 'string') return humanizeFreeText(v);
 	return valueText(v);
 }

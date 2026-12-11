@@ -82,7 +82,7 @@ _DEFAULT_PARAMS: dict[str, Any] = {
     "fulfillment": {"cancel_statuses": [7, 8], "abnormal_statuses": [5, 6]},
 }
 
-ALGORITHM_VERSION = "2026-12-11.7"
+ALGORITHM_VERSION = "2026-12-11.8"
 
 
 def decision_time() -> datetime:

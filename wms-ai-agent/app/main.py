@@ -24,6 +24,7 @@ from .agent.orchestrator import Orchestrator
 from .agent import form_filler
 from .audit.config import load_audit_schema, load_execution_config
 from .audit.executor import build_executor
+from .audit.identity import identity_hash as _suggestion_identity_hash
 from .audit.state import AuditConflict, AuditNotFound
 from .audit.staleness import StalenessSweeper, SweepConfig
 from .audit.store import AuditStore
@@ -378,13 +379,6 @@ def _split_suggestion_content(suggestion_type: str, content: dict[str, Any]) -> 
     return split or [content]
 
 
-def _suggestion_fingerprint(suggestion_type: str, content: Any) -> str:
-    return json.dumps(
-        {"type": suggestion_type, "content": content},
-        sort_keys=True, ensure_ascii=False, default=str,
-    )
-
-
 async def _record_suggestion_calls(
     result: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], str | None]:
@@ -399,7 +393,9 @@ async def _record_suggestion_calls(
     except Exception:
         history = []
     seen = {
-        _suggestion_fingerprint(str(row.get("suggestion_type") or ""), row.get("content"))
+        str(row.get("identity_hash") or _suggestion_identity_hash(
+            str(row.get("suggestion_type") or ""), row.get("content")
+        ))
         for row in history
     }
     adapter = app.state.adapter.config.name
@@ -418,7 +414,7 @@ async def _record_suggestion_calls(
         for content_item in _split_suggestion_content(name, tool_result):
             if not _suggestion_actionable(name, content_item):
                 continue
-            fingerprint = _suggestion_fingerprint(name, content_item)
+            fingerprint = _suggestion_identity_hash(name, content_item)
             if fingerprint in seen:
                 continue
             seen.add(fingerprint)
@@ -879,7 +875,11 @@ async def list_suggestions(
     _audit_guard()
     fetch_limit = min(max(int(limit) * 6, 100), 500)
     try:
-        raw = await asyncio.to_thread(app.state.store.list, status, fetch_limit)
+        # 数据源头按业务身份全局去重（跨天/跨状态同身份只返回最新一条），
+        # 不再依赖前端或 Python 层兜底——避免 limit 截断导致旧快照占满名额。
+        raw = await asyncio.to_thread(
+            app.state.store.list_deduped, status, suggestion_type, fetch_limit
+        )
     except Exception as exc:
         raise _audit_http_error(exc) from exc
     items: list[dict[str, Any]] = []
@@ -890,7 +890,12 @@ async def list_suggestions(
             continue
         if not _suggestion_actionable(row_type, row.get("content")):
             continue
-        fingerprint = _suggestion_fingerprint(row_type, row.get("content"))
+        # 用业务身份去重（与写入层同一算法）：同一业务对象只返回最新一条。
+        # 优先用已落库的 identity_hash，老数据缺失时按内容实时计算。
+        fingerprint = str(
+            row.get("identity_hash")
+            or _suggestion_identity_hash(row_type, row.get("content"))
+        )
         if fingerprint in seen:
             continue
         seen.add(fingerprint)

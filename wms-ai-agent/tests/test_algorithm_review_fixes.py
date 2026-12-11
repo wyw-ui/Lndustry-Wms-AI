@@ -847,6 +847,20 @@ check("13n 波次跳过清单按订单与原因去重",
       len(dup_keys) == len(set(dup_keys)) and len(dup_keys) >= 2,
       f"skipped={skipped_dup}")
 
+dup_checks = [
+    CheckResult(
+        id=9701 + i, order_no="CHK-DUP-1", sku_id=97, sku_code="DUP-SKU",
+        location_code="1-1-1-1", book_qty=Decimal("0"), real_qty=None,
+        item_count=6, input_count=0,
+    )
+    for i in range(5)
+]
+dup_anomalies = detect_anomalies([], dup_checks, [])
+missing_rows = [row for row in dup_anomalies if row["type"] == "盘点录入缺失"]
+check("13o 异常检测按业务字段去重，避免详情重复数据",
+      len(missing_rows) == 1 and missing_rows[0]["doc_no"] == "CHK-DUP-1",
+      f"missing_rows={missing_rows}")
+
 def test_algorithm_review_fixes() -> None:
     """让完整 pytest 也执行本脚本的 65 项断言，避免算法回归只在独立脚本里跑。"""
     assert FAIL == 0, (

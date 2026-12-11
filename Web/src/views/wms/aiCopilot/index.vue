@@ -182,31 +182,40 @@
 			</aside>
 		</div>
 
-		<!-- 建议中心：按类型聚合，点类型卡先列出同类全部记录，再点单条看完整详情 -->
-		<el-dialog v-model="groupVisible" :title="`${groupTitle} · ${groupRows.length} 条`" width="900px" append-to-body class="copilot__group-dialog" modal-class="copilot__dialog-mask" destroy-on-close>
+		<!-- 建议中心：同类记录用原来的表格窗体展示，同物料跨仓库明确显示仓库 -->
+		<el-dialog v-model="groupVisible" :title="`${groupTitle} · ${groupRows.length} 条`" width="1100px" append-to-body class="copilot__group-dialog" modal-class="copilot__dialog-mask" destroy-on-close>
 			<template #header>
 				<div class="copilot__dialog-head">
 					<div class="copilot__dialog-mark">≡</div>
 					<div class="copilot__dialog-heading">
 						<div class="copilot__dialog-title">{{ groupTitle }}</div>
-						<div class="copilot__dialog-sub">同类建议共 {{ groupRows.length }} 条 · 点击任意一条查看详情与审批留痕</div>
+						<div class="copilot__dialog-sub">同类建议共 {{ groupRows.length }} 条 · 同一物料跨仓库会分别显示仓库 · 点击任意一条查看详情与审批留痕</div>
 					</div>
 				</div>
 			</template>
 			<el-table :data="groupRows" border size="small" max-height="520" @row-click="openSuggestionDetail">
-				<el-table-column prop="id" label="编号" width="100" align="center" />
-				<el-table-column label="状态" width="100" align="center">
+				<el-table-column label="业务对象" min-width="240" show-overflow-tooltip>
+					<template #default="scope">{{ suggestionBusinessTitle(scope.row) }}</template>
+				</el-table-column>
+				<el-table-column label="编号" width="90" align="center">
+					<template #default="scope">#{{ scope.row.id }}</template>
+				</el-table-column>
+				<el-table-column label="状态" width="90" align="center">
 					<template #default="scope"><span class="copilot__status" :data-status="scope.row.status">{{ statusLabel(scope.row.status) }}</span></template>
 				</el-table-column>
-				<el-table-column label="摘要" min-width="300" show-overflow-tooltip>
+				<el-table-column label="摘要" min-width="280" show-overflow-tooltip>
 					<template #default="scope">{{ summaryOf(scope.row) }}</template>
 				</el-table-column>
-				<el-table-column label="生成时间" width="170" align="center">
+				<el-table-column label="生成时间" width="160" align="center" show-overflow-tooltip>
 					<template #default="scope">{{ formatTime(scope.row.created_at) }}</template>
 				</el-table-column>
-				<el-table-column label="操作" width="100" fixed="right" align="center">
+				<el-table-column label="操作" width="180" fixed="right" align="center">
 					<template #default="scope">
-						<el-button link type="primary" @click.stop="openSuggestionDetail(scope.row)">查看详情</el-button>
+						<span class="copilot__ops-buttons">
+							<el-button v-if="scope.row.status === 'pending'" link type="primary" :loading="busyIds.includes(scope.row.id)" @click.stop="approve(scope.row)">批准</el-button>
+							<el-button v-if="scope.row.status === 'pending'" link type="danger" @click.stop="reject(scope.row)">驳回</el-button>
+							<el-button link type="primary" @click.stop="openSuggestionDetail(scope.row)">详情</el-button>
+						</span>
 					</template>
 				</el-table-column>
 			</el-table>
@@ -879,9 +888,210 @@ const typeFilter = ref('');
 const groupVisible = ref(false);
 const groupRows = ref<AiSuggestion[]>([]);
 const groupTitle = ref('');
+
+// 所有建议类型共用的身份显示：把能区分两行的字段全部写出来。
+// 单据号/订单号/波次/任务号/盘点单/移库单 + 物料/设备/仓库 + 调拨方向。
+const DISPLAY_KEY_LABELS: Record<string, string> = {
+	doc_no: '单号', order_no: '订单号', wave_no: '波次号', task_no: '任务号',
+	check_no: '盘点单号', biz_no: '业务单号', external_no: '外部单号',
+	'单号': '单号', '订单号': '订单号', '波次号': '波次号', '业务单号': '业务单号', '单据编号': '单据编号',
+	'出库单号': '出库单号', '入库单号': '入库单号', '移库单号': '移库单号', '盘点单号': '盘点单号', '任务号': '任务号',
+	movement_order_id: '移库单号', check_order_id: '盘点单号', task_id: '任务号', pick_task_id: '拣货任务号',
+};
+const MATERIAL_KEYS = ['物料', '物料名称', 'sku_name', 'sku_code', '物料编码'];
+const DEVICE_KEYS = ['设备名称', '设备', 'device_name', 'device_code', '设备编码'];
+const WAREHOUSE_KEYS = ['仓库名称', '仓库', 'warehouse_name', 'warehouse_code', '仓库编码'];
+function firstIdentityValue(record: any, keys: string[]): string {
+	for (const key of keys) {
+		const value = record?.[key];
+		if (value !== undefined && value !== null && String(value).trim()) return String(value).trim();
+	}
+	return '';
+}
+function suggestionBusinessTitle(row: AiSuggestion): string {
+	const parsed = parseContent((row as any).content ?? (row as any).content_json);
+	const findRec = (node: any, d = 0): any => {
+		if (d > 4 || !node || typeof node !== 'object' || Array.isArray(node)) return null;
+		for (const k of ['data', 'suggestions', 'rows']) {
+			const v = node[k];
+			if (Array.isArray(v) && v.length && v[0] && typeof v[0] === 'object') return v[0];
+			if (v && typeof v === 'object' && !Array.isArray(v)) {
+				const nested = findRec(v, d + 1);
+				if (nested) return nested;
+			}
+		}
+		return null;
+	};
+	const first = findRec(parsed) || {};
+	const parts: string[] = [];
+	const seen = new Set<string>();
+	const add = (label: string, value: string): void => {
+		if (!value || seen.has(value)) return;
+		seen.add(value);
+		parts.push(`${label} ${value}`);
+	};
+	for (const key of Object.keys(DISPLAY_KEY_LABELS)) add(DISPLAY_KEY_LABELS[key], String(first[key] ?? '').trim());
+	add('物料', firstIdentityValue(first, MATERIAL_KEYS));
+	add('设备', firstIdentityValue(first, DEVICE_KEYS));
+	const source = String(first.source_warehouse ?? '').trim();
+	const target = String(first.target_warehouse ?? '').trim();
+	if (source || target) add('调拨', `${source || '—'}→${target || '—'}`);
+	else add('仓库', firstIdentityValue(first, WAREHOUSE_KEYS));
+	return parts.length ? parts.slice(0, 4).join(' · ') : `建议 #${row.id}`;
+}
+
 const detailVisible = ref(false);
 const detailRow = ref<AiSuggestion | null>(null);
 const detailTitle = computed(() => (detailRow.value ? `建议详情 · #${detailRow.value.id} ${typeLabel(detailRow.value.suggestion_type)}` : '建议详情'));
+
+// 同一批业务数据反复问答会生成多条只有时间戳/元信息不同的建议。
+// 列表层按稳定业务指纹去重，保留最新一条，避免“点开详情全是重复数据”。
+const SUGGESTION_VOLATILE_KEYS = new Set([
+	'as_of', 'created_at', 'updated_at', 'timestamp', 'generated_at',
+	'algorithm_version', 'params_hash', 'param_fingerprint', 'trace_id', 'run_id',
+]);
+function stableSuggestionValue(value: any, depth = 0): any {
+	if (depth > 8) return '[deep]';
+	if (Array.isArray(value)) return value.slice(0, 20).map((v) => stableSuggestionValue(v, depth + 1));
+	if (!value || typeof value !== 'object') return value;
+	const out: Record<string, any> = {};
+	for (const key of Object.keys(value).sort()) {
+		if (SUGGESTION_VOLATILE_KEYS.has(key)) continue;
+		if (key === 'meta') continue;
+		out[key] = stableSuggestionValue(value[key], depth + 1);
+	}
+	return out;
+}
+function suggestionSignature(row: AiSuggestion): string {
+	const parsed = parseContent(row?.content);
+	return JSON.stringify({
+		type: String(row?.suggestion_type || ''),
+		content: stableSuggestionValue(parsed),
+	});
+}
+// 业务身份签名：同一类建议里，代表同一业务对象的多次快照视为同一条。
+// 关键原则：身份只取“业务主体”（物料/设备/单据），绝不取库位/策略/理由等算法输出字段。
+// 后台推荐接口的明细用中文字段（物料/设备名称），本地算法用英文字段，二者都要识别。
+const IDENTITY_DOC_KEYS = [
+	'doc_no', 'order_no', 'wave_no', 'task_no', 'check_no', 'biz_no', 'external_no',
+	'单号', '订单号', '波次号', '业务单号', '单据编号',
+];
+function suggestionIdentity(row: AiSuggestion): string {
+	const parsed = parseContent(row?.content);
+	// 与后端 identity.py 一致：递归下钻包装层，取内层真实业务记录。
+	// 货位优化等工具会嵌套两层 {ok,tool,data:{data:[...]}}，直接取外层 data 会拿不到物料。
+	const findFirstRecord = (node: any, depth = 0): any => {
+		if (depth > 4 || !node || typeof node !== 'object' || Array.isArray(node)) return null;
+		for (const key of ['data', 'suggestions', 'rows']) {
+			const arr = node[key];
+			if (Array.isArray(arr) && arr.length && arr[0] && typeof arr[0] === 'object') return arr[0];
+			if (arr && typeof arr === 'object' && !Array.isArray(arr)) {
+				const nested = findFirstRecord(arr, depth + 1);
+				if (nested) return nested;
+			}
+		}
+		const hasSubject = IDENTITY_DOC_KEYS.some((k) => node[k] !== undefined && node[k] !== null && String(node[k]).trim())
+			|| [['物料', '物料名称', 'sku_name', 'sku_code', '物料编码'], ['设备名称', '设备', 'device_name', 'device_code']]
+				.some((grp) => grp.some((k) => node[k] !== undefined && node[k] !== null && String(node[k]).trim()));
+		return hasSubject ? node : null;
+	};
+	const first = findFirstRecord(parsed);
+	const identity: Record<string, any> = {};
+	if (first) {
+		const val = (key: string): string => {
+			const v = first[key];
+			return v !== undefined && v !== null ? String(v).trim() : '';
+		};
+		// 单据号优先：同一物料不同单据属于不同业务，不合并。
+		for (const key of IDENTITY_DOC_KEYS) {
+			const v = val(key);
+			if (v) identity[key] = v;
+		}
+		// 业务主体归一化：中文名称优先于编码/数字 ID。
+		// 后台推荐同一物料的多次快照，字段完整度不同（有的带 sku_id，有的只有“物料”），
+		// 若把编码和名称都写进身份会导致同一对象身份漂移，因此每组只保留一个规范值。
+		// 仓库参与身份：同物料不同仓库保留多行，并在卡片标题中显示仓库。
+		const SUBJECT_GROUPS: Array<[string, string[]]> = [
+			['物料', ['物料', '物料名称', 'sku_name', 'sku_code', '物料编码']],
+			['设备', ['设备名称', '设备', 'device_name', 'device_code', '设备编码']],
+			['仓库', ['仓库名称', '仓库', 'warehouse_name', 'warehouse_code', '仓库编码']],
+			['类型', ['type', '类型']],
+		];
+		for (const [canon, candidates] of SUBJECT_GROUPS) {
+			for (const key of candidates) {
+				const v = val(key);
+				if (v) { identity[canon] = v; break; }
+			}
+		}
+	}
+	return JSON.stringify({
+		type: String(row?.suggestion_type || ''),
+		identity,
+		// 无业务身份时退回完整内容指纹，避免把不同内容误合并
+		fallback: Object.keys(identity).length ? null : stableSuggestionValue(parsed),
+	});
+}
+function rowTime(row: AiSuggestion): number {
+	const t = Date.parse(String((row as any)?.created_at || (row as any)?.updated_at || ''));
+	return Number.isFinite(t) ? t : 0;
+}
+function dedupeSuggestions(rows: AiSuggestion[]): AiSuggestion[] {
+	// 先按业务身份分组，每组只保留 id 最大（最新）的一条。
+	const byIdentity = new Map<string, AiSuggestion>();
+	for (const row of rows || []) {
+		const sig = suggestionIdentity(row);
+		const prev = byIdentity.get(sig);
+		if (!prev || row.id > prev.id || (row.id === prev.id && rowTime(row) > rowTime(prev))) {
+			byIdentity.set(sig, row);
+		}
+	}
+	// 再用完整内容指纹兜底，去掉身份不同但内容完全一致的情况。
+	const seen = new Set<string>();
+	const kept: AiSuggestion[] = [];
+	for (const row of Array.from(byIdentity.values()).sort((a, b) => b.id - a.id)) {
+		const sig = suggestionSignature(row);
+		if (seen.has(sig)) continue;
+		seen.add(sig);
+		kept.push(row);
+	}
+	return kept;
+}
+
+// 历史建议里已经存了重复明细，展示时再做一次稳定去重，避免旧数据继续“刷屏”。
+function stableDisplayValue(value: any, depth = 0): any {
+	if (depth > 8) return '[deep]';
+	if (Array.isArray(value)) return value.map((v) => stableDisplayValue(v, depth + 1));
+	if (!value || typeof value !== 'object') return value;
+	const out: Record<string, any> = {};
+	for (const key of Object.keys(value).sort()) {
+		if (SUGGESTION_VOLATILE_KEYS.has(key)) continue;
+		if (key === 'meta') continue;
+		out[key] = stableDisplayValue(value[key], depth + 1);
+	}
+	return out;
+}
+function dedupeDisplayValue(value: any, depth = 0): any {
+	if (depth > 8) return value;
+	if (Array.isArray(value)) {
+		const seen = new Set<string>();
+		const out: any[] = [];
+		for (const item of value) {
+			const normalized = dedupeDisplayValue(item, depth + 1);
+			const sig = JSON.stringify(stableDisplayValue(normalized));
+			if (seen.has(sig)) continue;
+			seen.add(sig);
+			out.push(normalized);
+		}
+		return out;
+	}
+	if (value && typeof value === 'object') {
+		const out: Record<string, any> = {};
+		for (const key of Object.keys(value)) out[key] = dedupeDisplayValue(value[key], depth + 1);
+		return out;
+	}
+	return value;
+}
+
 const suggestionGroups = computed(() => {
 	const map = new Map<string, AiSuggestion[]>();
 	for (const row of suggestions.value || []) {
@@ -1074,7 +1284,7 @@ async function loadSuggestions(silent = false) {
 			...(typeFilter.value ? { suggestion_type: typeFilter.value } : {}),
 		});
 		const items = (res.data as any)?.items;
-		suggestions.value = Array.isArray(items) ? items : [];
+		suggestions.value = dedupeSuggestions(Array.isArray(items) ? (items as AiSuggestion[]) : []);
 		suggestions.value.forEach((s) => {
 			if (issueWaveMap[s.id] === undefined) issueWaveMap[s.id] = true;
 		});
@@ -2278,8 +2488,8 @@ function parseContent(c: any): any {
 }
 
 
-function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] } {
-	const parsed = parseContent(content);
+function humanizeContent(content: any, preferredGroupKeys?: string[]): { rows: HumanRow[]; warnings: string[] } {
+	const parsed = dedupeDisplayValue(parseContent(content));
 	const rows: HumanRow[] = [];
 	const warnings: string[] = [];
 	if (parsed === null) return { rows, warnings };
@@ -2302,6 +2512,8 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 	});
 
 	const seen = new Set<string>();
+	// 分组展示时每组单独去重：同一候选库位内部不重复，组之间仍保留完整字段。
+	let activeSeen = seen;
 	const FIELD_VALUE_MAPS: Record<string, Record<string, string>> = {
 		maintenance_type: { '1': '保养', '2': '维修', '3': '点检', '4': '校准' },
 	};
@@ -2316,8 +2528,8 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 		const value = displayValue(normalized);
 		if (value === '—' || value === '无') return;
 		const sig = `${label}=${value}`;
-		if (seen.has(sig)) return;
-		seen.add(sig);
+		if (activeSeen.has(sig)) return;
+		activeSeen.add(sig);
 		rows.push({ label, value });
 	};
 
@@ -2334,15 +2546,25 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 
 
 	const groupHeadersSeen = new Set<string>();
-	const groupOf = (item: any): { key: string; value: string } | null => {
-		if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-		for (const key of ['device_name', 'device_code', 'order_no', 'doc_no', 'sku_code', 'sku_name', 'location_code', 'warehouse_name', 'warehouse_code', 'name', 'code']) {
-			const raw = item[key];
-			if (raw !== undefined && raw !== null && String(raw).trim()) {
-				return { key, value: String(raw).trim() };
-			}
+	// 每条业务记录生成一个有辨识度的标题；调用方可指定优先分组键（如库位建议按库位编码）。
+	const TITLE_KEYS = [
+		...(preferredGroupKeys || []),
+		'type', 'device_name', 'device_code', 'wave_no', 'wave_index',
+		'order_no', 'doc_no', 'sku_code', 'sku_name', 'location_code',
+		'warehouse_name', 'name', 'code', 'biz_no',
+	];
+	const groupTitle = (item: any, index: number): { text: string; keys: Set<string> } => {
+		const parts: string[] = [];
+		const used = new Set<string>();
+		for (const key of TITLE_KEYS) {
+			if (used.has(key)) continue;
+			const raw = item?.[key];
+			if (raw === undefined || raw === null || String(raw).trim() === '') continue;
+			parts.push(`${labelOf(key)}：${displayValue(raw)}`);
+			used.add(key);
+			if (parts.length >= 3) break;
 		}
-		return null;
+		return { text: parts.length ? parts.join(' · ') : `第 ${index + 1} 条`, keys: used };
 	};
 
 	const skuCodeSeen = new Set<string>();
@@ -2356,32 +2578,43 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 	};
 
 	const walk = (node: any, depth: number) => {
-		if (depth > 4 || rows.length > 40) return;
+		if (depth > 4 || rows.length > 160) return;
 		if (Array.isArray(node)) {
-			const items = node.slice(0, 5);
-			const groups = items.map((item) => ({ item, group: groupOf(item) }));
-			const grouped = groups.length > 1 && groups.every((g) => !!g.group);
-			groups.forEach(({ item, group }, i) => {
+			const items = node.slice(0, 40);
+			// 业务对象数组：逐条成组展示，每组独立去重，字段不再跨条目互相覆盖。
+			const objectItems = items.filter(
+				(it) => it && typeof it === 'object' && !Array.isArray(it)
+					&& !('value' in it || 'unit' in it)
+					&& Object.keys(it).some((k) => FIELD_LABELS[k] && !SKIP_KEYS.has(k)),
+			);
+			if (objectItems.length > 0 && objectItems.length === items.filter((it) => it !== null && it !== undefined).length) {
+				objectItems.forEach((item, i) => {
+					const { text, keys } = groupTitle(item, i);
+					const sig = `group:${text}`;
+					if (groupHeadersSeen.has(sig)) return;
+					groupHeadersSeen.add(sig);
+					activeSeen = new Set<string>();
+					rows.push({ label: text, value: '', strong: true, groupHeader: true });
+					Object.keys(item).forEach((k) => {
+						if (keys.has(k) || k === 'warnings' || k.startsWith('_')) return;
+						addRow(k, item[k]);
+					});
+				});
+				activeSeen = seen;
+				return;
+			}
+			// 非记录数组（数值/度量/标量）：保持原有逐项展示。
+			items.forEach((item, i) => {
 				if (item && typeof item === 'object' && !Array.isArray(item) && ('value' in item || 'unit' in item)) {
 					addMeasure(`第${i + 1}项`, item);
 				} else if (item && typeof item === 'object' && !Array.isArray(item)) {
-					if (grouped && group) {
-						const sig = `group:${group.value}`;
-						if (!groupHeadersSeen.has(sig)) {
-							groupHeadersSeen.add(sig);
-							rows.push({ label: group.value, value: '', strong: true, groupHeader: true });
-						}
-						Object.keys(item).forEach((k) => {
-							if (k !== group.key) addRow(k, item[k]);
-						});
-					} else {
-						addSkuPair(item);
-						Object.keys(item).forEach((k) => addRow(k, item[k]));
-					}
+					addSkuPair(item);
+					Object.keys(item).forEach((k) => addRow(k, item[k]));
 				} else if (item !== null && item !== undefined) {
 					addRow(`第${i + 1}项`, item);
 				}
 			});
+			activeSeen = seen;
 			return;
 		}
 		if (!node || typeof node !== 'object') return;
@@ -2444,7 +2677,12 @@ function logActionLabel(l: any): string {
 const humanDetail = computed(() => {
 	const d: any = detail.value;
 	if (!d) return { rows: [] as HumanRow[], warnings: [] as string[] };
-	const result = humanizeContent(d.content ?? d.content_json ?? d);
+	const suggestionType = String(d.suggestion_type || d.tool || '');
+	// 库位建议应按“候选库位”分组，避免同一物料下连续重复出现编码/层号让人误以为数据重复。
+	const preferredGroups = suggestionType === 'suggest_locations' || suggestionType === 'wms_recommend_putaway'
+		? ['location_code', 'suggested_location']
+		: undefined;
+	const result = humanizeContent(d.content ?? d.content_json ?? d, preferredGroups);
 	const args = d.arguments && typeof d.arguments === 'object' ? d.arguments : {};
 	const metaKeys = [
 		'as_of', 'algorithm_version', 'params_hash', 'total_count', 'returned_count',
@@ -2751,7 +2989,7 @@ function openGroup(group: { type: string; label: string; rows: AiSuggestion[] })
 }
 
 async function openSuggestionDetail(row: AiSuggestion) {
-	groupVisible.value = false;
+	// 详情窗是类型列表窗的子窗：关闭详情后仍回到类型列表，不把父窗一起收掉。
 	detailVisible.value = true;
 	detailRow.value = row;
 	expandedId.value = row.id;
@@ -5961,6 +6199,16 @@ onBeforeUnmount(() => {
 .copilot__group-dialog .el-table__inner-wrapper::before {
 	background: rgba(122, 182, 232, 0.14) !important;
 }
+/* 同类建议表格：保留原生表格操作列，避免按钮与时间列重叠 */
+.copilot__ops-buttons {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+}
+.copilot__ops-buttons .el-button + .el-button {
+	margin-left: 0 !important;
+}
 .copilot__detail-form {
 	max-height: 62vh;
 	padding-right: 0;
@@ -6001,15 +6249,18 @@ onBeforeUnmount(() => {
 	border-radius: 8px;
 }
 .copilot__detail-form .copilot__human-group {
-	padding: 7px 10px;
+	padding: 8px 11px;
+	margin-top: 8px;
 	font-size: 12px;
 	font-weight: 600;
-	color: #8fe9ff;
-	background: rgba(97, 215, 255, 0.08);
-	border-bottom: 1px solid rgba(97, 215, 255, 0.18);
+	line-height: 1.5;
+	color: #bff0ff;
+	background: linear-gradient(90deg, rgba(97, 215, 255, 0.16), rgba(97, 215, 255, 0.04));
+	border-left: 3px solid #61d7ff;
+	border-radius: 5px;
 }
-.copilot__detail-form .copilot__human-group:not(:first-child) {
-	border-top: 1px solid rgba(97, 215, 255, 0.18);
+.copilot__detail-form .copilot__human-group:first-child {
+	margin-top: 0;
 }
 .copilot__detail-form .copilot__human-row {
 	display: grid;

@@ -28,6 +28,7 @@ columns:
     execution_result: execution_result_json
     executed_at: executed_at
     updated_at: updated_at
+    identity_hash: identity_hash
   approval_log:
     id: id
     suggestion_id: suggestion_id
@@ -61,9 +62,11 @@ ddl:
       execution_result_json TEXT NULL,
       executed_at DATETIME(6) NULL,
       updated_at DATETIME(6) NOT NULL,
+      identity_hash VARCHAR(32) NULL,
       PRIMARY KEY (id),
       KEY idx_status (status),
-      KEY idx_created (created_at)
+      KEY idx_created (created_at),
+      KEY idx_identity (identity_hash, status)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   approval_log: |
     CREATE TABLE IF NOT EXISTS {table} (
