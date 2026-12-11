@@ -160,6 +160,49 @@ def _extract_wave_no(question: str) -> str | None:
     return None
 
 
+# 用户问“当前物料都配置了什么”这类全量清单时，14B 会正确选出 list_records，
+# 但偶尔漏填 entity。这里按业务词补全实体，避免把可回答的问题变成追问。
+_LIST_ENTITY_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"物料.{0,12}分类|item_category", "item_category"),
+    (r"库存\s*预警|预警\s*配置|item_stock_warning", "item_stock_warning"),
+    (r"波次\s*配置|wave_strategy_config", "wave_strategy_config"),
+    (r"作业\s*策略|策略\s*配置|strategy", "strategy"),
+    (r"编码\s*规则|encoding_rule", "encoding_rule"),
+    (r"设备\s*维护|device_maintenance", "device_maintenance"),
+    (r"设备\s*档案|设备\s*列表|device", "device"),
+    (r"仓库|warehouse", "warehouse"),
+    (r"库区|zone", "zone"),
+    (r"库位|location", "location"),
+    (r"巷道|aisle", "aisle"),
+    (r"容器\s*装载|container_content", "container_content"),
+    (r"容器|container", "container"),
+    (r"批次|batch", "batch"),
+    (r"品牌|brand", "brand"),
+    (r"往来单位|供应商|merchant", "merchant"),
+    (r"入库\s*预约|inbound_reserve", "inbound_reserve"),
+    (r"入库\s*单|inbound_order", "inbound_order"),
+    (r"质检\s*单|qc_order", "qc_order"),
+    (r"上架\s*任务|putaway_task", "putaway_task"),
+    (r"出库\s*预约|outbound_reserve", "outbound_reserve"),
+    (r"出库\s*单|outbound_order", "outbound_order"),
+    (r"拣货\s*任务|pick_task", "pick_task"),
+    (r"复核\s*包装|recheck_order", "recheck_order"),
+    (r"盘点\s*单|check_order", "check_order"),
+    (r"移库\s*单|stock_transfer", "stock_transfer"),
+    (r"序列号|inventory_sn", "inventory_sn"),
+    (r"物料\s*档案|物料|item_sku", "item_sku"),
+    (r"波次|wave", "wave"),
+)
+
+
+def _infer_list_entity(question: str) -> str | None:
+    text = str(question or "")
+    for pattern, entity in _LIST_ENTITY_PATTERNS:
+        if re.search(pattern, text, re.IGNORECASE):
+            return entity
+    return None
+
+
 class Orchestrator:
     def __init__(self, client: OllamaClient, registry: ToolRegistry, mode: str = "auto") -> None:
         self.client = client
@@ -191,6 +234,8 @@ class Orchestrator:
                     value = _extract_sku_code(question)
                 elif key == "wave_no":
                     value = _extract_wave_no(question)
+                elif key == "entity" and name == "list_records":
+                    value = _infer_list_entity(question)
                 else:
                     value = None
                 if value:

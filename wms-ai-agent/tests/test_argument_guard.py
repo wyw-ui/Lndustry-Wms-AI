@@ -36,6 +36,18 @@ def _registry() -> ToolRegistry:
         ),
         lambda **kwargs: {"ok": True},
     )
+    registry.register(
+        ToolDefinition(
+            name="list_records",
+            description="查询档案清单",
+            parameters={
+                "type": "object",
+                "properties": {"entity": {"type": "string"}},
+                "required": ["entity"],
+            },
+        ),
+        lambda **kwargs: {"ok": True},
+    )
     return registry
 
 
@@ -63,6 +75,23 @@ def test_normalize_arguments_removes_model_placeholders() -> None:
     ]
     orchestrator._normalize_arguments("拣货路径怎么走", calls)
     assert calls[0]["function"]["arguments"] == {}
+
+
+def test_normalize_arguments_recovers_list_entity_from_question() -> None:
+    orchestrator = Orchestrator(client=object(), registry=_registry())  # type: ignore[arg-type]
+    cases = [
+        ("当前物料都配置了什么", "item_sku"),
+        ("配置的物料都有什么分类", "item_category"),
+        ("有哪些库存预警", "item_stock_warning"),
+        ("作业策略有哪些", "strategy"),
+        ("库位列表", "location"),
+    ]
+    for question, expected in cases:
+        calls: list[dict[str, Any]] = [
+            {"function": {"name": "list_records", "arguments": {}}}
+        ]
+        orchestrator._normalize_arguments(question, calls)
+        assert calls[0]["function"]["arguments"]["entity"] == expected, question
 
 
 def test_public_answer_replaces_forbidden_disclaimer() -> None:
