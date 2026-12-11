@@ -34,7 +34,8 @@ forecast:
 labor:
   weight_per_order: 0.35
   weight_per_task: 0.5
-  weight_per_pick_line: 0.05
+  # 当前适配器未提供真实拣选行数字段；保持 0 表示不参与计算，避免把排序号当行数
+  weight_per_pick_line: 0
   shift_hours: 8
 
 # 动态补货
@@ -82,7 +83,7 @@ pick_path:
   walk_speed_m_per_min: 60
   # 每个停留点固定拣选分钟数
   pick_minutes_per_stop: 2
-  # 拥堵时间权重：0=只提示不计入；>0 时按历史任务数线性计入
+  # 拥堵时间权重：0=只提示不计入；>0 时按当前任务快照数线性计入
   congestion_weight_per_task: 0
   # 拥堵额外放大上限（例如 0.5=最多 1.5 倍）
   congestion_max_extra: 0.5
@@ -101,7 +102,15 @@ anomaly:
   task_abnormal_statuses: [5, 6, 7, 8, 9]
   high_severity_statuses: [6, 7, 8, 9]
   in_transit_statuses: [1, 2]
+  # 严重度同时看绝对差异和相对比例，避免跨 SKU 量级不可比
+  severity_abs_threshold: 10
+  severity_ratio_threshold: 0.05
 fulfillment:
   # 出库订单 7=已取消、8=已作废，不参与履约风险
   cancel_statuses: [7, 8]
   abnormal_statuses: [5, 6]
+
+# 后台候选仲裁：默认取消后台顺序先验，避免第一候选恒赢
+backend_arbitration:
+  candidate_prior_base: 0
+  candidate_prior_step: 0

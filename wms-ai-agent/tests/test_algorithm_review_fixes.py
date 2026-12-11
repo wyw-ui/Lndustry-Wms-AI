@@ -629,5 +629,106 @@ check("12f 库位可用状态可配置",
       bool(custom_status_slots) and not default_status_slots,
       f"custom={custom_status_slots}, default={default_status_slots}")
 
+# ---------- 13. 只读算法审计修复 ----------
+zero_fill_movements = [
+    StockMovement(
+        id=9600 + index, sku_id=71, sku_code="ZERO-FILL",
+        movement_type="SALES_OUT", direction=2, quantity=Decimal("5"),
+        occurred_at=now - timedelta(days=offset),
+    )
+    for index, offset in enumerate((20, 10, 0))
+]
+zero_fill_forecast = forecast_demand(zero_fill_movements, days=7)
+check("13a 需求预测按完整日期窗口补零，间歇物料不再高估日均",
+      bool(zero_fill_forecast)
+      and zero_fill_forecast[0]["sample_days"] == 21
+      and Decimal(zero_fill_forecast[0]["avg_daily_demand"]) == Decimal("0.71")
+      and Decimal(zero_fill_forecast[0]["forecast_qty"]) < Decimal("8"),
+      f"forecast={zero_fill_forecast}")
+
+replenish_transit = suggest_replenishment(
+    [{"sku_id": 72, "sku_code": "REP-TRANSIT", "avg_daily_demand": "10"}],
+    [InventoryItem(sku_id=72, sku_code="REP-TRANSIT", warehouse_id=1,
+                   warehouse_code="A", available_qty=Decimal("100"))],
+    [],
+    lead_time_days=3,
+    horizon_days=14,
+    receipts=[InboundReceipt(
+        id=72, order_no="IN-72", sku_id=72, expect_qty=Decimal("40"),
+        recv_qty=Decimal("0"), order_status=1, expect_time=now + timedelta(days=2),
+    )],
+    params={"in_transit_statuses": [1, 2], "default_arrival_days": 3},
+    as_of=now,
+)
+check("13b 补货建议扣减窗口内同SKU在途入库",
+      bool(replenish_transit)
+      and Decimal(replenish_transit[0]["in_transit_qty"]) == Decimal("40.00")
+      and Decimal(replenish_transit[0]["suggested_qty"]) == Decimal("30.00"),
+      f"replenishment={replenish_transit}")
+
+transfer_transit = suggest_transfer(
+    [
+        InventoryItem(sku_id=73, sku_code="TR-TRANSIT", warehouse_id=1,
+                      warehouse_code="A", available_qty=Decimal("100")),
+        InventoryItem(sku_id=73, sku_code="TR-TRANSIT", warehouse_id=2,
+                      warehouse_code="B", available_qty=Decimal("0")),
+    ],
+    [],
+    [StockWarning(id=73, sku_id=73, min_stock=Decimal("10"))],
+    forecasts=[{"sku_id": 73, "sku_code": "TR-TRANSIT", "avg_daily_demand": "10"}],
+    params={
+        "max_out_ratio": 0.3,
+        "lead_time_days": 3,
+        "inbound": {"in_transit_statuses": [1, 2], "default_arrival_days": 3},
+    },
+    receipts=[InboundReceipt(
+        id=73, order_no="IN-73", sku_id=73, warehouse_code="B",
+        expect_qty=Decimal("20"), recv_qty=Decimal("0"),
+        order_status=1, expect_time=now + timedelta(days=2),
+    )],
+    as_of=now,
+)
+check("13c 调拨建议扣减目标仓同SKU在途入库",
+      bool(transfer_transit)
+      and Decimal(transfer_transit[0]["target_in_transit_qty"]) == Decimal("20.00")
+      and Decimal(transfer_transit[0]["suggested_qty"]) == Decimal("10.00"),
+      f"transfer={transfer_transit}")
+
+severity_receipts = [
+    InboundReceipt(id=80, order_no="RATIO-HIGH", sku_id=1,
+                   expect_qty=Decimal("10"), recv_qty=Decimal("8"), order_status=5),
+    InboundReceipt(id=81, order_no="RATIO-LOW", sku_id=1,
+                   expect_qty=Decimal("1000"), recv_qty=Decimal("990"), order_status=5),
+]
+severity_rows = detect_anomalies(
+    severity_receipts, [], [],
+    params={
+        "task_abnormal_statuses": [], "in_transit_statuses": [1, 2],
+        "severity_abs_threshold": 10, "severity_ratio_threshold": 0.05,
+    },
+)
+severity_map = {row["doc_no"]: row["severity"] for row in severity_rows}
+check("13d 异常严重度同时看比例与绝对量",
+      severity_map.get("RATIO-HIGH") == "高" and severity_map.get("RATIO-LOW") == "中",
+      f"severity={severity_map}")
+
+labor_no_lines = forecast_labor(
+    [FulfillmentOrder(id=82, order_no="L-82", created_at=now)],
+    [TaskRecord(id=82, task_no="T-82", sort_order=999)],
+    params={"weight_per_pick_line": 0},
+)
+check("13e 人力预测不再把 sort_order 当拣选行",
+      float(labor_no_lines["avg_pick_lines_per_day"]) == 0.0
+      and "未接真实字段" in labor_no_lines["method"],
+      f"labor={labor_no_lines}")
+
+snapshot_pick = suggest_pick_path(
+    "W-SNAPSHOT", pick_locations, pick_codes, calibration_tasks,
+    routing_strategy="NEAREST",
+)
+check("13f 拣货路径文案改为当前任务快照",
+      "当前任务快照" in snapshot_pick["congestion_factor"],
+      f"congestion={snapshot_pick['congestion_factor']}")
+
 print(f"\n===== RESULT: {PASS} PASS / {FAIL} FAIL =====")
 sys.exit(1 if FAIL else 0)

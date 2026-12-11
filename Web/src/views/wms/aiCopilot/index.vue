@@ -2444,7 +2444,24 @@ function logActionLabel(l: any): string {
 const humanDetail = computed(() => {
 	const d: any = detail.value;
 	if (!d) return { rows: [] as HumanRow[], warnings: [] as string[] };
-	return humanizeContent(d.content ?? d.content_json ?? d);
+	const result = humanizeContent(d.content ?? d.content_json ?? d);
+	const args = d.arguments && typeof d.arguments === 'object' ? d.arguments : {};
+	const metaKeys = [
+		'as_of', 'algorithm_version', 'params_hash', 'total_count', 'returned_count',
+		'truncated', 'reason_code', 'basis', 'source_inventory_limit', 'warnings',
+	];
+	const seen = new Set(result.rows.map((r) => `${r.label}=${r.value}`));
+	for (const key of metaKeys) {
+		if (args[key] === undefined || args[key] === null || args[key] === '') continue;
+		const label = labelOf(key);
+		const value = displayValue(args[key]);
+		if (!value || value === '—' || value === '无') continue;
+		const sig = `${label}=${value}`;
+		if (seen.has(sig)) continue;
+		seen.add(sig);
+		result.rows.push({ label, value });
+	}
+	return result;
 });
 
 

@@ -429,7 +429,10 @@ async def _record_suggestion_calls(
             arguments.update(algorithm_meta())
             tool_meta = tool_result.get("meta") or {}
             if isinstance(tool_meta, dict):
-                for key in ("as_of", "reason_code", "total_count", "returned_count", "truncated"):
+                for key in (
+                    "as_of", "reason_code", "total_count", "returned_count", "truncated",
+                    "basis", "source_inventory_limit", "warnings",
+                ):
                     if key in tool_meta:
                         arguments[key] = tool_meta[key]
             try:

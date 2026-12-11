@@ -376,6 +376,21 @@ class SqlAdapter(WmsAdapter):
             if row.get("container_content__location_id")
         ]
 
+    def wave_pick_locations(self, wave_no: str, limit: int = 500) -> list[str]:
+        if "wave_pick_locations" not in self.config.queries:
+            return []
+        rows = self._fetchall(
+            "wave_pick_locations", {"wave_no": wave_no, "limit": limit}
+        )
+        codes = {
+            code
+            for code in (
+                _text(row.get("pick_task_detail__location_code")).strip() for row in rows
+            )
+            if code and code != "0"
+        }
+        return sorted(codes)
+
     def pending_outbound_orders(
         self, warehouse_code: str | None = None, limit: int = 200
     ) -> list[OutboundOrder]:

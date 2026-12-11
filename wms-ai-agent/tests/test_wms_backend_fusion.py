@@ -262,6 +262,18 @@ def test_final_answer_is_rendered_deterministically():
     assert render_query_answer(executed) == payload["meta"]["final_answer"]
 
 
+def test_putaway_arbitration_has_no_default_order_prior():
+    cfg = backend.algorithm_section("backend_arbitration")
+    assert float(cfg.get("candidate_prior_base", 0)) == 0
+    assert float(cfg.get("candidate_prior_step", 0)) == 0
+
+    rows = _putaway_payload()
+    for candidate in rows[0]["candidates"]:
+        candidate.update({"aisleWeight": 0, "remainWeight": 0, "isEmpty": False, "hasPallet": False})
+    result = backend._arbitrate_putaway(rows)
+    assert result[0]["location_code"] == "1-1-1-2"
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):

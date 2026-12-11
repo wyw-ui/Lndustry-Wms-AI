@@ -22,9 +22,7 @@ wms_base_var: contextvars.ContextVar[str] = contextvars.ContextVar(
 
 _FORBIDDEN_PUBLIC_WORDS = ("后台口径", "AI 口径", "AI口径", "二选一", "并列", "仅供参考")
 
-# 后台候选顺序只作为软先验，避免把 AI 仲裁退化成“永远选后台第一候选”。
-CANDIDATE_PRIOR_BASE = 3.0
-CANDIDATE_PRIOR_STEP = 0.3
+# 后台候选顺序先验来自配置，默认 0，避免第一候选恒赢。
 STRATEGY_COST_DIVISOR = 1000.0
 STRATEGY_COST_MAX = 3.0
 
@@ -154,12 +152,15 @@ def _material_label(item: dict[str, Any]) -> str:
 
 def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ""
+    cfg = algorithm_section("backend_arbitration")
+    prior_base = float(cfg.get("candidate_prior_base", 0) or 0)
+    prior_step = float(cfg.get("candidate_prior_step", 0) or 0)
     final_rows: list[dict[str, Any]] = []
     for row in rows or []:
         candidates = list(row.get("candidates") or [])
         scored: list[tuple[float, int, dict[str, Any]]] = []
         for index, candidate in enumerate(candidates):
-            score = max(0.0, CANDIDATE_PRIOR_BASE - index * CANDIDATE_PRIOR_STEP)
+            score = max(0.0, prior_base - index * prior_step)
             cost = _as_float(candidate.get("策略排序权重"))
             if cost is not None:
                 score -= min(max(cost, 0.0) / STRATEGY_COST_DIVISOR, STRATEGY_COST_MAX)
@@ -174,7 +175,13 @@ def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 score += 1.0
             scored.append((score, index, candidate))
 
-        scored.sort(key=lambda item: (-item[0], item[1]))
+        scored.sort(
+            key=lambda item: (
+                -item[0],
+                str(item[2].get("locationCode") or ""),
+                item[1],
+            )
+        )
         best = scored[0][2] if scored else {}
         final: dict[str, Any] = {
             "物料": _material_label(row),
@@ -183,7 +190,7 @@ def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "库位状态": _humanize_status(best.get("status")),
             "命中策略": row.get("strategyName") or row.get("allocationRule") or "",
             "推荐理由": (
-                "在后台合法候选内，按原顺序软先验、策略代价、剩余承载和空位优先综合排序"
+                "在后台合法候选内，按可配置顺序先验、策略代价、剩余承载和空位优先综合排序"
                 if best else "后台未返回可用候选，请人工核实单据状态"
             ),
             "inbound_detail_id": _first(row, ("detailId", "DetailId")),

@@ -22,6 +22,7 @@ tables:
   inventory: wms_inventory
   inventory_history: wms_inventory_history
   outbound_order: wms_outbound_order
+  wave: wms_wave
   batch: wms_batch
   aisle: wms_aisle
   outbound_order_detail: wms_outbound_order_detail
@@ -108,6 +109,10 @@ columns:
     carrier_code: ai_carrier_code
     create_time: create_time
     ship_time: ship_time
+  wave:
+    id: id
+    order_no: order_no
+    status: status
   outbound_order_detail:
     id: id
     order_id: order_id
@@ -243,6 +248,11 @@ joins:
     left: outbound_order
     left_column: warehouse_id
     right: warehouse
+    right_column: id
+  order_wave:
+    left: outbound_order
+    left_column: wave_id
+    right: wave
     right_column: id
   order_detail:
     left: outbound_order
@@ -454,6 +464,21 @@ queries:
       - field: "{outbound_order.plan_time}"
         direction: ASC
     limit: {param: limit, default: 200, max: 500}
+
+  wave_pick_locations:
+    from: outbound_order
+    select:
+      wave: [order_no]
+      pick_task_detail: [location_code]
+    joins: [order_wave, order_pick_location]
+    where:
+      - template: "{wave.order_no} = %s"
+        params: [wave_no]
+        required: [wave_no]
+    order_by:
+      - field: "{pick_task_detail.location_code}"
+        direction: ASC
+    limit: {param: limit, default: 500, max: 2000}
 
   list_skus:
     select:

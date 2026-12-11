@@ -140,3 +140,22 @@ def test_fifteen_read_only_tools_are_registered():
         "predict_maintenance", "suggest_pick_path",
     ):
         assert name in registry.names()
+
+
+def test_pick_path_tool_binds_wave_number_to_wave_locations():
+    from app.tools.intelligence_tools import register_intelligence_tools
+
+    class WaveAdapter(FakeAdapter):
+        def wave_pick_locations(self, wave_no, limit=500):
+            return ["L1"] if wave_no == "W-1" else []
+
+    adapter = WaveAdapter()
+    registry = register_intelligence_tools(build_inventory_tools(adapter), adapter)
+    result = asyncio.run(registry.call("suggest_pick_path", {"wave_no": "W-1"}))
+    assert result["ok"] is True
+    assert result["data"]["wave_no"] == "W-1"
+    assert result["meta"]["basis"].startswith("指定波次")
+
+    missing = asyncio.run(registry.call("suggest_pick_path", {"wave_no": "W-404"}))
+    assert missing["ok"] is False
+    assert "未找到波次" in missing["error"]

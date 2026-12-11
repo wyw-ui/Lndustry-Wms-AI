@@ -72,6 +72,9 @@ class WmsAdapter(ABC):
     def location_occupancy(self, limit: int = 500) -> list[LocationOccupancy]:
         ""
 
+    def wave_pick_locations(self, wave_no: str, limit: int = 500) -> list[str]:
+        return []
+
     @abstractmethod
     def pending_outbound_orders(
         self, warehouse_code: str | None = None, limit: int = 200

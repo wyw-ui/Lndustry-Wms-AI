@@ -130,6 +130,9 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 lead_time_days=int(
                     algorithm_section("replenishment").get("lead_time_days", 3)
                 ),
+                receipts=adapter.inbound_receipts(),
+                params=algorithm_section("inbound"),
+                as_of=as_of,
             )
             returned = min(len(result), 10)
             all_zero = bool(result) and all(
@@ -147,6 +150,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     requires_confirmation=True,
                     as_of=as_of.isoformat(),
                     source_inventory_limit=200,
+                    basis="需求预测 + 可用库存 + 同SKU在途入库 + 预警阈值",
                     reason_code=reason_code(
                         len(result), no_data=not movements, all_zero=all_zero
                     ),
@@ -169,7 +173,12 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 adapter.stock_warnings(),
                 sku_code=sku_code or None,
                 forecasts=forecasts,
-                params=algorithm_section("transfer"),
+                params={
+                    **algorithm_section("transfer"),
+                    "inbound": algorithm_section("inbound"),
+                },
+                receipts=adapter.inbound_receipts(),
+                as_of=as_of,
             )
             returned = min(len(result), 10)
             return ToolResult(
@@ -182,7 +191,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     requires_confirmation=True,
                     as_of=as_of.isoformat(),
                     source_inventory_limit=200,
-                    basis="库存快照 + 未完成任务近似在途",
+                    basis="库存快照 + 同SKU在途入库 + 未带SKU任务提示",
                     reason_code=reason_code(len(result), no_data=not movements),
                 ),
             ).model_dump()
@@ -327,12 +336,25 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             as_of = decision_time()
             locations = adapter.list_locations(warehouse_code or None)
             location_codes = {location.id: location.code for location in locations}
-            occupancy = adapter.location_occupancy()
-            pick_codes = [
-                location_codes[item.location_id]
-                for item in occupancy
-                if item.location_id in location_codes
-            ]
+            if wave_no:
+                wave_codes = adapter.wave_pick_locations(wave_no)
+                known_codes = set(location_codes.values())
+                pick_codes = [code for code in wave_codes if code in known_codes]
+                if not pick_codes:
+                    return ToolResult(
+                        ok=False,
+                        tool="suggest_pick_path",
+                        error=f"未找到波次 {wave_no} 的拣货库位明细，请核对波次号，或未创建该波次出库任务",
+                    ).model_dump()
+                basis = "指定波次拣货库位 + 当前任务快照 + 设备状态"
+            else:
+                occupancy = adapter.location_occupancy()
+                pick_codes = [
+                    location_codes[item.location_id]
+                    for item in occupancy
+                    if item.location_id in location_codes
+                ]
+                basis = "全仓库位占用 + 当前任务快照 + 设备状态"
             result = suggest_pick_path(
                 wave_no,
                 locations,
@@ -350,7 +372,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 meta=algorithm_meta(
                     requires_confirmation=True,
                     as_of=as_of.isoformat(),
-                    basis="库位坐标 + 历史任务密度 + 设备状态",
+                    basis=basis,
                     routing_strategy=result.get("routing_strategy"),
                     reason_code=reason_code(1, no_data=stop_count == 0),
                 ),
