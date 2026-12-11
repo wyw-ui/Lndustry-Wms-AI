@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -91,6 +92,43 @@ def _build_prompt(config: dict[str, Any], question: str, available_tools: list[s
     return "\n".join(lines)
 
 
+def _apply_guardrails(
+    question: str,
+    tool: str | None,
+    config: dict[str, Any],
+    available_tools: list[str],
+) -> tuple[str | None, str | None]:
+    """Apply deterministic business guardrails after LLM classification.
+
+    The 14B classifier tends to match the phrase "上架库位" to the backend final
+    recommendation even when the user supplied a SKU and no inbound order id.
+    Guardrails are config-driven so new ambiguities can be fixed without code changes.
+    """
+    guardrails = config.get("routing_guardrails") or []
+    if not isinstance(guardrails, list):
+        return tool, None
+    text = str(question or "").strip()
+    for guardrail in guardrails:
+        if not isinstance(guardrail, dict):
+            continue
+        target = str(guardrail.get("tool") or "").strip()
+        if not target or target not in available_tools:
+            continue
+        all_patterns = guardrail.get("all") or []
+        none_patterns = guardrail.get("none") or []
+        if not isinstance(all_patterns, list) or not isinstance(none_patterns, list):
+            continue
+        try:
+            if all(re.search(str(pattern), text, re.IGNORECASE) for pattern in all_patterns):
+                if any(re.search(str(pattern), text, re.IGNORECASE) for pattern in none_patterns):
+                    continue
+                return target, str(guardrail.get("name") or "routing_guardrail")
+        except re.error as exc:
+            _logger.warning("意图护栏正则无效：%s (%s)", guardrail.get("name"), exc)
+            continue
+    return tool, None
+
+
 async def resolve_intent(
     question: str,
     client: OllamaClient,
@@ -125,11 +163,12 @@ async def resolve_intent(
             if candidate in raw:
                 tool = candidate
                 break
+    tool, guardrail = _apply_guardrails(question, tool, config, available_tools)
     if tool is None:
         return {"tool": None, "raw": raw, "method": "llm-classification", "irrelevant": True}
 
     return {
         "tool": tool,
         "raw": raw,
-        "method": "llm-classification",
+        "method": guardrail or "llm-classification",
     }

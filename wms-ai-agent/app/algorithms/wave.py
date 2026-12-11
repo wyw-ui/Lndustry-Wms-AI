@@ -531,6 +531,16 @@ def suggest_waves(
     if raw_strategy not in valid_strategies:
         for suggestion in suggestions:
             suggestion.warnings.append(f"未知策略 {strategy}，已按 AUTO 处理")
+    if skipped_out is not None:
+        seen: set[tuple[Any, Any]] = set()
+        unique_skipped: list[dict[str, Any]] = []
+        for row in skipped_out:
+            key = (row.get("order_no"), row.get("reason"))
+            if key in seen:
+                continue
+            seen.add(key)
+            unique_skipped.append(row)
+        skipped_out[:] = unique_skipped
     return suggestions
 
 

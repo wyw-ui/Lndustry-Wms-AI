@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from app.agent.intent_router import _build_prompt, _load_config
+from app.agent.intent_router import _apply_guardrails, _build_prompt, _load_config
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "intent_examples.yaml"
 
@@ -53,3 +53,31 @@ def test_config_keeps_material_detail_examples():
     detail = [str(x) for x in raw["tools"]["query_inventory"]]
     assert any("每种物料" in x for x in detail)
     assert any("每个物料" in x for x in detail)
+
+
+def test_guardrail_routes_sku_putaway_question_to_location_advice():
+    config = _load_config()
+    assert config is not None
+    tools = ["suggest_locations", "wms_recommend_putaway"]
+    tool, name = _apply_guardrails(
+        "物料 AI-MOTOR-01 推荐上架库位",
+        "wms_recommend_putaway",
+        config,
+        tools,
+    )
+    assert tool == "suggest_locations"
+    assert name == "sku_location_advice"
+
+
+def test_guardrail_keeps_real_inbound_order_on_final_putaway():
+    config = _load_config()
+    assert config is not None
+    tools = ["suggest_locations", "wms_recommend_putaway"]
+    tool, name = _apply_guardrails(
+        "入库单876256749105221上架放哪个库位",
+        "suggest_locations",
+        config,
+        tools,
+    )
+    assert tool == "wms_recommend_putaway"
+    assert name == "inbound_final_putaway"

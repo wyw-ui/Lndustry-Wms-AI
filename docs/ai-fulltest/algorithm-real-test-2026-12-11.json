@@ -1,0 +1,991 @@
+{
+  "generated_at": "2026-12-11T13:30:24",
+  "ai_base": "http://127.0.0.1:8100",
+  "login": {
+    "account": "superAdmin.NET",
+    "token_redacted": "eyJhbGci...lJs8"
+  },
+  "health": {
+    "status": "ok",
+    "adapter": "admin_net_wms",
+    "dialect": "mysql",
+    "database": "admin_wms_biz",
+    "db": {
+      "ok": true,
+      "error": null
+    },
+    "llm": {
+      "backend": "ollama",
+      "model": "qwen2.5:14b",
+      "base_url": "http://192.168.3.23:11435",
+      "health": {
+        "ok": true,
+        "version": "0.40.13"
+      }
+    },
+    "ollama": {
+      "ok": true,
+      "version": "0.40.13"
+    },
+    "tools": [
+      "detect_anomalies",
+      "forecast_demand",
+      "forecast_labor",
+      "inventory_summary",
+      "list_records",
+      "predict_fulfillment_risk",
+      "predict_maintenance",
+      "predict_stockout",
+      "query_inventory",
+      "stock_movements",
+      "suggest_locations",
+      "suggest_pick_path",
+      "suggest_replenishment",
+      "suggest_reslot",
+      "suggest_transfer",
+      "suggest_waves",
+      "wms_recommend_pick",
+      "wms_recommend_putaway"
+    ],
+    "audit": {
+      "ok": true,
+      "error": null,
+      "mode": "audit_only"
+    },
+    "suggestion_sweep": {
+      "enabled": true,
+      "available": true,
+      "interval_seconds": 60.0,
+      "lookback_limit": 200,
+      "last_swept_at": "2026-12-11T13:28:37",
+      "last_result": {
+        "checked": 43,
+        "stale": 0,
+        "rejected": 0,
+        "errors": [],
+        "details": [],
+        "by_type": {
+          "suggest_locations": {
+            "label": "入库货位建议",
+            "checked": 5,
+            "rejected": 0
+          },
+          "wms_recommend_putaway": {
+            "label": "上架库位推荐",
+            "checked": 10,
+            "rejected": 0
+          },
+          "suggest_pick_path": {
+            "label": "拣货路径建议",
+            "checked": 13,
+            "rejected": 0
+          },
+          "suggest_reslot": {
+            "label": "货位优化建议",
+            "checked": 15,
+            "rejected": 0
+          }
+        }
+      },
+      "error": null
+    }
+  },
+  "summary": {
+    "total": 14,
+    "pass": 14,
+    "warn": 0,
+    "fail": 0
+  },
+  "cases": [
+    {
+      "expected_tool": "suggest_waves",
+      "label": "波次组合",
+      "question": "生成波次建议",
+      "http_status": 200,
+      "elapsed_seconds": 9.37,
+      "answer": "生成的波次建议如下：\n\n波次 1\n- 仓库编码：仓库1\n- 订单号：CK-20261209-0001, CK-20261209-0002, CK-20261209-0003, CK-20261209-0004, CK-20261209-0005\n- SKU 数量：1\n- 总数量：5.0000\n- 总体积：0 立方厘米\n- 总重量：0 千克\n- 优先级分布：中\n- 库位状态：库位坐标不可用\n- 容量状态：可用\n- 警告：库位坐标不可用，已按优先级/计划时间降级排序\n\n波次 2\n- 仓库编码：仓库1\n- 订单号：CK-20261210-0001\n- SKU 数量：1\n- 总数量：30.0000\n- 总体积：0.9000000000 立方厘米\n- 总重量：375.00000000 千克\n- 优先级分布：中\n- 库位状态：库位坐标不可用\n- 容量状态：可用\n- 警告：库位坐标不可用，已按优先级/计划时间降级排序\n\n以上波次建议为只读草稿，需人工确认后才可在业务系统中生效。",
+      "mode": "native",
+      "suggestions_count": 1,
+      "audit_error": "",
+      "called_tools": [
+        "suggest_waves"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "suggest_waves",
+        "arguments": {},
+        "ok": true,
+        "error": "",
+        "count": 2,
+        "tool_name": "suggest_waves",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "requires_confirmation": true,
+          "note": "只读建议草稿，需人工确认后才可在业务系统成波",
+          "orders_considered": 6,
+          "strategy": "AUTO",
+          "skipped_orders": [],
+          "warnings": [],
+          "as_of": "2026-12-11T13:28:44.820608",
+          "reason_code": null,
+          "total_count": 2,
+          "returned_count": 2,
+          "truncated": false
+        },
+        "data_preview": "[{\"wave_index\": 1, \"warehouse_code\": \"ck1\", \"order_numbers\": [\"CK-20261209-0001\", \"CK-20261209-0002\", \"CK-20261209-0003\", \"CK-20261209-0004\", \"CK-20261209-0005\"], \"sku_count\": 1, \"total_quantity\": \"5.0000\", \"total_volume_cm3\": \"0\", \"total_weight_kg\": \"0E-8\", \"clustering_basis\": [\"CATEGORY_MERGE\", \"SKU_JACCARD\", \"PRIORITY_AND_PLAN_TIME\"], \"priority_distribution\": {\"中\": 5}, \"location_status\": \"location_unavailable\", \"capacity_status\": \"available\", \"warnings\": [\"location_unavailable: 拣货库位缺失或坐标不可用，已按优先级/计划时间降级排序\"], \"requires_confirmation\": true}, {\"wave_index\": 2, \"warehouse_code\": \"ck1\", \"order_numbers\": [\"CK-20261210-0001\"], \"sku_count\": 1, \"total_quantity\": \"30.0000\", \"total_volume_cm3\": \"0.9000000000\", \"total_weight_kg\": \"375.00000000\", \"clustering_basis\": [\"PRIORITY_AND_PLAN_TIME\"], \"priority_distribution\": {\"中\": 1}, \"location_status\": \"location_unavailable\", \"capacity_status\": \"available\", \"warnings\": [\"location_unavailable: 拣货库位缺失或坐标不可用，已按优先级/计划时间降级排序\"], \"requires_confirmation\": true}]"
+      },
+      "summaries": [
+        {
+          "name": "suggest_waves",
+          "arguments": {},
+          "ok": true,
+          "error": "",
+          "count": 2,
+          "tool_name": "suggest_waves",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "requires_confirmation": true,
+            "note": "只读建议草稿，需人工确认后才可在业务系统成波",
+            "orders_considered": 6,
+            "strategy": "AUTO",
+            "skipped_orders": [],
+            "warnings": [],
+            "as_of": "2026-12-11T13:28:44.820608",
+            "reason_code": null,
+            "total_count": 2,
+            "returned_count": 2,
+            "truncated": false
+          },
+          "data_preview": "[{\"wave_index\": 1, \"warehouse_code\": \"ck1\", \"order_numbers\": [\"CK-20261209-0001\", \"CK-20261209-0002\", \"CK-20261209-0003\", \"CK-20261209-0004\", \"CK-20261209-0005\"], \"sku_count\": 1, \"total_quantity\": \"5.0000\", \"total_volume_cm3\": \"0\", \"total_weight_kg\": \"0E-8\", \"clustering_basis\": [\"CATEGORY_MERGE\", \"SKU_JACCARD\", \"PRIORITY_AND_PLAN_TIME\"], \"priority_distribution\": {\"中\": 5}, \"location_status\": \"location_unavailable\", \"capacity_status\": \"available\", \"warnings\": [\"location_unavailable: 拣货库位缺失或坐标不可用，已按优先级/计划时间降级排序\"], \"requires_confirmation\": true}, {\"wave_index\": 2, \"warehouse_code\": \"ck1\", \"order_numbers\": [\"CK-20261210-0001\"], \"sku_count\": 1, \"total_quantity\": \"30.0000\", \"total_volume_cm3\": \"0.9000000000\", \"total_weight_kg\": \"375.00000000\", \"clustering_basis\": [\"PRIORITY_AND_PLAN_TIME\"], \"priority_distribution\": {\"中\": 1}, \"location_status\": \"location_unavailable\", \"capacity_status\": \"available\", \"warnings\": [\"location_unavailable: 拣货库位缺失或坐标不可用，已按优先级/计划时间降级排序\"], \"requires_confirmation\": true}]"
+        }
+      ],
+      "result_count": 2,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "suggest_locations",
+      "label": "库位分配",
+      "question": "物料 AI-MOTOR-01 推荐上架库位",
+      "http_status": 200,
+      "elapsed_seconds": 4.45,
+      "answer": "物料 AI-MOTOR-01 推荐上架库位如下：\n\n1. 库位编码：1-1-1-2，得分：120.46\n2. 库位编码：1-1-2-1，得分：120.46\n3. 库位编码：1-2-1-2，得分：105.08\n4. 库位编码：1-2-4-1，得分：105.08\n5. 库位编码：AI-LOC-03，得分：99.29\n\n以上建议为只读草稿，需人工确认。",
+      "mode": "native",
+      "suggestions_count": 1,
+      "audit_error": "",
+      "called_tools": [
+        "suggest_locations"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "suggest_locations",
+        "arguments": {
+          "sku_code": "AI-MOTOR-01"
+        },
+        "ok": true,
+        "error": "",
+        "count": 5,
+        "tool_name": "suggest_locations",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "anchor_assumption": "拣货区库区中心作为拣货口锚点",
+          "requires_confirmation": true,
+          "note": "只读建议，不上架、不回写库位",
+          "strategy": "AUTO",
+          "rejected_locations": [],
+          "warnings": [],
+          "as_of": "2026-12-11T13:28:52.911393",
+          "reason_code": null,
+          "total_count": 5,
+          "returned_count": 5,
+          "truncated": false
+        },
+        "data_preview": "[{\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"1-1-1-2\", \"row_no\": 1, \"col_no\": 1, \"layer_no\": 1, \"score\": 120.46, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"CATEGORY_AFFINITY\", \"FEFO\"], \"risks\": []}, {\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"1-1-2-1\", \"row_no\": 1, \"col_no\": 1, \"layer_no\": 2, \"score\": 120.46, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"CATEGORY_AFFINITY\", \"FEFO\"], \"risks\": []}, {\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"1-2-1-2\", \"row_no\": 1, \"col_no\": 2, \"layer_no\": 1, \"score\": 105.08, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"CATEGORY_AFFINITY\", \"FEFO\"], \"risks\": []}, {\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"1-2-4-1\", \"row_no\": 1, \"col_no\": 2, \"layer_no\": 4, \"score\": 105.08, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"CATEGORY_AFFINITY\", \"FEFO\"], \"risks\": []}, {\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"AI-LOC-03\", \"row_no\": 3, \"col_no\": 3, \"layer_no\": 1, \"score\": 99.29, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"FEFO\"], \"risks\": []}]"
+      },
+      "summaries": [
+        {
+          "name": "suggest_locations",
+          "arguments": {
+            "sku_code": "AI-MOTOR-01"
+          },
+          "ok": true,
+          "error": "",
+          "count": 5,
+          "tool_name": "suggest_locations",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "anchor_assumption": "拣货区库区中心作为拣货口锚点",
+            "requires_confirmation": true,
+            "note": "只读建议，不上架、不回写库位",
+            "strategy": "AUTO",
+            "rejected_locations": [],
+            "warnings": [],
+            "as_of": "2026-12-11T13:28:52.911393",
+            "reason_code": null,
+            "total_count": 5,
+            "returned_count": 5,
+            "truncated": false
+          },
+          "data_preview": "[{\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"1-1-1-2\", \"row_no\": 1, \"col_no\": 1, \"layer_no\": 1, \"score\": 120.46, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"CATEGORY_AFFINITY\", \"FEFO\"], \"risks\": []}, {\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"1-1-2-1\", \"row_no\": 1, \"col_no\": 1, \"layer_no\": 2, \"score\": 120.46, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"CATEGORY_AFFINITY\", \"FEFO\"], \"risks\": []}, {\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"1-2-1-2\", \"row_no\": 1, \"col_no\": 2, \"layer_no\": 1, \"score\": 105.08, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"CATEGORY_AFFINITY\", \"FEFO\"], \"risks\": []}, {\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"1-2-4-1\", \"row_no\": 1, \"col_no\": 2, \"layer_no\": 4, \"score\": 105.08, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"CATEGORY_AFFINITY\", \"FEFO\"], \"risks\": []}, {\"sku_code\": \"AI-MOTOR-01\", \"location_code\": \"AI-LOC-03\", \"row_no\": 3, \"col_no\": 3, \"layer_no\": 1, \"score\": 99.29, \"matched_strategies\": [\"WEIGHT_FIT\", \"VOLUME_FIT\", \"NEAREST\", \"FEFO\"], \"risks\": []}]"
+        }
+      ],
+      "result_count": 5,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "suggest_reslot",
+      "label": "货位优化",
+      "question": "货位优化建议",
+      "http_status": 200,
+      "elapsed_seconds": 11.99,
+      "answer": "以下为查询结果（数字与系统记录一致）：\n建议：物料编码：AI-MOTOR-01，当前库位：AI-LOC-01，建议库位：1-1-1-2，原因：A类热度（出库27次 / 1910.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放，预期收益：当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善；综合得分提升约 84.9%（同口径含层惩罚与关联奖励）、物料编码：AI-BATTERY-01，当前库位：AI-LOC-02，建议库位：1-1-1-2，原因：B类热度（出库25次 / 1071.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放，预期收益：当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善；综合得分提升约 74.8%（同口径含层惩罚与关联奖励）、物料编码：AI-GEAR-01，当前库位：AI-LOC-03，建议库位：1-1-1-2，原因：B类热度（出库23次 / 852.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放，预期收益：当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善；综合得分提升约 24.3%（同口径含层惩罚与关联奖励）、物料编码：456，当前库位：未分配，建议库位：1-2-4-1，原因：C类热度（出库3次 / 241.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放，预期收益：尚未分配库位，无法计算收益、物料编码：sku1，当前库位：未分配，建议库位：AI-LOC-03，原因：C类热度（出库3次 / 120.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放；重品优先下层，预期收益：尚未分配库位，无法计算收益\n数据质量：样本天数：54，流水数：122，可信度：高，警告：",
+      "mode": "native",
+      "suggestions_count": 0,
+      "audit_error": "",
+      "called_tools": [
+        "suggest_reslot"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "suggest_reslot",
+        "arguments": {},
+        "ok": true,
+        "error": "",
+        "count": 5,
+        "tool_name": "suggest_reslot",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "requires_confirmation": true,
+          "note": "只读建议，需人工复核后再移库",
+          "as_of": "2026-12-11T13:28:57.276660",
+          "reason_code": null
+        },
+        "data_preview": "{\"suggestions\": [{\"sku_code\": \"AI-MOTOR-01\", \"current_location\": \"AI-LOC-01\", \"suggested_location\": \"1-1-1-2\", \"reason\": \"A类热度（出库27次 / 1910.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放\", \"expected_gain\": \"当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善；综合得分提升约 84.9%（同口径含层惩罚与关联奖励）\"}, {\"sku_code\": \"AI-BATTERY-01\", \"current_location\": \"AI-LOC-02\", \"suggested_location\": \"1-1-1-2\", \"reason\": \"B类热度（出库25次 / 1071.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放\", \"expected_gain\": \"当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善；综合得分提升约 74.8%（同口径含层惩罚与关联奖励）\"}, {\"sku_code\": \"AI-GEAR-01\", \"current_location\": \"AI-LOC-03\", \"suggested_location\": \"1-1-1-2\", \"reason\": \"B类热度（出库23次 / 852.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放\", \"expected_gain\": \"当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善；综合得分提升约 24.3%（同口径含层惩罚与关联奖励）\"}, {\"sku_code\": \"456\", \"current_location\": \"未分配\", \"suggested_location\": \"1-2-4-1\", \"reason\": \"C类热度（出库3次 / 241.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放\", \"expected_gain\": \"尚未分配库位，无法计算收益\"}, {\"sku_code\": \"sku1\", \"current_location\": \"未分配\", \"suggested_location\": \"AI-LOC-03\", \"reason\": \"C类热度（出库3次 / 120.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放；重品优先下层\", \"expected_gain\": \"尚未分配库位，无法计算收益\"}], \"data_quality\": {\"sample_days\": 54, \"movement_count\": 122, \"confidence\": \"high\", \"warnings\": []}, \"anchor_assumption\": \"拣货区库区中心作为拣货口锚点\"}"
+      },
+      "summaries": [
+        {
+          "name": "suggest_reslot",
+          "arguments": {},
+          "ok": true,
+          "error": "",
+          "count": 5,
+          "tool_name": "suggest_reslot",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "requires_confirmation": true,
+            "note": "只读建议，需人工复核后再移库",
+            "as_of": "2026-12-11T13:28:57.276660",
+            "reason_code": null
+          },
+          "data_preview": "{\"suggestions\": [{\"sku_code\": \"AI-MOTOR-01\", \"current_location\": \"AI-LOC-01\", \"suggested_location\": \"1-1-1-2\", \"reason\": \"A类热度（出库27次 / 1910.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放\", \"expected_gain\": \"当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善；综合得分提升约 84.9%（同口径含层惩罚与关联奖励）\"}, {\"sku_code\": \"AI-BATTERY-01\", \"current_location\": \"AI-LOC-02\", \"suggested_location\": \"1-1-1-2\", \"reason\": \"B类热度（出库25次 / 1071.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放\", \"expected_gain\": \"当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善；综合得分提升约 74.8%（同口径含层惩罚与关联奖励）\"}, {\"sku_code\": \"AI-GEAR-01\", \"current_location\": \"AI-LOC-03\", \"suggested_location\": \"1-1-1-2\", \"reason\": \"B类热度（出库23次 / 852.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放\", \"expected_gain\": \"当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善；综合得分提升约 24.3%（同口径含层惩罚与关联奖励）\"}, {\"sku_code\": \"456\", \"current_location\": \"未分配\", \"suggested_location\": \"1-2-4-1\", \"reason\": \"C类热度（出库3次 / 241.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放\", \"expected_gain\": \"尚未分配库位，无法计算收益\"}, {\"sku_code\": \"sku1\", \"current_location\": \"未分配\", \"suggested_location\": \"AI-LOC-03\", \"reason\": \"C类热度（出库3次 / 120.0000件）；靠近拣货锚点；与2个SKU同单共现，建议相邻存放；重品优先下层\", \"expected_gain\": \"尚未分配库位，无法计算收益\"}], \"data_quality\": {\"sample_days\": 54, \"movement_count\": 122, \"confidence\": \"high\", \"warnings\": []}, \"anchor_assumption\": \"拣货区库区中心作为拣货口锚点\"}"
+        }
+      ],
+      "result_count": 5,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "forecast_demand",
+      "label": "需求预测",
+      "question": "预测未来7天需求",
+      "http_status": 200,
+      "elapsed_seconds": 2.81,
+      "answer": "物料编码为 AI-MOTOR-01 的物料在未来7天内的需求预测如下：\n\n- 平均每日需求量：35.37 件\n- 总需求量预测：775.64 件\n- 需求量可能范围：620.51 至 930.77 件\n\n以上为只读建议，需人工确认后执行。",
+      "mode": "native",
+      "suggestions_count": 1,
+      "audit_error": "",
+      "called_tools": [
+        "forecast_demand"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "forecast_demand",
+        "arguments": {
+          "days": 7
+        },
+        "ok": true,
+        "error": "",
+        "count": 1,
+        "tool_name": "forecast_demand",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "sku_filter": "AI-MOTOR-01",
+          "requires_confirmation": true,
+          "as_of": "2026-12-11T13:29:09.020744",
+          "reason_code": null,
+          "total_count": 1,
+          "returned_count": 1,
+          "truncated": false
+        },
+        "data_preview": "[{\"sku_id\": 990000000000201, \"sku_code\": \"AI-MOTOR-01\", \"sample_days\": 54, \"active_sample_days\": 23, \"seasonal_missing_slots\": [3, 5, 6], \"historical_out_qty\": \"1910.0000\", \"avg_daily_demand\": \"35.37\", \"trend_pct\": \"200.0\", \"horizon_days\": 7, \"forecast_qty\": \"775.64\", \"confidence_low\": \"620.51\", \"confidence_high\": \"930.77\", \"method\": \"按完整日期窗口补零 + 前后半段移动平均 + 平滑趋势（分母 max(early, early_floor=1.0)，钳制 [-0.9,2.0]，区间 [0.8,1.2]） + 7日季节基线（23个有效出库日，混合权重 0.4，3个无样本日按中性系数1.0处理）\", \"method_display\": \"依据历史出库量、近期趋势和周季节波动估算，并给出可能范围；仅供备货参考。\"}]"
+      },
+      "summaries": [
+        {
+          "name": "forecast_demand",
+          "arguments": {
+            "days": 7
+          },
+          "ok": true,
+          "error": "",
+          "count": 1,
+          "tool_name": "forecast_demand",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "sku_filter": "AI-MOTOR-01",
+            "requires_confirmation": true,
+            "as_of": "2026-12-11T13:29:09.020744",
+            "reason_code": null,
+            "total_count": 1,
+            "returned_count": 1,
+            "truncated": false
+          },
+          "data_preview": "[{\"sku_id\": 990000000000201, \"sku_code\": \"AI-MOTOR-01\", \"sample_days\": 54, \"active_sample_days\": 23, \"seasonal_missing_slots\": [3, 5, 6], \"historical_out_qty\": \"1910.0000\", \"avg_daily_demand\": \"35.37\", \"trend_pct\": \"200.0\", \"horizon_days\": 7, \"forecast_qty\": \"775.64\", \"confidence_low\": \"620.51\", \"confidence_high\": \"930.77\", \"method\": \"按完整日期窗口补零 + 前后半段移动平均 + 平滑趋势（分母 max(early, early_floor=1.0)，钳制 [-0.9,2.0]，区间 [0.8,1.2]） + 7日季节基线（23个有效出库日，混合权重 0.4，3个无样本日按中性系数1.0处理）\", \"method_display\": \"依据历史出库量、近期趋势和周季节波动估算，并给出可能范围；仅供备货参考。\"}]"
+        }
+      ],
+      "result_count": 1,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "predict_stockout",
+      "label": "缺货预测",
+      "question": "哪些物料会缺货",
+      "http_status": 200,
+      "elapsed_seconds": 3.43,
+      "answer": "物料编码为 AI-MOTOR-01 的物料可能会缺货，当前可用量为 250.00，平均每日需求量为 35.37，预计在 7.1 天后会缺货，建议关注该物料的库存情况。",
+      "mode": "native",
+      "suggestions_count": 1,
+      "audit_error": "",
+      "called_tools": [
+        "predict_stockout"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "predict_stockout",
+        "arguments": {},
+        "ok": true,
+        "error": "",
+        "count": 1,
+        "tool_name": "predict_stockout",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "sku_filter": "AI-MOTOR-01",
+          "requires_confirmation": true,
+          "as_of": "2026-12-11T13:29:12.850950",
+          "source_inventory_limit": 200,
+          "basis": "需求预测 + 可用库存 + 在途入库 + 预警阈值",
+          "reason_code": null,
+          "total_count": 1,
+          "returned_count": 1,
+          "truncated": false
+        },
+        "data_preview": "[{\"sku_code\": \"AI-MOTOR-01\", \"available_qty\": \"250.00\", \"in_transit_qty\": \"0.00\", \"effective_available_qty\": \"250.00\", \"in_transit_arrival_days\": null, \"avg_daily_demand\": \"35.37\", \"days_to_stockout\": \"7.1\", \"horizon_days\": 14, \"risk_level\": \"中\", \"threshold_min_stock\": \"20.0000\", \"in_transit_note\": \"无在途入库单据\", \"reason\": \"现货可支撑 7.1 天；无在途入库单据；综合可支撑 7.1 天；预警阈值 20.0000\"}]"
+      },
+      "summaries": [
+        {
+          "name": "predict_stockout",
+          "arguments": {},
+          "ok": true,
+          "error": "",
+          "count": 1,
+          "tool_name": "predict_stockout",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "sku_filter": "AI-MOTOR-01",
+            "requires_confirmation": true,
+            "as_of": "2026-12-11T13:29:12.850950",
+            "source_inventory_limit": 200,
+            "basis": "需求预测 + 可用库存 + 在途入库 + 预警阈值",
+            "reason_code": null,
+            "total_count": 1,
+            "returned_count": 1,
+            "truncated": false
+          },
+          "data_preview": "[{\"sku_code\": \"AI-MOTOR-01\", \"available_qty\": \"250.00\", \"in_transit_qty\": \"0.00\", \"effective_available_qty\": \"250.00\", \"in_transit_arrival_days\": null, \"avg_daily_demand\": \"35.37\", \"days_to_stockout\": \"7.1\", \"horizon_days\": 14, \"risk_level\": \"中\", \"threshold_min_stock\": \"20.0000\", \"in_transit_note\": \"无在途入库单据\", \"reason\": \"现货可支撑 7.1 天；无在途入库单据；综合可支撑 7.1 天；预警阈值 20.0000\"}]"
+        }
+      ],
+      "result_count": 1,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "suggest_replenishment",
+      "label": "补货建议",
+      "question": "生成补货建议",
+      "http_status": 200,
+      "elapsed_seconds": 4.51,
+      "answer": "根据补货建议，物料编码为 AI-MOTOR-01 的物料需要补货。当前可用量为 250.00，建议补货量为 351.29。补货触发原因是预测缺口，补货阈值为 20.0000，补货确认需要人工审核。请确认是否执行补货操作。",
+      "mode": "native",
+      "suggestions_count": 1,
+      "audit_error": "",
+      "called_tools": [
+        "suggest_replenishment"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "suggest_replenishment",
+        "arguments": {},
+        "ok": true,
+        "error": "",
+        "count": 1,
+        "tool_name": "suggest_replenishment",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "sku_filter": "AI-MOTOR-01",
+          "warehouse_filter": null,
+          "requires_confirmation": true,
+          "as_of": "2026-12-11T13:29:16.974232",
+          "source_inventory_limit": 200,
+          "basis": "需求预测 + 可用库存 + 同SKU在途入库 + 预警阈值",
+          "reason_code": null,
+          "total_count": 1,
+          "returned_count": 1,
+          "truncated": false
+        },
+        "data_preview": "[{\"sku_code\": \"AI-MOTOR-01\", \"suggested_qty\": \"351.29\", \"available_qty\": \"250.00\", \"effective_available_qty\": \"250.00\", \"in_transit_qty\": \"0.00\", \"in_transit_arrival_days\": null, \"in_transit_note\": \"无在途入库单据\", \"forecast_window_qty\": \"601.29\", \"lead_time_days\": 3, \"trigger\": \"预测缺口\", \"threshold_min_stock\": \"20.0000\", \"warehouse_code\": \"ck2\"}]"
+      },
+      "summaries": [
+        {
+          "name": "suggest_replenishment",
+          "arguments": {},
+          "ok": true,
+          "error": "",
+          "count": 1,
+          "tool_name": "suggest_replenishment",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "sku_filter": "AI-MOTOR-01",
+            "warehouse_filter": null,
+            "requires_confirmation": true,
+            "as_of": "2026-12-11T13:29:16.974232",
+            "source_inventory_limit": 200,
+            "basis": "需求预测 + 可用库存 + 同SKU在途入库 + 预警阈值",
+            "reason_code": null,
+            "total_count": 1,
+            "returned_count": 1,
+            "truncated": false
+          },
+          "data_preview": "[{\"sku_code\": \"AI-MOTOR-01\", \"suggested_qty\": \"351.29\", \"available_qty\": \"250.00\", \"effective_available_qty\": \"250.00\", \"in_transit_qty\": \"0.00\", \"in_transit_arrival_days\": null, \"in_transit_note\": \"无在途入库单据\", \"forecast_window_qty\": \"601.29\", \"lead_time_days\": 3, \"trigger\": \"预测缺口\", \"threshold_min_stock\": \"20.0000\", \"warehouse_code\": \"ck2\"}]"
+        }
+      ],
+      "result_count": 1,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "suggest_transfer",
+      "label": "跨仓调拨",
+      "question": "跨仓调拨建议",
+      "http_status": 200,
+      "elapsed_seconds": 4.76,
+      "answer": "系统建议从仓库 仓库1 调拨物料 AI-BATTERY-01 到仓库 仓库2，仓库1 当前可用量为 200.00，富余 50.00；仓库2 当前可用量为 0.00，原始缺口 150.00，同 SKU 在途入库量为 0.00，实际缺口 150.00。需求口径 max(日均0×提前期3天, 安全库存150.0000)=150.00，建议调拨 50.00。请确认是否执行此建议。",
+      "mode": "native",
+      "suggestions_count": 1,
+      "audit_error": "",
+      "called_tools": [
+        "suggest_transfer"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "suggest_transfer",
+        "arguments": {},
+        "ok": true,
+        "error": "",
+        "count": 1,
+        "tool_name": "suggest_transfer",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "requires_confirmation": true,
+          "as_of": "2026-12-11T13:29:20.574486",
+          "source_inventory_limit": 200,
+          "basis": "库存快照 + 同SKU在途入库 + 未带SKU任务提示",
+          "reason_code": null,
+          "total_count": 1,
+          "returned_count": 1,
+          "truncated": false
+        },
+        "data_preview": "[{\"sku_code\": \"AI-BATTERY-01\", \"source_warehouse\": \"ck1\", \"target_warehouse\": \"ck2\", \"source_available\": \"200.00\", \"target_available\": \"0.00\", \"source_surplus\": \"50.00\", \"target_gap\": \"150.00\", \"target_in_transit_qty\": \"0.00\", \"target_in_transit_arrival_days\": null, \"required_qty\": \"150.00\", \"suggested_qty\": \"50.00\", \"threshold_min_stock\": \"150.0000\", \"lead_time_days\": 3, \"reason\": \"ck1 可用 200.00，富余 50.00；ck2 可用 0.00，原始缺口 150.00，同 SKU 在途入库 0.00，实际缺口 150.00；需求口径 max(日均0×提前期3天, 安全库存150.0000)=150.00，建议调拨 50.00\", \"in_transit_basis\": \"同 SKU 在途入库已扣减 0.00，预计到货 None 天；未带 SKU 的未完成任务仅提示：RW-20261211-0002, RW-20261208-0001, RW-20261202-0001\"}]"
+      },
+      "summaries": [
+        {
+          "name": "suggest_transfer",
+          "arguments": {},
+          "ok": true,
+          "error": "",
+          "count": 1,
+          "tool_name": "suggest_transfer",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "requires_confirmation": true,
+            "as_of": "2026-12-11T13:29:20.574486",
+            "source_inventory_limit": 200,
+            "basis": "库存快照 + 同SKU在途入库 + 未带SKU任务提示",
+            "reason_code": null,
+            "total_count": 1,
+            "returned_count": 1,
+            "truncated": false
+          },
+          "data_preview": "[{\"sku_code\": \"AI-BATTERY-01\", \"source_warehouse\": \"ck1\", \"target_warehouse\": \"ck2\", \"source_available\": \"200.00\", \"target_available\": \"0.00\", \"source_surplus\": \"50.00\", \"target_gap\": \"150.00\", \"target_in_transit_qty\": \"0.00\", \"target_in_transit_arrival_days\": null, \"required_qty\": \"150.00\", \"suggested_qty\": \"50.00\", \"threshold_min_stock\": \"150.0000\", \"lead_time_days\": 3, \"reason\": \"ck1 可用 200.00，富余 50.00；ck2 可用 0.00，原始缺口 150.00，同 SKU 在途入库 0.00，实际缺口 150.00；需求口径 max(日均0×提前期3天, 安全库存150.0000)=150.00，建议调拨 50.00\", \"in_transit_basis\": \"同 SKU 在途入库已扣减 0.00，预计到货 None 天；未带 SKU 的未完成任务仅提示：RW-20261211-0002, RW-20261208-0001, RW-20261202-0001\"}]"
+        }
+      ],
+      "result_count": 1,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "forecast_labor",
+      "label": "人力预测",
+      "question": "人力需求预测",
+      "http_status": 200,
+      "elapsed_seconds": 4.81,
+      "answer": "人力需求预测结果显示，在未来7天内，仓库的平均订单量为每天2个，平均任务量为每天1.18个，预计订单量为14个，预计任务量为8.27个，预计需要的工时为9.04小时。建议的人力配置为1人。\n\n算法版本为2026年12月11日.7，参数配置来源于业务经验值，后续可进行OLS校准。此建议为只读草稿，需人工确认。\n\n请根据实际情况进行确认。",
+      "mode": "native",
+      "suggestions_count": 0,
+      "audit_error": "",
+      "called_tools": [
+        "forecast_labor"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "forecast_labor",
+        "arguments": {
+          "days": 7
+        },
+        "ok": true,
+        "error": "",
+        "count": 1,
+        "tool_name": "forecast_labor",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "requires_confirmation": true,
+          "as_of": "2026-12-11T13:29:26.111896",
+          "reason_code": null
+        },
+        "data_preview": "{\"warehouse_code\": \"全部仓\", \"history_days\": 11, \"avg_orders_per_day\": 2.0, \"avg_tasks_per_day\": 1.18, \"avg_pick_lines_per_day\": 0.0, \"forecast_orders\": 14.0, \"forecast_tasks\": 8.27, \"forecast_labor_hours\": 9.04, \"suggested_headcount\": 1, \"horizon_days\": 7, \"weight_source\": \"config/algorithm_params.yaml（业务经验值，后续可 OLS 校准）\", \"pick_line_source\": \"未接真实拣选行字段，本版不计入\", \"method\": \"历史日均订单×0.35 + 任务×0.5 + 拣选行×0.0（人时），按班次 8 小时折算；拣选行未接真实字段，本版不计入\"}"
+      },
+      "summaries": [
+        {
+          "name": "forecast_labor",
+          "arguments": {
+            "days": 7
+          },
+          "ok": true,
+          "error": "",
+          "count": 1,
+          "tool_name": "forecast_labor",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "requires_confirmation": true,
+            "as_of": "2026-12-11T13:29:26.111896",
+            "reason_code": null
+          },
+          "data_preview": "{\"warehouse_code\": \"全部仓\", \"history_days\": 11, \"avg_orders_per_day\": 2.0, \"avg_tasks_per_day\": 1.18, \"avg_pick_lines_per_day\": 0.0, \"forecast_orders\": 14.0, \"forecast_tasks\": 8.27, \"forecast_labor_hours\": 9.04, \"suggested_headcount\": 1, \"horizon_days\": 7, \"weight_source\": \"config/algorithm_params.yaml（业务经验值，后续可 OLS 校准）\", \"pick_line_source\": \"未接真实拣选行字段，本版不计入\", \"method\": \"历史日均订单×0.35 + 任务×0.5 + 拣选行×0.0（人时），按班次 8 小时折算；拣选行未接真实字段，本版不计入\"}"
+        }
+      ],
+      "result_count": 1,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "detect_anomalies",
+      "label": "异常检测",
+      "question": "异常检测",
+      "http_status": 200,
+      "elapsed_seconds": 19.82,
+      "answer": "异常检测结果显示：\n\n1. 入库短收：\n   - 文档编号：AI-RK-001，物料编码：AI-MOTOR-01，短缺数量：15.0000，严重程度：高，提示：应收 200.0000，实收 185.0000，核对供应商送货单。\n   - 文档编号：AI-RK-002，物料编码：AI-GEAR-01，短缺数量：5.0000，严重程度：高，提示：应收 50.0000，实收 45.0000，核对供应商送货单。\n\n2. 盘点差异（盘盈）：\n   - 文档编号：无，物料编码：dacilun，盘盈数量：-10.0000，严重程度：中，提示：盘盈；账面 0.0000，实盘 10.0000，库位 1-2-4-1。\n   - 文档编号：无，物料编码：dengju，盘盈数量：-10.0000，严重程度：中，提示：盘盈；账面 0.0000，实盘 10.0000，库位 1-2-4-1。\n   - 文档编号：PD-20261201-0002，物料编码：456，盘盈数量：-10.0000，严重程度：中，提示：盘盈；账面 0.0000，实盘 10.0000，库位 1-2-1-2。\n   - 文档编号：PD-20261201-0002，物料编码：dacilun，盘盈数量：-10.0000，严重程度：中，提示：盘盈；账面 0.0000，实盘 10.0000，库位 1-2-1-2。\n   - 文档编号：PD-20261201-0003，物料编码：sku1，盘盈数量：-100.0000，严重程度：高，提示：盘盈；账面 0.0000，实盘 100.0000，库位 2-1-4-2。\n   - 文档编号：PD-20261201-0003，物料编码：456，盘盈数量：-100.0000，严重程度：高，提示：盘盈；账面 0.0000，实盘 100.0000，库位 2-1-4-2。\n\n3. 盘点录入缺失：\n   - 文档编号：PD-20261202-0001，物料编码：dacilun，应盘数量：6，已录数量：1，严重程度：高，提示：应盘 6 项，已录 1 项。\n   - 文档编号：PD-20261202-0001，物料编码：dengju，应盘数量：6，已录数量：1，严重程度：高，提示：应盘 6 项，已录 1 项。\n   - 文档编号：PD-20261202-0001，物料编码：sku1，应盘数量：6，已录数量：1，严重程度：高，提示：应盘 6 项，已录 1 项。\n   - 文档编号：PD-20261202-0001，物料编码：456，应盘数量：6，已录数量：1，严重程度：高，提示：应盘 6 项，已录 1 项。\n\n以上异常情况需要进一步确认和处理。",
+      "mode": "native",
+      "suggestions_count": 1,
+      "audit_error": "",
+      "called_tools": [
+        "detect_anomalies"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "detect_anomalies",
+        "arguments": {},
+        "ok": true,
+        "error": "",
+        "count": 50,
+        "tool_name": "detect_anomalies",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "warehouse_filter": null,
+          "requires_confirmation": true,
+          "as_of": "2026-12-11T13:29:30.759648",
+          "reason_code": null,
+          "total_count": 50,
+          "returned_count": 30,
+          "truncated": true
+        },
+        "data_preview": "[{\"type\": \"入库短收\", \"doc_no\": \"AI-RK-001\", \"sku_code\": \"AI-MOTOR-01\", \"delta_qty\": \"15.0000\", \"severity\": \"高\", \"clue\": \"应收 200.0000，实收 185.0000，核对供应商送货单\"}, {\"type\": \"入库短收\", \"doc_no\": \"AI-RK-002\", \"sku_code\": \"AI-GEAR-01\", \"delta_qty\": \"5.0000\", \"severity\": \"高\", \"clue\": \"应收 50.0000，实收 45.0000，核对供应商送货单\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"\", \"sku_code\": \"dacilun\", \"delta_qty\": \"-10.0000\", \"severity\": \"中\", \"clue\": \"盘盈；账面 0.0000，实盘 10.0000，库位 1-2-4-1\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"\", \"sku_code\": \"dengju\", \"delta_qty\": \"-10.0000\", \"severity\": \"中\", \"clue\": \"盘盈；账面 0.0000，实盘 10.0000，库位 1-2-4-1\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"PD-20261201-0002\", \"sku_code\": \"456\", \"delta_qty\": \"-10.0000\", \"severity\": \"中\", \"clue\": \"盘盈；账面 0.0000，实盘 10.0000，库位 1-2-1-2\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"PD-20261201-0002\", \"sku_code\": \"dacilun\", \"delta_qty\": \"-10.0000\", \"severity\": \"中\", \"clue\": \"盘盈；账面 0.0000，实盘 10.0000，库位 1-2-1-2\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"PD-20261201-0003\", \"sku_code\": \"sku1\", \"delta_qty\": \"-100.0000\", \"severity\": \"高\", \"clue\": \"盘盈；账面 0.0000，实盘 100.0000，库位 2-1-4-2\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"PD-20261201-0003\", \"sku_code\": \"456\", \"delta_qty\": \"-100.0000\", \"severity\": \"高\", \"clue\": \"盘盈；账面 0.0000，实盘 100.0000，库位 2-1-4-2\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"dacilun\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"dengju\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"sku1\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"456\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"dacilun\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"dengju\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"se…"
+      },
+      "summaries": [
+        {
+          "name": "detect_anomalies",
+          "arguments": {},
+          "ok": true,
+          "error": "",
+          "count": 50,
+          "tool_name": "detect_anomalies",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "warehouse_filter": null,
+            "requires_confirmation": true,
+            "as_of": "2026-12-11T13:29:30.759648",
+            "reason_code": null,
+            "total_count": 50,
+            "returned_count": 30,
+            "truncated": true
+          },
+          "data_preview": "[{\"type\": \"入库短收\", \"doc_no\": \"AI-RK-001\", \"sku_code\": \"AI-MOTOR-01\", \"delta_qty\": \"15.0000\", \"severity\": \"高\", \"clue\": \"应收 200.0000，实收 185.0000，核对供应商送货单\"}, {\"type\": \"入库短收\", \"doc_no\": \"AI-RK-002\", \"sku_code\": \"AI-GEAR-01\", \"delta_qty\": \"5.0000\", \"severity\": \"高\", \"clue\": \"应收 50.0000，实收 45.0000，核对供应商送货单\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"\", \"sku_code\": \"dacilun\", \"delta_qty\": \"-10.0000\", \"severity\": \"中\", \"clue\": \"盘盈；账面 0.0000，实盘 10.0000，库位 1-2-4-1\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"\", \"sku_code\": \"dengju\", \"delta_qty\": \"-10.0000\", \"severity\": \"中\", \"clue\": \"盘盈；账面 0.0000，实盘 10.0000，库位 1-2-4-1\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"PD-20261201-0002\", \"sku_code\": \"456\", \"delta_qty\": \"-10.0000\", \"severity\": \"中\", \"clue\": \"盘盈；账面 0.0000，实盘 10.0000，库位 1-2-1-2\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"PD-20261201-0002\", \"sku_code\": \"dacilun\", \"delta_qty\": \"-10.0000\", \"severity\": \"中\", \"clue\": \"盘盈；账面 0.0000，实盘 10.0000，库位 1-2-1-2\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"PD-20261201-0003\", \"sku_code\": \"sku1\", \"delta_qty\": \"-100.0000\", \"severity\": \"高\", \"clue\": \"盘盈；账面 0.0000，实盘 100.0000，库位 2-1-4-2\"}, {\"type\": \"盘点差异（盘盈）\", \"direction\": \"盘盈\", \"doc_no\": \"PD-20261201-0003\", \"sku_code\": \"456\", \"delta_qty\": \"-100.0000\", \"severity\": \"高\", \"clue\": \"盘盈；账面 0.0000，实盘 100.0000，库位 2-1-4-2\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"dacilun\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"dengju\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"sku1\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"456\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"dacilun\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": \"dengju\", \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"severity\": \"高\", \"clue\": \"应盘 6 项，已录 1 项\"}, {\"type\": \"盘点录入缺失\", \"doc_no\": \"PD-20261202-0001\", \"sku_code\": null, \"delta_qty\": \"5\", \"se…"
+        }
+      ],
+      "result_count": 50,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "predict_fulfillment_risk",
+      "label": "履约风险",
+      "question": "履约风险",
+      "http_status": 200,
+      "elapsed_seconds": 5.93,
+      "answer": "以下为查询结果（数字与系统记录一致）：\n• 订单号：AI-DLY-001；仓库编码：仓库1；计划时间：2026年12月04日 19时56分58秒；实际时间：2026年12月06日 19时56分58秒；延迟小时数：48.0；风险等级：高；历史准时率：0.0；处理建议：立即通知主管，核查任务异常并改派\n• 订单号：AI-DLY-002；仓库编码：仓库1；计划时间：2026年12月05日 19时56分58秒；实际时间：2026年12月06日 13时56分58秒；延迟小时数：18.0；风险等级：高；历史准时率：0.0；处理建议：立即通知主管，核查任务异常并改派\n共 2 条",
+      "mode": "native",
+      "suggestions_count": 1,
+      "audit_error": "",
+      "called_tools": [
+        "predict_fulfillment_risk"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "predict_fulfillment_risk",
+        "arguments": {},
+        "ok": true,
+        "error": "",
+        "count": 2,
+        "tool_name": "predict_fulfillment_risk",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "warnings": [],
+          "requires_confirmation": true,
+          "as_of": "2026-12-11T13:29:50.169304",
+          "reason_code": null,
+          "total_count": 2,
+          "returned_count": 2,
+          "truncated": false
+        },
+        "data_preview": "[{\"order_no\": \"AI-DLY-001\", \"warehouse_code\": \"ck1\", \"plan_time\": \"2026-12-04T19:56:58\", \"actual_time\": \"2026-12-06T19:56:58\", \"delay_hours\": 48.0, \"risk_level\": \"高\", \"historical_on_time_rate\": 0.0, \"escalation\": \"立即通知主管，核查任务异常并改派\"}, {\"order_no\": \"AI-DLY-002\", \"warehouse_code\": \"ck1\", \"plan_time\": \"2026-12-05T19:56:58\", \"actual_time\": \"2026-12-06T13:56:58\", \"delay_hours\": 18.0, \"risk_level\": \"高\", \"historical_on_time_rate\": 0.0, \"escalation\": \"立即通知主管，核查任务异常并改派\"}]"
+      },
+      "summaries": [
+        {
+          "name": "predict_fulfillment_risk",
+          "arguments": {},
+          "ok": true,
+          "error": "",
+          "count": 2,
+          "tool_name": "predict_fulfillment_risk",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "warnings": [],
+            "requires_confirmation": true,
+            "as_of": "2026-12-11T13:29:50.169304",
+            "reason_code": null,
+            "total_count": 2,
+            "returned_count": 2,
+            "truncated": false
+          },
+          "data_preview": "[{\"order_no\": \"AI-DLY-001\", \"warehouse_code\": \"ck1\", \"plan_time\": \"2026-12-04T19:56:58\", \"actual_time\": \"2026-12-06T19:56:58\", \"delay_hours\": 48.0, \"risk_level\": \"高\", \"historical_on_time_rate\": 0.0, \"escalation\": \"立即通知主管，核查任务异常并改派\"}, {\"order_no\": \"AI-DLY-002\", \"warehouse_code\": \"ck1\", \"plan_time\": \"2026-12-05T19:56:58\", \"actual_time\": \"2026-12-06T13:56:58\", \"delay_hours\": 18.0, \"risk_level\": \"高\", \"historical_on_time_rate\": 0.0, \"escalation\": \"立即通知主管，核查任务异常并改派\"}]"
+        }
+      ],
+      "result_count": 2,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "predict_maintenance",
+      "label": "设备维护",
+      "question": "设备维护预测",
+      "http_status": 200,
+      "elapsed_seconds": 20.35,
+      "answer": "以下是设备维护预测结果：\n\n1. 设备代码：AI-DEV-1210-01\n   - 设备名称：AI测试堆垛机已修改\n   - 维护类型：维修\n   - 平均维护间隔：45.0 天\n   - 上次维护时间：2026年12月10日 12时32分34秒\n   - 下次维护窗口：2027年01月24日 12时32分34秒\n   - 已过天数：1 天\n   - 风险等级：低\n   - 平均人工小时：0.0 小时\n   - 平均成本：0.00 元\n   - 原因：近1次维护平均间隔 45.0 天，已过 1 天，规则周期 45 天\n\n2. 设备代码：AI-NATIVE-DEV-01\n   - 设备名称：AI原生设备01已修改\n   - 维护类型：保养\n   - 平均维护间隔：45.0 天\n   - 上次维护时间：2026年12月10日 15时00分09秒\n   - 下次维护窗口：2027年01月24日 15时00分09秒\n   - 已过天数：0 天\n   - 风险等级：低\n   - 平均人工小时：0.0 小时\n   - 平均成本：0.00 元\n   - 原因：近1次维护平均间隔 45.0 天，已过 0 天，规则周期 45 天\n\n3. 设备代码：dev2\n   - 设备名称：堆垛机2\n   - 维护类型：保养\n   - 平均维护间隔：86.7 天\n   - 上次维护时间：2026年11月18日 16时59分28秒\n   - 下次维护窗口：2027年02月12日 16时59分28秒\n   - 已过天数：22 天\n   - 风险等级：低\n   - 平均人工小时：7.5 小时\n   - 平均成本：151.25 元\n   - 原因：近4次维护平均间隔 86.7 天，已过 22 天，规则周期 180 天\n\n4. 设备代码：device1\n   - 设备名称：垛机1\n   - 维护类型：保养\n   - 平均维护间隔：75.0 天\n   - 上次维护时间：2026年11月18日 16时38分43秒\n   - 下次维护窗口：2027年02月01日 16时38分43秒\n   - 已过天数：22 天\n   - 风险等级：低\n   - 平均人工小时：1.32 小时\n   - 平均成本：131.25 元\n   - 原因：近4次维护平均间隔 75.0 天，已过 22 天，规则周期 180 天\n\n5. 设备代码：dj_tp8r1r\n   - 设备名称：剁机\n   - 维护类型：点检\n   - 平均维护间隔：105.0 天\n   - 上次维护时间：2026年08月24日 19时56分58秒\n   - 下次维护窗口：2026年12月07日 19时56分58秒\n   - 已过天数：108 天\n   - 风险等级：低\n   - 平均人工小时：1.88 小时\n   - 平均成本：187.50 元\n   - 原因：近2次维护平均间隔 105.0 天，已过 108 天，规则周期 180 天\n\n以上预测结果为只读草稿，需人工确认。",
+      "mode": "native",
+      "suggestions_count": 5,
+      "audit_error": "",
+      "called_tools": [
+        "predict_maintenance"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "predict_maintenance",
+        "arguments": {},
+        "ok": true,
+        "error": "",
+        "count": 5,
+        "tool_name": "predict_maintenance",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "warnings": [],
+          "requires_confirmation": true,
+          "as_of": "2026-12-11T13:29:56.370246",
+          "reason_code": null,
+          "total_count": 5,
+          "returned_count": 5,
+          "truncated": false
+        },
+        "data_preview": "[{\"device_code\": \"AI-DEV-1210-01\", \"device_name\": \"AI测试堆垛机已修改\", \"maintenance_type\": 2, \"sample_records\": 1, \"avg_interval_days\": 45.0, \"last_report_time\": \"2026-12-10T12:32:34\", \"next_maintenance_window\": \"2027-01-24T12:32:34\", \"elapsed_days\": 1, \"risk_level\": \"低\", \"avg_labor_hours\": 0.0, \"avg_cost\": \"0.00\", \"reason\": \"近1次维护平均间隔 45.0 天，已过 1 天，规则周期 45 天\"}, {\"device_code\": \"AI-NATIVE-DEV-01\", \"device_name\": \"AI原生设备01已修改\", \"maintenance_type\": 1, \"sample_records\": 1, \"avg_interval_days\": 45.0, \"last_report_time\": \"2026-12-10T15:00:09\", \"next_maintenance_window\": \"2027-01-24T15:00:09\", \"elapsed_days\": 0, \"risk_level\": \"低\", \"avg_labor_hours\": 0.0, \"avg_cost\": \"0.00\", \"reason\": \"近1次维护平均间隔 45.0 天，已过 0 天，规则周期 45 天\"}, {\"device_code\": \"dev2\", \"device_name\": \"堆垛机2\", \"maintenance_type\": 1, \"sample_records\": 4, \"avg_interval_days\": 86.7, \"last_report_time\": \"2026-11-18T16:59:28\", \"next_maintenance_window\": \"2027-02-12T16:59:28\", \"elapsed_days\": 22, \"risk_level\": \"低\", \"avg_labor_hours\": 7.5, \"avg_cost\": \"151.25\", \"reason\": \"近4次维护平均间隔 86.7 天，已过 22 天，规则周期 180 天\"}, {\"device_code\": \"device1\", \"device_name\": \"垛机1\", \"maintenance_type\": 1, \"sample_records\": 4, \"avg_interval_days\": 75.0, \"last_report_time\": \"2026-11-18T16:38:43\", \"next_maintenance_window\": \"2027-02-01T16:38:43\", \"elapsed_days\": 22, \"risk_level\": \"低\", \"avg_labor_hours\": 1.32, \"avg_cost\": \"131.25\", \"reason\": \"近4次维护平均间隔 75.0 天，已过 22 天，规则周期 180 天\"}, {\"device_code\": \"dj_tp8r1r\", \"device_name\": \"剁机\", \"maintenance_type\": 3, \"sample_records\": 2, \"avg_interval_days\": 105.0, \"last_report_time\": \"2026-08-24T19:56:58\", \"next_maintenance_window\": \"2026-12-07T19:56:58\", \"elapsed_days\": 108, \"risk_level\": \"低\", \"avg_labor_hours\": 1.88, \"avg_cost\": \"187.50\", \"reason\": \"近2次维护平均间隔 105.0 天，已过 108 天，规则周期 180 天\"}]"
+      },
+      "summaries": [
+        {
+          "name": "predict_maintenance",
+          "arguments": {},
+          "ok": true,
+          "error": "",
+          "count": 5,
+          "tool_name": "predict_maintenance",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "warnings": [],
+            "requires_confirmation": true,
+            "as_of": "2026-12-11T13:29:56.370246",
+            "reason_code": null,
+            "total_count": 5,
+            "returned_count": 5,
+            "truncated": false
+          },
+          "data_preview": "[{\"device_code\": \"AI-DEV-1210-01\", \"device_name\": \"AI测试堆垛机已修改\", \"maintenance_type\": 2, \"sample_records\": 1, \"avg_interval_days\": 45.0, \"last_report_time\": \"2026-12-10T12:32:34\", \"next_maintenance_window\": \"2027-01-24T12:32:34\", \"elapsed_days\": 1, \"risk_level\": \"低\", \"avg_labor_hours\": 0.0, \"avg_cost\": \"0.00\", \"reason\": \"近1次维护平均间隔 45.0 天，已过 1 天，规则周期 45 天\"}, {\"device_code\": \"AI-NATIVE-DEV-01\", \"device_name\": \"AI原生设备01已修改\", \"maintenance_type\": 1, \"sample_records\": 1, \"avg_interval_days\": 45.0, \"last_report_time\": \"2026-12-10T15:00:09\", \"next_maintenance_window\": \"2027-01-24T15:00:09\", \"elapsed_days\": 0, \"risk_level\": \"低\", \"avg_labor_hours\": 0.0, \"avg_cost\": \"0.00\", \"reason\": \"近1次维护平均间隔 45.0 天，已过 0 天，规则周期 45 天\"}, {\"device_code\": \"dev2\", \"device_name\": \"堆垛机2\", \"maintenance_type\": 1, \"sample_records\": 4, \"avg_interval_days\": 86.7, \"last_report_time\": \"2026-11-18T16:59:28\", \"next_maintenance_window\": \"2027-02-12T16:59:28\", \"elapsed_days\": 22, \"risk_level\": \"低\", \"avg_labor_hours\": 7.5, \"avg_cost\": \"151.25\", \"reason\": \"近4次维护平均间隔 86.7 天，已过 22 天，规则周期 180 天\"}, {\"device_code\": \"device1\", \"device_name\": \"垛机1\", \"maintenance_type\": 1, \"sample_records\": 4, \"avg_interval_days\": 75.0, \"last_report_time\": \"2026-11-18T16:38:43\", \"next_maintenance_window\": \"2027-02-01T16:38:43\", \"elapsed_days\": 22, \"risk_level\": \"低\", \"avg_labor_hours\": 1.32, \"avg_cost\": \"131.25\", \"reason\": \"近4次维护平均间隔 75.0 天，已过 22 天，规则周期 180 天\"}, {\"device_code\": \"dj_tp8r1r\", \"device_name\": \"剁机\", \"maintenance_type\": 3, \"sample_records\": 2, \"avg_interval_days\": 105.0, \"last_report_time\": \"2026-08-24T19:56:58\", \"next_maintenance_window\": \"2026-12-07T19:56:58\", \"elapsed_days\": 108, \"risk_level\": \"低\", \"avg_labor_hours\": 1.88, \"avg_cost\": \"187.50\", \"reason\": \"近2次维护平均间隔 105.0 天，已过 108 天，规则周期 180 天\"}]"
+        }
+      ],
+      "result_count": 5,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "suggest_pick_path",
+      "label": "拣货路径",
+      "question": "拣货路径怎么走",
+      "http_status": 200,
+      "elapsed_seconds": 5.82,
+      "answer": "拣货路径建议如下：\n\n- 波次号：全部待拣任务\n- 策略：最近库位优先\n- 库位顺序：1-1-2-1 -> 1-1-1-2 -> 1-2-4-1 -> 1-2-1-2\n- 预计停靠次数：4 次\n- 预计行走距离：1.0 坐标格（按库位行列格数计算的相对距离，未配置现场格距时为相对值，不是物理米数）\n- 预计耗时：9.5 分钟\n- 拥堵情况：当前任务快照 3 条/当前快照；未配置时间权重，仅作风险提示，未计入耗时\n- 设备可用性：非运行设备 0 台；未配置缓冲权重，仅作风险提示，未计入耗时\n\n此方案为只读草稿，需人工确认。",
+      "mode": "native",
+      "suggestions_count": 0,
+      "audit_error": "",
+      "called_tools": [
+        "suggest_pick_path"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "suggest_pick_path",
+        "arguments": {},
+        "ok": true,
+        "error": "",
+        "count": 1,
+        "tool_name": "suggest_pick_path",
+        "meta": {
+          "algorithm_version": "2026-12-11.7",
+          "params_hash": "9c637f92fd5a2846",
+          "requires_confirmation": true,
+          "as_of": "2026-12-11T13:30:16.192480",
+          "basis": "全仓库位占用 + 当前任务快照 + 设备状态",
+          "routing_strategy": "NEAREST",
+          "reason_code": null
+        },
+        "data_preview": "{\"wave_no\": \"全部待拣任务\", \"routing_strategy\": \"NEAREST\", \"ordered_locations\": [\"1-1-2-1\", \"1-1-1-2\", \"1-2-4-1\", \"1-2-1-2\"], \"stop_count\": 4, \"estimated_distance\": {\"value\": 1.0, \"unit\": \"坐标格\", \"note\": \"按库位行列格数计算的相对距离；未配置现场格距时为相对值，不是物理米数\"}, \"estimated_minutes\": {\"value\": 9.5, \"unit\": \"分钟\"}, \"congestion_factor\": \"当前任务快照 3 条/当前快照；未配置时间权重，仅作风险提示，未计入耗时\", \"device_availability\": \"非运行设备 0 台；未配置缓冲权重，仅作风险提示，未计入耗时\", \"method\": \"启发式就近取货，未强制巷道单向遍历，可能存在局部回头路，建议结合前置区复核；拥堵和设备状态按配置权重处理；耗时公式：(距离(坐标格)×1.5 + 停留点数×2分钟；未标定格距，仅供相对比较)×拥堵系数1.00+非运行设备预占缓冲0.0分钟\"}"
+      },
+      "summaries": [
+        {
+          "name": "suggest_pick_path",
+          "arguments": {},
+          "ok": true,
+          "error": "",
+          "count": 1,
+          "tool_name": "suggest_pick_path",
+          "meta": {
+            "algorithm_version": "2026-12-11.7",
+            "params_hash": "9c637f92fd5a2846",
+            "requires_confirmation": true,
+            "as_of": "2026-12-11T13:30:16.192480",
+            "basis": "全仓库位占用 + 当前任务快照 + 设备状态",
+            "routing_strategy": "NEAREST",
+            "reason_code": null
+          },
+          "data_preview": "{\"wave_no\": \"全部待拣任务\", \"routing_strategy\": \"NEAREST\", \"ordered_locations\": [\"1-1-2-1\", \"1-1-1-2\", \"1-2-4-1\", \"1-2-1-2\"], \"stop_count\": 4, \"estimated_distance\": {\"value\": 1.0, \"unit\": \"坐标格\", \"note\": \"按库位行列格数计算的相对距离；未配置现场格距时为相对值，不是物理米数\"}, \"estimated_minutes\": {\"value\": 9.5, \"unit\": \"分钟\"}, \"congestion_factor\": \"当前任务快照 3 条/当前快照；未配置时间权重，仅作风险提示，未计入耗时\", \"device_availability\": \"非运行设备 0 台；未配置缓冲权重，仅作风险提示，未计入耗时\", \"method\": \"启发式就近取货，未强制巷道单向遍历，可能存在局部回头路，建议结合前置区复核；拥堵和设备状态按配置权重处理；耗时公式：(距离(坐标格)×1.5 + 停留点数×2分钟；未标定格距，仅供相对比较)×拥堵系数1.00+非运行设备预占缓冲0.0分钟\"}"
+        }
+      ],
+      "result_count": 1,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "wms_recommend_putaway",
+      "label": "后台上架最终推荐",
+      "question": "入库单876256749105221上架放哪个库位",
+      "http_status": 200,
+      "elapsed_seconds": 2.33,
+      "answer": "上架库位（已完成内部仲裁，以下为唯一推荐结果，需人工确认后执行）：\n物料 meihao ；应收数量 10.0；最终上架库位 1-1-3-1；库位状态 可用；命中策略 入库策略-空库位；推荐理由 在后台合法候选内，按可配置顺序先验、策略代价、剩余承载和空位优先综合排序；剩余承重kg 1000.0\n以上为系统最终推荐，不需要再选择其他口径。",
+      "mode": "native",
+      "suggestions_count": 0,
+      "audit_error": "",
+      "called_tools": [
+        "wms_recommend_putaway"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "wms_recommend_putaway",
+        "arguments": {
+          "inbound_order_id": 876256749105221
+        },
+        "ok": true,
+        "error": "",
+        "count": 1,
+        "tool_name": "wms_recommend_putaway",
+        "meta": {
+          "source": "WMS 后台合法候选 + AI 仲裁（只读）",
+          "requires_confirmation": true,
+          "final_result": true,
+          "result_mode": "final",
+          "rules": [
+            "EMPTY_LOCATION"
+          ],
+          "strategy_code": "PUTAWAY_EMPTY",
+          "final_answer": "上架库位（已完成内部仲裁，以下为唯一推荐结果，需人工确认后执行）：\n物料 meihao ；应收数量 10.0；最终上架库位 1-1-3-1；库位状态 可用；命中策略 入库策略-空库位；推荐理由 在后台合法候选内，按可配置顺序先验、策略代价、剩余承载和空位优先综合排序；剩余承重kg 1000.0\n以上为系统最终推荐，不需要再选择其他口径。"
+        },
+        "data_preview": "[{\"物料\": \"meihao \", \"应收数量\": 10.0, \"最终上架库位\": \"1-1-3-1\", \"库位状态\": \"可用\", \"命中策略\": \"入库策略-空库位\", \"推荐理由\": \"在后台合法候选内，按可配置顺序先验、策略代价、剩余承载和空位优先综合排序\", \"inbound_detail_id\": 876256749133893, \"sku_id\": 870300412358725, \"location_id\": 870237539819591, \"location_code\": \"1-1-3-1\", \"alloc_qty\": 10.0, \"batch_no\": \"\", \"container_code\": \"\", \"strategy_code\": \"PUTAWAY_EMPTY\", \"剩余承重kg\": 1000.0}]"
+      },
+      "summaries": [
+        {
+          "name": "wms_recommend_putaway",
+          "arguments": {
+            "inbound_order_id": 876256749105221
+          },
+          "ok": true,
+          "error": "",
+          "count": 1,
+          "tool_name": "wms_recommend_putaway",
+          "meta": {
+            "source": "WMS 后台合法候选 + AI 仲裁（只读）",
+            "requires_confirmation": true,
+            "final_result": true,
+            "result_mode": "final",
+            "rules": [
+              "EMPTY_LOCATION"
+            ],
+            "strategy_code": "PUTAWAY_EMPTY",
+            "final_answer": "上架库位（已完成内部仲裁，以下为唯一推荐结果，需人工确认后执行）：\n物料 meihao ；应收数量 10.0；最终上架库位 1-1-3-1；库位状态 可用；命中策略 入库策略-空库位；推荐理由 在后台合法候选内，按可配置顺序先验、策略代价、剩余承载和空位优先综合排序；剩余承重kg 1000.0\n以上为系统最终推荐，不需要再选择其他口径。"
+          },
+          "data_preview": "[{\"物料\": \"meihao \", \"应收数量\": 10.0, \"最终上架库位\": \"1-1-3-1\", \"库位状态\": \"可用\", \"命中策略\": \"入库策略-空库位\", \"推荐理由\": \"在后台合法候选内，按可配置顺序先验、策略代价、剩余承载和空位优先综合排序\", \"inbound_detail_id\": 876256749133893, \"sku_id\": 870300412358725, \"location_id\": 870237539819591, \"location_code\": \"1-1-3-1\", \"alloc_qty\": 10.0, \"batch_no\": \"\", \"container_code\": \"\", \"strategy_code\": \"PUTAWAY_EMPTY\", \"剩余承重kg\": 1000.0}]"
+        }
+      ],
+      "result_count": 1,
+      "issues": [],
+      "status": "PASS"
+    },
+    {
+      "expected_tool": "wms_recommend_pick",
+      "label": "后台拣货最终推荐",
+      "question": "波次876248887148613从哪个库位拣货",
+      "http_status": 200,
+      "elapsed_seconds": 1.41,
+      "answer": "出库货源（已完成内部仲裁，以下为唯一推荐结果，需人工确认后执行）：\n执行顺序 1；出库单号 CK-20261201-0002；物料 电机；规格 100；单位 个；最终拣货库位 1-1-2-1；托盘 2-1-4-2；建议出库数量 90.0；本单需求数量 90.0；命中策略 出库策略-整托优先（默认）\n执行顺序 2；出库单号 CK-20261201-0004；物料 meihao ；单位 个；最终拣货库位 1-1-2-1；托盘 2-1-4-2；建议出库数量 1.0；本单需求数量 1.0；命中策略 出库策略-整托优先（默认）\n执行顺序 3；出库单号 CK-20261201-0009；物料 大齿轮；规格 50；单位 个；最终拣货库位 1-1-2-1；托盘 2-1-4-2；建议出库数量 10.0；本单需求数量 20.0；命中策略 出库策略-整托优先（默认）\n执行顺序 4；出库单号 CK-20261201-0003；物料 灯具；规格 dengju；单位 个；最终拣货库位 1-2-4-1；托盘 1-2-4-1；建议出库数量 1.0；本单需求数量 1.0；命中策略 出库策略-整托优先（默认）\n执行顺序 5；出库单号 CK-20261201-0009；物料 大齿轮；规格 50；单位 个；最终拣货库位 1-2-4-1；托盘 1-2-4-1；建议出库数量 5.0；本单需求数量 20.0；命中策略 出库策略-整托优先（默认）\n以上为系统最终推荐，不需要再选择其他口径。",
+      "mode": "native",
+      "suggestions_count": 0,
+      "audit_error": "",
+      "called_tools": [
+        "wms_recommend_pick"
+      ],
+      "call_count": 1,
+      "matched": true,
+      "primary": {
+        "name": "wms_recommend_pick",
+        "arguments": {
+          "wave_id": 876248887148613
+        },
+        "ok": true,
+        "error": "",
+        "count": 5,
+        "tool_name": "wms_recommend_pick",
+        "meta": {
+          "source": "WMS 后台合法货源 + AI 路径仲裁（只读）",
+          "requires_confirmation": true,
+          "final_result": true,
+          "result_mode": "final",
+          "rules": [
+            "PALLET_FIRST"
+          ],
+          "strategy_code": "PICK_PALLET_FIRST",
+          "wave_id": 876248887148613,
+          "outbound_order_id": 0,
+          "location_parse_rule": "按库位编码中数字出现的顺序提取，取前两个数字作为(行,列)；不足两个数字则不参与就近重排",
+          "final_answer": "出库货源（已完成内部仲裁，以下为唯一推荐结果，需人工确认后执行）：\n执行顺序 1；出库单号 CK-20261201-0002；物料 电机；规格 100；单位 个；最终拣货库位 1-1-2-1；托盘 2-1-4-2；建议出库数量 90.0；本单需求数量 90.0；命中策略 出库策略-整托优先（默认）\n执行顺序 2；出库单号 CK-20261201-0004；物料 meihao ；单位 个；最终拣货库位 1-1-2-1；托盘 2-1-4-2；建议出库数量 1.0；本单需求数量 1.0；命中策略 出库策略-整托优先（默认）\n执行顺序 3；出库单号 CK-20261201-0009；物料 大齿轮；规格 50；单位 个；最终拣货库位 1-1-2-1；托盘 2-1-4-2；建议出库数量 10.0；本单需求数量 20.0；命中策略 出库策略-整托优先（默认）\n执行顺序 4；出库单号 CK-20261201-0003；物料 灯具；规格 dengju；单位 个；最终拣货库位 1-2-4-1；托盘 1-2-4-1；建议出库数量 1.0；本单需求数量 1.0；命中策略 出库策略-整托优先（默认）\n执行顺序 5；出库单号 CK-20261201-0009；物料 大齿轮；规格 50；单位 个；最终拣货库位 1-2-4-1；托盘 1-2-4-1；建议出库数量 5.0；本单需求数量 20.0；命中策略 出库策略-整托优先（默认）\n以上为系统最终推荐，不需要再选择其他口径。"
+        },
+        "data_preview": "[{\"执行顺序\": 1, \"出库单号\": \"CK-20261201-0002\", \"物料\": \"电机\", \"规格\": \"100\", \"单位\": \"个\", \"最终拣货库位\": \"1-1-2-1\", \"托盘\": \"2-1-4-2\", \"批次\": \"\", \"建议出库数量\": 90.0, \"本单需求数量\": 90.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876248855318597, \"order_detail_id\": 876248855334981, \"sku_id\": 870237067264069, \"location_id\": 870237539819589, \"location_code\": \"1-1-2-1\", \"container_code\": \"2-1-4-2\", \"batch_no\": \"\", \"alloc_qty\": 90.0, \"need_qty\": 90.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}, {\"执行顺序\": 2, \"出库单号\": \"CK-20261201-0004\", \"物料\": \"meihao \", \"规格\": \"\", \"单位\": \"个\", \"最终拣货库位\": \"1-1-2-1\", \"托盘\": \"2-1-4-2\", \"批次\": \"\", \"建议出库数量\": 1.0, \"本单需求数量\": 1.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876252666302533, \"order_detail_id\": 876252666314821, \"sku_id\": 870300412358725, \"location_id\": 870237539819589, \"location_code\": \"1-1-2-1\", \"container_code\": \"2-1-4-2\", \"batch_no\": \"\", \"alloc_qty\": 1.0, \"need_qty\": 1.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}, {\"执行顺序\": 3, \"出库单号\": \"CK-20261201-0009\", \"物料\": \"大齿轮\", \"规格\": \"50\", \"单位\": \"个\", \"最终拣货库位\": \"1-1-2-1\", \"托盘\": \"2-1-4-2\", \"批次\": \"\", \"建议出库数量\": 10.0, \"本单需求数量\": 20.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876254025146437, \"order_detail_id\": 876254025158725, \"sku_id\": 870291861184581, \"location_id\": 870237539819589, \"location_code\": \"1-1-2-1\", \"container_code\": \"2-1-4-2\", \"batch_no\": \"\", \"alloc_qty\": 10.0, \"need_qty\": 20.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}, {\"执行顺序\": 4, \"出库单号\": \"CK-20261201-0003\", \"物料\": \"灯具\", \"规格\": \"dengju\", \"单位\": \"个\", \"最终拣货库位\": \"1-2-4-1\", \"托盘\": \"1-2-4-1\", \"批次\": \"\", \"建议出库数量\": 1.0, \"本单需求数量\": 1.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876252234031173, \"order_detail_id\": 876252234088517, \"sku_id\": 870291518697541, \"location_id\": 870237539823690, \"location_code\": \"1-2-4-1\", \"container_code\": \"1-2-4-1\", \"batch_no\": \"\", \"alloc_qty\": 1.0, \"need_qty\": 1.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}, {\"执行顺序\": 5, \"出库单号\": \"CK-20261201-0009\", \"物料\": \"大齿轮\", \"规格\": \"50\", \"单位\": \"个\", \"最终拣货库位\": \"1-2-4-1\", \"托盘\": \"1-2-4-1\", \"批次\": \"\", \"建议出库数量\": 5.0, \"本单需求数量\": 20.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876254025146437, \"order_detail_id\": 876254025158725, \"sku_id\": 870291861184581, \"location_id\": 870237539823690, \"location_code\": \"1-2-4-1\", \"container_code\": \"1-2-4-1\", \"batch_no\": \"\", \"alloc_qty\": 5.0, \"need_qty\": 20.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}]"
+      },
+      "summaries": [
+        {
+          "name": "wms_recommend_pick",
+          "arguments": {
+            "wave_id": 876248887148613
+          },
+          "ok": true,
+          "error": "",
+          "count": 5,
+          "tool_name": "wms_recommend_pick",
+          "meta": {
+            "source": "WMS 后台合法货源 + AI 路径仲裁（只读）",
+            "requires_confirmation": true,
+            "final_result": true,
+            "result_mode": "final",
+            "rules": [
+              "PALLET_FIRST"
+            ],
+            "strategy_code": "PICK_PALLET_FIRST",
+            "wave_id": 876248887148613,
+            "outbound_order_id": 0,
+            "location_parse_rule": "按库位编码中数字出现的顺序提取，取前两个数字作为(行,列)；不足两个数字则不参与就近重排",
+            "final_answer": "出库货源（已完成内部仲裁，以下为唯一推荐结果，需人工确认后执行）：\n执行顺序 1；出库单号 CK-20261201-0002；物料 电机；规格 100；单位 个；最终拣货库位 1-1-2-1；托盘 2-1-4-2；建议出库数量 90.0；本单需求数量 90.0；命中策略 出库策略-整托优先（默认）\n执行顺序 2；出库单号 CK-20261201-0004；物料 meihao ；单位 个；最终拣货库位 1-1-2-1；托盘 2-1-4-2；建议出库数量 1.0；本单需求数量 1.0；命中策略 出库策略-整托优先（默认）\n执行顺序 3；出库单号 CK-20261201-0009；物料 大齿轮；规格 50；单位 个；最终拣货库位 1-1-2-1；托盘 2-1-4-2；建议出库数量 10.0；本单需求数量 20.0；命中策略 出库策略-整托优先（默认）\n执行顺序 4；出库单号 CK-20261201-0003；物料 灯具；规格 dengju；单位 个；最终拣货库位 1-2-4-1；托盘 1-2-4-1；建议出库数量 1.0；本单需求数量 1.0；命中策略 出库策略-整托优先（默认）\n执行顺序 5；出库单号 CK-20261201-0009；物料 大齿轮；规格 50；单位 个；最终拣货库位 1-2-4-1；托盘 1-2-4-1；建议出库数量 5.0；本单需求数量 20.0；命中策略 出库策略-整托优先（默认）\n以上为系统最终推荐，不需要再选择其他口径。"
+          },
+          "data_preview": "[{\"执行顺序\": 1, \"出库单号\": \"CK-20261201-0002\", \"物料\": \"电机\", \"规格\": \"100\", \"单位\": \"个\", \"最终拣货库位\": \"1-1-2-1\", \"托盘\": \"2-1-4-2\", \"批次\": \"\", \"建议出库数量\": 90.0, \"本单需求数量\": 90.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876248855318597, \"order_detail_id\": 876248855334981, \"sku_id\": 870237067264069, \"location_id\": 870237539819589, \"location_code\": \"1-1-2-1\", \"container_code\": \"2-1-4-2\", \"batch_no\": \"\", \"alloc_qty\": 90.0, \"need_qty\": 90.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}, {\"执行顺序\": 2, \"出库单号\": \"CK-20261201-0004\", \"物料\": \"meihao \", \"规格\": \"\", \"单位\": \"个\", \"最终拣货库位\": \"1-1-2-1\", \"托盘\": \"2-1-4-2\", \"批次\": \"\", \"建议出库数量\": 1.0, \"本单需求数量\": 1.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876252666302533, \"order_detail_id\": 876252666314821, \"sku_id\": 870300412358725, \"location_id\": 870237539819589, \"location_code\": \"1-1-2-1\", \"container_code\": \"2-1-4-2\", \"batch_no\": \"\", \"alloc_qty\": 1.0, \"need_qty\": 1.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}, {\"执行顺序\": 3, \"出库单号\": \"CK-20261201-0009\", \"物料\": \"大齿轮\", \"规格\": \"50\", \"单位\": \"个\", \"最终拣货库位\": \"1-1-2-1\", \"托盘\": \"2-1-4-2\", \"批次\": \"\", \"建议出库数量\": 10.0, \"本单需求数量\": 20.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876254025146437, \"order_detail_id\": 876254025158725, \"sku_id\": 870291861184581, \"location_id\": 870237539819589, \"location_code\": \"1-1-2-1\", \"container_code\": \"2-1-4-2\", \"batch_no\": \"\", \"alloc_qty\": 10.0, \"need_qty\": 20.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}, {\"执行顺序\": 4, \"出库单号\": \"CK-20261201-0003\", \"物料\": \"灯具\", \"规格\": \"dengju\", \"单位\": \"个\", \"最终拣货库位\": \"1-2-4-1\", \"托盘\": \"1-2-4-1\", \"批次\": \"\", \"建议出库数量\": 1.0, \"本单需求数量\": 1.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876252234031173, \"order_detail_id\": 876252234088517, \"sku_id\": 870291518697541, \"location_id\": 870237539823690, \"location_code\": \"1-2-4-1\", \"container_code\": \"1-2-4-1\", \"batch_no\": \"\", \"alloc_qty\": 1.0, \"need_qty\": 1.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}, {\"执行顺序\": 5, \"出库单号\": \"CK-20261201-0009\", \"物料\": \"大齿轮\", \"规格\": \"50\", \"单位\": \"个\", \"最终拣货库位\": \"1-2-4-1\", \"托盘\": \"1-2-4-1\", \"批次\": \"\", \"建议出库数量\": 5.0, \"本单需求数量\": 20.0, \"命中策略\": \"出库策略-整托优先（默认）\", \"order_id\": 876254025146437, \"order_detail_id\": 876254025158725, \"sku_id\": 870291861184581, \"location_id\": 870237539823690, \"location_code\": \"1-2-4-1\", \"container_code\": \"1-2-4-1\", \"batch_no\": \"\", \"alloc_qty\": 5.0, \"need_qty\": 20.0, \"strategy_code\": \"PICK_PALLET_FIRST\"}]"
+        }
+      ],
+      "result_count": 5,
+      "issues": [],
+      "status": "PASS"
+    }
+  ]
+}

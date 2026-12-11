@@ -21,6 +21,34 @@ settings:
   # 全菜单查询(list_records)有 45 条样例，需全部展示，否则"波次配置""序列号"等被截断的工具识别不到。
   max_examples_per_tool: 50
 
+# 14B 对"上架库位"句式极易误判为后台最终推荐。这里用业务实体做最后一道确定性护栏：
+# 有物料编码/名称而没有入库单号 -> 库位分配建议；有入库单号 -> 后台最终推荐。
+routing_guardrails:
+  - name: sku_location_advice
+    tool: suggest_locations
+    all:
+      - "(?:物料|物料编码|物料名称|SKU|sku)\\s*[:：]?\\s*[A-Za-z0-9_\\-\\u4e00-\\u9fff]+"
+      - "库位|上架|存放|放哪|放哪个"
+    none:
+      - "入库单"
+      - "\\b\\d{10,}\\b"
+  - name: inbound_final_putaway
+    tool: wms_recommend_putaway
+    all:
+      - "入库单\\s*[:：]?\\s*\\d{8,}"
+      - "库位|上架|放哪|放哪个|推荐"
+  - name: wave_final_pick
+    tool: wms_recommend_pick
+    all:
+      - "(?:波次|出库单)\\s*[:：]?\\s*\\d{8,}"
+      - "拣货|拣|货源|出库|库位|分配"
+  - name: generic_pick_path
+    tool: suggest_pick_path
+    all:
+      - "拣货路径|拣货顺序|拣货路线|怎么走位最少"
+    none:
+      - "(?:波次|出库单)\\s*[:：]?\\s*\\d{8,}"
+
 # 工具职责边界：14B 按句式匹配，容易把"有哪些库区"配到 inventory_summary、
 # "波次配置有哪些"配到 suggest_waves。这里用一句话明确每个工具的受理范围，
 # 拼进分类 prompt 的工具清单里，让模型先按职责判断、再按样例匹配。
@@ -30,8 +58,9 @@ tool_descriptions:
   list_records: "查询任何仓储档案或单据的清单/列表。凡问'有哪些XX/列一下XX/查所有XX/XX列表'，且目标是档案或单据（仓库、库区、库位、巷道、容器、物料、物料分类、品牌、供应商、批次、设备、作业策略、编码规则、库存预警、设备维护、波次配置、入库单、出库单、波次、拣货任务、盘点单、序列号等），一律用本工具。"
   query_inventory: "查每种物料的库存明细（各有多少账面/可用），是逐条库存记录，不是档案清单也不是汇总总数。"
   predict_maintenance: "预测设备故障与下次维护时间，不是查询维护记录清单。"
-  wms_recommend_putaway: "回答有真实入库单 ID 的上架库位最终推荐，工具内部已完成后台合法性校验与 AI 仲裁，只给一个结果。用户泛问'物料放哪'且没有单据 ID 时用 suggest_locations。只有明确说'对比后台和 AI'才进入测评对比模式。"
-  wms_recommend_pick: "回答有真实波次 ID 或出库单 ID 的最终拣货货源与执行顺序，工具内部已完成后台合法性校验与 AI 路径仲裁，只给一个结果。用户只是问'拣货路径怎么走'时用 suggest_pick_path。只有明确说'对比后台和 AI'才进入测评对比模式。"
+  wms_recommend_putaway: "只在用户明确给出真实入库单号/入库单 ID 且要求上架库位时使用；工具内部已完成后台合法性校验与 AI 仲裁，只给一个结果。用户给出物料编码/名称问放哪，即使出现'上架库位'字样，也必须用 suggest_locations。只有明确说'对比后台和 AI'才进入测评对比模式。"
+  wms_recommend_pick: "只在用户明确给出真实波次 ID 或出库单 ID 且要求最终拣货货源/执行顺序时使用；工具内部已完成后台合法性校验与 AI 路径仲裁，只给一个结果。用户只是问'拣货路径怎么走'时用 suggest_pick_path。只有明确说'对比后台和 AI'才进入测评对比模式。"
+  suggest_locations: "用户给出物料编码、物料名称或 SKU，问放到哪个库位、上架库位、存放位置时，用本工具；即使出现'上架库位'字样，只要没有真实入库单号，就不是后台最终推荐。"
 
 tools:
   query_inventory:
@@ -105,6 +134,11 @@ tools:
     - 上架到哪个位置
     - 候选库位有哪些
     - 推荐存放位置
+    - 物料AI-MOTOR-01推荐上架库位
+    - 物料 AI-MOTOR-01 放哪个库位好
+    - SKU AI-GEAR-01 推荐库位
+    - 名称是电机的物料推荐存放位置
+    - 物料 456 推荐上架库位
 
   suggest_reslot:
     - 货位优化建议

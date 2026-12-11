@@ -15,6 +15,14 @@ def _sku_volume(sku: Sku, quantity: int) -> Decimal | None:
     return sku.length * sku.width * sku.height * Decimal(quantity)
 
 
+def _risk_penalty(risks: list[str]) -> float:
+    """未硬否决时，风险必须对所有策略一致扣分，不能只在 AUTO 分支生效。"""
+    penalty = 12.0 * len([risk for risk in risks if risk.startswith("超")])
+    if any("库位状态" in risk for risk in risks):
+        penalty += 20.0
+    return penalty
+
+
 def suggest_locations(
     sku: Sku,
     locations: list[Location],
@@ -144,15 +152,19 @@ def suggest_locations(
             coi = volume / freq if (volume is not None and freq > 0) else volume
             
             coi_component = float(coi or Decimal("0")) * coi_weight
-            score = 100.0 - min(distance, 80.0) - coi_component + affinity_bonus * len(related_here)
+            score = (
+                100.0
+                - min(distance, 80.0)
+                - coi_component
+                + affinity_bonus * len(related_here)
+                - _risk_penalty(risks)
+            )
             matched.append("COI")
         else:
             score = 100.0 - min(distance, 80.0)
             score += affinity_bonus * len(same_category)
             score += 5.0 * len(related_here)
-            score -= 12.0 * len([risk for risk in risks if risk.startswith("超")])
-            if "库位状态" in "".join(risks):
-                score -= 20.0
+            score -= _risk_penalty(risks)
             if normalized_strategy in {"NEAREST", "WEIGHT", "VOLUME", "CATEGORY"}:
                 score += 5.0
 

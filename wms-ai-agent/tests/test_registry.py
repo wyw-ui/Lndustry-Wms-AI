@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime
+from typing import Any
 
 from app.domain.models import (
     CheckResult,
@@ -159,3 +160,35 @@ def test_pick_path_tool_binds_wave_number_to_wave_locations():
     missing = asyncio.run(registry.call("suggest_pick_path", {"wave_no": "W-404"}))
     assert missing["ok"] is False
     assert "未找到波次" in missing["error"]
+
+
+def test_registry_rejects_missing_required_arguments_in_plain_language():
+    from app.tools.registry import ToolDefinition, ToolRegistry
+
+    def demo_handler(sku_code: str) -> dict[str, Any]:
+        return {"ok": True, "sku_code": sku_code}
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="demo_required",
+            description="演示必填参数校验",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "sku_code": {"type": "string", "description": "物料编码或名称"},
+                },
+                "required": ["sku_code"],
+            },
+        ),
+        demo_handler,
+    )
+
+    try:
+        asyncio.run(registry.call("demo_required", {}))
+    except ValueError as exc:
+        assert "缺少必填信息：物料编码或名称" in str(exc)
+    else:
+        raise AssertionError("缺少必填参数时应抛出 ValueError")
+
+    assert asyncio.run(registry.call("demo_required", {"sku_code": "sku1"}))["ok"] is True

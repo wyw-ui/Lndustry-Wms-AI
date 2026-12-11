@@ -107,12 +107,95 @@ _COMPOUND_PATTERN = re.compile(
     r"|(?:然后|接着|顺便|随后|再|之后)\s*(?:帮我|请|给我)?\s*" + _COMPOUND_ACTION
 )
 
+_PLACEHOLDER_HINTS = ("请提供", "请补充", "请填写", "请告诉我", "待提供", "待补充")
+_PLACEHOLDER_VALUES = {
+    "", "无", "未知", "none", "null", "n/a", "na", "string", "xxx", "todo", "example", "示例",
+}
+_FORBIDDEN_PUBLIC_PHRASES = ("后台口径", "AI 口径", "AI口径", "两套方案", "可以二选一", "二选一")
+_PUBLIC_CONFIRMATION_TEXT = "以上为只读建议，需人工确认后执行。"
+
+
+def _sanitize_public_answer(text: Any) -> str:
+    """Replace model-written disclaimers with the product's single-result wording."""
+    cleaned = str(text or "")
+    cleaned = re.sub(
+        r"[^。！\n]*仅供参考[^。！\n]*[。！]?",
+        _PUBLIC_CONFIRMATION_TEXT,
+        cleaned,
+    )
+    for phrase in _FORBIDDEN_PUBLIC_PHRASES:
+        cleaned = cleaned.replace(phrase, "系统推荐")
+    return cleaned
+
+
+def _is_placeholder_argument(value: Any) -> bool:
+    text = str(value or "").strip()
+    if text.lower() in _PLACEHOLDER_VALUES:
+        return True
+    return any(hint in text for hint in _PLACEHOLDER_HINTS)
+
+
+def _extract_sku_code(question: str) -> str | None:
+    text = str(question or "").strip()
+    patterns = (
+        r"(?:物料|物料编码|物料名称|SKU|sku)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9_\-]*)",
+        r"名称是\s*([\u4e00-\u9fffA-Za-z0-9_\-]+?)\s*的物料",
+        r"物料\s*([\u4e00-\u9fff]{2,12})\s*(?:推荐|放|上架|存放)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            value = match.group(1).strip()
+            if value and not _is_placeholder_argument(value):
+                return value
+    return None
+
+
+def _extract_wave_no(question: str) -> str | None:
+    match = re.search(r"(?:波次|wave)\s*[:：]?\s*([A-Za-z0-9_\-]{4,})", str(question or ""), re.IGNORECASE)
+    if match:
+        value = match.group(1).strip()
+        if value and not _is_placeholder_argument(value):
+            return value
+    return None
+
 
 class Orchestrator:
     def __init__(self, client: OllamaClient, registry: ToolRegistry, mode: str = "auto") -> None:
         self.client = client
         self.registry = registry
         self.mode = mode
+
+    def _normalize_arguments(self, question: str, tool_calls: list[dict[str, Any]]) -> None:
+        """Remove model-written placeholders and recover obvious values from the question."""
+        for call in tool_calls:
+            function = call.get("function")
+            if not isinstance(function, dict):
+                continue
+            name = str(function.get("name") or "")
+            arguments = function.get("arguments")
+            if not isinstance(arguments, dict):
+                arguments = {}
+            cleaned = {
+                key: value for key, value in arguments.items() if not _is_placeholder_argument(value)
+            }
+            try:
+                definition = self.registry.get(name)
+            except KeyError:
+                definition = None
+            required = list((definition.parameters if definition else {}).get("required") or [])
+            for key in required:
+                if key in cleaned:
+                    continue
+                if key == "sku_code":
+                    value = _extract_sku_code(question)
+                elif key == "wave_no":
+                    value = _extract_wave_no(question)
+                else:
+                    value = None
+                if value:
+                    cleaned[key] = value
+            function["arguments"] = cleaned
 
     async def _execute(self, tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
         executed: list[dict[str, Any]] = []
@@ -125,7 +208,7 @@ class Orchestrator:
             try:
                 result = await self.registry.call(name, arguments)
             except Exception as exc:
-                result = {"ok": False, "error": str(exc)}
+                result = {"ok": False, "tool": name, "error": str(exc)}
             executed.append(
                 {
                     "id": call.get("id"),
@@ -226,6 +309,7 @@ class Orchestrator:
             }
 
         emit("query", "正在查询真实仓储数据…")
+        self._normalize_arguments(question, tool_calls)
         executed = await self._execute(tool_calls)
 
 
@@ -233,7 +317,7 @@ class Orchestrator:
         if deterministic is not None:
 
             return {
-                "answer": humanize_datetime(deterministic),
+                "answer": _sanitize_public_answer(humanize_datetime(deterministic)),
                 "tool_calls": executed,
                 "mode": "native",
             }
@@ -258,4 +342,5 @@ class Orchestrator:
         answer = humanize_technical_values(answer, executed)
 
         answer = humanize_datetime(answer)
+        answer = _sanitize_public_answer(answer)
         return {"answer": answer, "tool_calls": executed, "mode": "native"}

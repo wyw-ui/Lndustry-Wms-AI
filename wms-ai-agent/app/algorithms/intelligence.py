@@ -523,6 +523,7 @@ def forecast_labor(
         task for task in tasks if not warehouse_code or task.warehouse_code == warehouse_code
     ]
     dates = [order.created_at.date() for order in filtered_orders if order.created_at]
+    dates.extend(task.created_at.date() for task in filtered_tasks if task.created_at)
     span = max(1, (max(dates) - min(dates)).days + 1) if dates else 1
     daily_orders = len(filtered_orders) / span
     daily_tasks = len(filtered_tasks) / span
@@ -680,7 +681,8 @@ def predict_fulfillment_risk(
     on_time = sum(
         1
         for order in valid
-        if order.ship_time and order.ship_time <= order.plan_time
+        if (order.ship_time or order.task_finish_time)
+        and (order.ship_time or order.task_finish_time) <= order.plan_time
     )
     on_time_rate = on_time / len(valid) if valid else 1.0
     results: list[dict[str, Any]] = []
@@ -719,7 +721,14 @@ def predict_fulfillment_risk(
                 "escalation": escalation,
             }
         )
-    results.sort(key=lambda item: (-item["delay_hours"], item["risk_level"]))
+    risk_order = {"高": 0, "中": 1, "低": 2}
+    results.sort(
+        key=lambda item: (
+            -item["delay_hours"],
+            risk_order.get(item["risk_level"], 3),
+            str(item["order_no"]),
+        )
+    )
     return results
 
 
@@ -769,7 +778,13 @@ def predict_maintenance(
                 "reason": f"近{len(items)}次维护平均间隔 {interval:.1f} 天，已过 {elapsed} 天，规则周期 {cycle} 天",
             }
         )
-    results.sort(key=lambda item: item["risk_level"] == "低")
+    risk_order = {"高": 0, "中": 1, "低": 2}
+    results.sort(
+        key=lambda item: (
+            risk_order.get(item["risk_level"], 3),
+            str(item["device_code"]),
+        )
+    )
     return results
 
 
@@ -784,6 +799,15 @@ def suggest_pick_path(
 ) -> dict[str, Any]:
     ""
     cfg = params or {}
+    raw_active = cfg.get("active_task_statuses")
+    if raw_active is not None:
+        active_statuses: set[int] = set()
+        for value in raw_active or []:
+            try:
+                active_statuses.add(int(value))
+            except (TypeError, ValueError):
+                continue
+        tasks = [task for task in tasks if task.status in active_statuses]
     coords = {
         location.code: (float(location.row_no), float(location.col_no))
         for location in locations

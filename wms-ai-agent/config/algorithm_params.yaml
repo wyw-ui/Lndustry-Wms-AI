@@ -83,6 +83,9 @@ pick_path:
   walk_speed_m_per_min: 60
   # 每个停留点固定拣选分钟数
   pick_minutes_per_stop: 2
+  # 当前任务快照：只有这些状态的任务计入拥堵，排除已完成/失败历史任务
+  # 1待处理 2执行中 3设备完成待回调 7重新执行
+  active_task_statuses: [1, 2, 3, 7]
   # 拥堵时间权重：0=只提示不计入；>0 时按当前任务快照数线性计入
   congestion_weight_per_task: 0
   # 拥堵额外放大上限（例如 0.5=最多 1.5 倍）

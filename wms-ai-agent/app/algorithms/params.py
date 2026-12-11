@@ -42,7 +42,7 @@ _DEFAULT_PARAMS: dict[str, Any] = {
     "labor": {
         "weight_per_order": 0.35,
         "weight_per_task": 0.5,
-        "weight_per_pick_line": 0.05,
+        "weight_per_pick_line": 0,
         "shift_hours": 8,
     },
     "replenishment": {"lead_time_days": 3},
@@ -68,6 +68,7 @@ _DEFAULT_PARAMS: dict[str, Any] = {
         "meters_per_grid": 0,
         "walk_speed_m_per_min": 60,
         "pick_minutes_per_stop": 2,
+        "active_task_statuses": [1, 2, 3, 7],
         "congestion_weight_per_task": 0,
         "congestion_max_extra": 0.5,
         "idle_device_delay_minutes": 0,
@@ -81,7 +82,7 @@ _DEFAULT_PARAMS: dict[str, Any] = {
     "fulfillment": {"cancel_statuses": [7, 8], "abnormal_statuses": [5, 6]},
 }
 
-ALGORITHM_VERSION = "2026-12-11.3"
+ALGORITHM_VERSION = "2026-12-11.7"
 
 
 def decision_time() -> datetime:

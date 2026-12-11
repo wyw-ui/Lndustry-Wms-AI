@@ -21,6 +21,7 @@ from app.algorithms.intelligence import (
     suggest_transfer,
 )
 from app.algorithms.params import (
+    _DEFAULT_PARAMS,
     algorithm_meta,
     page_meta,
     reason_code,
@@ -48,6 +49,7 @@ from app.domain.models import (
 
 PASS = 0
 FAIL = 0
+FAILURES: list[str] = []
 
 
 def check(name: str, condition: bool, detail: str = "") -> None:
@@ -57,6 +59,7 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print(f"[PASS] {name}")
     else:
         FAIL += 1
+        FAILURES.append(f"{name}: {detail}")
         print(f"[FAIL] {name}: {detail}")
 
 
@@ -730,5 +733,127 @@ check("13f 拣货路径文案改为当前任务快照",
       "当前任务快照" in snapshot_pick["congestion_factor"],
       f"congestion={snapshot_pick['congestion_factor']}")
 
-print(f"\n===== RESULT: {PASS} PASS / {FAIL} FAIL =====")
-sys.exit(1 if FAIL else 0)
+risk_tie_orders = [
+    FulfillmentOrder(
+        id=93, order_no="RISK-M", status=1,
+        plan_time=now - timedelta(hours=2), ship_time=now,
+    ),
+    FulfillmentOrder(
+        id=94, order_no="RISK-H", status=1,
+        plan_time=now - timedelta(hours=2), ship_time=now,
+        abnormal_reason="复核异常",
+    ),
+]
+risk_tie_rows = predict_fulfillment_risk(
+    risk_tie_orders,
+    params={"cancel_statuses": [7, 8], "abnormal_statuses": [5, 6]},
+)
+check("13g 履约风险同延迟按高→中→低排序",
+      [row["order_no"] for row in risk_tie_rows[:2]] == ["RISK-H", "RISK-M"],
+      f"risk_rows={risk_tie_rows[:2]}")
+
+maintenance_devices = [
+    Device(id=94, code="D-MED", name="中风险设备", maintain_cycle=30),
+    Device(id=95, code="D-HIGH", name="高风险设备", maintain_cycle=30),
+]
+maintenance_records = [
+    MaintenanceRecord(
+        id=4, record_no="M-MED", device_id=94,
+        report_time=now - timedelta(days=28), labor_minutes=30,
+        total_cost=Decimal("50"),
+    ),
+    MaintenanceRecord(
+        id=5, record_no="M-HIGH", device_id=95,
+        report_time=now - timedelta(days=40), labor_minutes=30,
+        total_cost=Decimal("50"),
+    ),
+]
+maintenance_rows = predict_maintenance(maintenance_devices, maintenance_records, as_of=now)
+check("13h 设备维护风险按高→中→低排序",
+      [row["device_code"] for row in maintenance_rows[:2]] == ["D-HIGH", "D-MED"],
+      f"maintenance_rows={maintenance_rows[:2]}")
+
+default_pick_line_weight = _DEFAULT_PARAMS.get("labor", {}).get("weight_per_pick_line")
+configured_pick_line_weight = algorithm_section("labor").get("weight_per_pick_line")
+check("13i 人力预测兜底权重与配置真源一致",
+      float(default_pick_line_weight) == 0 and float(configured_pick_line_weight) == 0,
+      f"default={default_pick_line_weight}, configured={configured_pick_line_weight}")
+
+coi_soft_locations = [
+    Location(id=9401, code="COI-NEAR", warehouse_id=1, row_no=0, col_no=0,
+             max_weight=Decimal("10"), max_volume=Decimal("5000000"), status="AVAILABLE"),
+    Location(id=9402, code="COI-OK", warehouse_id=1, row_no=3, col_no=3,
+             max_weight=Decimal("500"), max_volume=Decimal("5000000"), status="AVAILABLE"),
+]
+coi_soft = suggest_locations(
+    sku, coi_soft_locations, [], quantity=1, strategy="COI",
+    params={"hard_reject_overload": False, "coi_weight": 0, "affinity_bonus": 0},
+)
+coi_soft_codes = [row.location_code for row in coi_soft]
+check("13j COI 策略未硬否决时风险同样扣分",
+      bool(coi_soft_codes) and coi_soft_codes[0] == "COI-OK",
+      f"coi_soft={[(row.location_code, row.score, row.risks) for row in coi_soft]}")
+
+snapshot_tasks = [
+    TaskRecord(id=9501, task_no="SNAP-ACTIVE", target_location_id=1, status=2),
+    TaskRecord(id=9502, task_no="SNAP-DONE", target_location_id=2, status=4),
+]
+snapshot_filtered = suggest_pick_path(
+    "W-SNAPSHOT-STATUS", pick_locations, pick_codes, snapshot_tasks,
+    routing_strategy="NEAREST",
+    params={"congestion_weight_per_task": 0.1, "active_task_statuses": [1, 2, 3, 7]},
+)
+check("13k 拣货拥堵只统计当前任务状态",
+      "当前任务快照 1 条" in snapshot_filtered["congestion_factor"],
+      f"congestion={snapshot_filtered['congestion_factor']}")
+
+task_finish_order = FulfillmentOrder(
+    id=9601, order_no="TF-OK", plan_time=now,
+    task_finish_time=now - timedelta(hours=1),
+)
+task_finish_rate = predict_fulfillment_risk(
+    [task_finish_order], params={"cancel_statuses": [7, 8], "abnormal_statuses": [5, 6]}
+)[0]["historical_on_time_rate"]
+check("13l 履约准时率与风险使用同一 actual 口径",
+      float(task_finish_rate) == 1.0, f"on_time_rate={task_finish_rate}")
+
+span_tasks = [
+    TaskRecord(id=9602, task_no="SPAN-OLD", warehouse_code="WH1",
+               created_at=now - timedelta(days=20))
+]
+span_result = forecast_labor(
+    labor_orders, span_tasks, days=7,
+    params={"weight_per_order": 0.5, "weight_per_task": 0.4,
+            "weight_per_pick_line": 0, "shift_hours": 8},
+)
+check("13m 人力预测历史跨度覆盖订单与任务日期",
+      int(span_result["history_days"]) == 20,
+      f"history_days={span_result['history_days']}")
+
+dup_orders = [
+    order("D-1", qty=30, vol=1000, wt=5),
+    order("D-2", qty=30, vol=1000, wt=5),
+    order("D-3", qty=30, vol=1000, wt=5),
+    order("D-4", qty=5, vol=1000, wt=5),
+]
+skipped_dup: list[dict] = []
+suggest_waves(
+    dup_orders, strategy="AUTO",
+    capacity={"max_quantity": 50, "max_volume_cm3": 2000000, "max_weight_kg": 500},
+    skipped_out=skipped_dup,
+)
+dup_keys = [(row.get("order_no"), row.get("reason")) for row in skipped_dup]
+check("13n 波次跳过清单按订单与原因去重",
+      len(dup_keys) == len(set(dup_keys)) and len(dup_keys) >= 2,
+      f"skipped={skipped_dup}")
+
+def test_algorithm_review_fixes() -> None:
+    """让完整 pytest 也执行本脚本的 65 项断言，避免算法回归只在独立脚本里跑。"""
+    assert FAIL == 0, (
+        f"算法专项 {FAIL} 项失败：\n" + "\n".join(FAILURES)
+    )
+
+
+if __name__ == "__main__":
+    print(f"\n===== RESULT: {PASS} PASS / {FAIL} FAIL =====")
+    sys.exit(1 if FAIL else 0)

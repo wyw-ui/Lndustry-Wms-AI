@@ -40,6 +40,24 @@ class ToolRegistry:
         args = arguments or {}
         if not isinstance(args, dict):
             raise ValueError("工具参数必须是对象")
+
+        definition = self._definitions[name]
+        parameters = definition.parameters or {}
+        required = parameters.get("required") or []
+        properties = parameters.get("properties") or {}
+        missing: list[str] = []
+        for key in required:
+            value = args.get(key)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                missing.append(key)
+        if missing:
+            labels: list[str] = []
+            for key in missing:
+                schema = properties.get(key) or {}
+                description = str(schema.get("description") or "").strip()
+                labels.append(description or key)
+            raise ValueError("缺少必填信息：" + "、".join(labels) + "，请补充后再试。")
+
         handler = self._handlers[name]
         if asyncio.iscoroutinefunction(handler):
             return await handler(**args)
