@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -41,8 +42,11 @@ def wms_post(client: httpx.Client, path: str, payload: dict[str, Any], token: st
 
 
 def db_row(code: str) -> dict[str, Any] | None:
+    password = os.environ.get("WMS_DB_PASSWORD")
+    if not password:
+        raise RuntimeError("WMS_DB_PASSWORD is not set")
     conn = pymysql.connect(
-        host="127.0.0.1", port=3306, user="wms", password="Wms@2026App",
+        host="127.0.0.1", port=3306, user="wms", password=password,
         database="admin_wms_biz", charset="utf8mb4", cursorclass=pymysql.cursors.DictCursor,
     )
     try:

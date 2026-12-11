@@ -2,10 +2,17 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from ..adapters.sql_adapter import SqlAdapter
-from ..algorithms.params import section as algorithm_section
+from ..algorithms.params import (
+    algorithm_meta,
+    decision_time,
+    page_meta,
+    reason_code,
+    section as algorithm_section,
+)
 from ..algorithms.intelligence import (
     detect_anomalies,
     forecast_demand,
@@ -21,8 +28,8 @@ from ..domain.models import ToolResult
 from .registry import ToolDefinition, ToolRegistry
 
 
-def _movements(adapter: SqlAdapter, weeks: int = 8) -> list[Any]:
-    return adapter.analysis_movements(since=datetime.now() - timedelta(weeks=weeks))
+def _movements(adapter: SqlAdapter, as_of: datetime, weeks: int = 8) -> list[Any]:
+    return adapter.analysis_movements(since=as_of - timedelta(weeks=weeks))
 
 
 def _pick_sku(adapter: SqlAdapter, sku_code: str | None, movements: list[Any]) -> str | None:
@@ -39,18 +46,26 @@ def _pick_sku(adapter: SqlAdapter, sku_code: str | None, movements: list[Any]) -
 def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> ToolRegistry:
     def forecast_demand_tool(sku_code: str | None = None, days: int = 7) -> dict[str, Any]:
         try:
-            movements = _movements(adapter)
+            as_of = decision_time()
+            movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
             result = forecast_demand(
                 movements, selected, days=int(days or 7),
                 params=algorithm_section("forecast"),
             )
+            returned = min(len(result), 10)
             return ToolResult(
                 ok=True,
                 tool="forecast_demand",
                 data=result[:10],
                 count=len(result),
-                meta={"sku_filter": selected, "requires_confirmation": True},
+                meta=page_meta(
+                    len(result), returned,
+                    sku_filter=selected,
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    reason_code=reason_code(len(result), no_data=not movements),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="forecast_demand", error=str(exc)).model_dump()
@@ -59,7 +74,8 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
         sku_code: str | None = None, horizon_days: int = 14
     ) -> dict[str, Any]:
         try:
-            movements = _movements(adapter)
+            as_of = decision_time()
+            movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
             forecasts = forecast_demand(
                 movements, selected, days=horizon_days,
@@ -70,13 +86,25 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 adapter.query_inventory(limit=200),
                 adapter.stock_warnings(),
                 horizon_days=int(horizon_days or 14),
+                receipts=adapter.inbound_receipts(),
+                params=algorithm_section("inbound"),
+                as_of=as_of,
             )
+            returned = min(len(result), 10)
             return ToolResult(
                 ok=True,
                 tool="predict_stockout",
                 data=result[:10],
                 count=len(result),
-                meta={"sku_filter": selected, "requires_confirmation": True},
+                meta=page_meta(
+                    len(result), returned,
+                    sku_filter=selected,
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    source_inventory_limit=200,
+                    basis="需求预测 + 可用库存 + 在途入库 + 预警阈值",
+                    reason_code=reason_code(len(result), no_data=not movements),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="predict_stockout", error=str(exc)).model_dump()
@@ -85,7 +113,8 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
         sku_code: str | None = None, warehouse_code: str | None = None
     ) -> dict[str, Any]:
         try:
-            movements = _movements(adapter)
+            as_of = decision_time()
+            movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
             forecasts = forecast_demand(
                 movements, selected, days=14,
@@ -95,22 +124,41 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 warehouse_code=warehouse_code or None, limit=200
             )
             result = suggest_replenishment(
-                forecasts, inventory, adapter.stock_warnings(), lead_time_days=3
+                forecasts,
+                inventory,
+                adapter.stock_warnings(),
+                lead_time_days=int(
+                    algorithm_section("replenishment").get("lead_time_days", 3)
+                ),
+            )
+            returned = min(len(result), 10)
+            all_zero = bool(result) and all(
+                Decimal(str(row.get("suggested_qty", 0))) <= 0 for row in result
             )
             return ToolResult(
                 ok=True,
                 tool="suggest_replenishment",
                 data=result[:10],
                 count=len(result),
-                meta={"sku_filter": selected, "warehouse_filter": warehouse_code, "requires_confirmation": True},
+                meta=page_meta(
+                    len(result), returned,
+                    sku_filter=selected,
+                    warehouse_filter=warehouse_code,
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    source_inventory_limit=200,
+                    reason_code=reason_code(
+                        len(result), no_data=not movements, all_zero=all_zero
+                    ),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="suggest_replenishment", error=str(exc)).model_dump()
 
     def suggest_transfer_tool(sku_code: str | None = None) -> dict[str, Any]:
         try:
-            
-            movements = _movements(adapter)
+            as_of = decision_time()
+            movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
             forecasts = forecast_demand(
                 movements, selected, days=14, params=algorithm_section("forecast")
@@ -123,21 +171,32 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 forecasts=forecasts,
                 params=algorithm_section("transfer"),
             )
+            returned = min(len(result), 10)
             return ToolResult(
                 ok=True,
                 tool="suggest_transfer",
                 data=result[:10],
                 count=len(result),
-                meta={"requires_confirmation": True, "basis": "库存快照 + 未完成任务近似在途"},
+                meta=page_meta(
+                    len(result), returned,
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    source_inventory_limit=200,
+                    basis="库存快照 + 未完成任务近似在途",
+                    reason_code=reason_code(len(result), no_data=not movements),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="suggest_transfer", error=str(exc)).model_dump()
 
     def forecast_labor_tool(warehouse_code: str | None = None, days: int = 7) -> dict[str, Any]:
         try:
+            as_of = decision_time()
+            orders = adapter.fulfillment_orders(warehouse_code or None)
+            tasks = adapter.task_records(warehouse_code or None)
             result = forecast_labor(
-                adapter.fulfillment_orders(warehouse_code or None),
-                adapter.task_records(warehouse_code or None),
+                orders,
+                tasks,
                 warehouse_code=warehouse_code or None,
                 days=int(days or 7),
                 params=algorithm_section("labor"),
@@ -146,26 +205,42 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 ok=True,
                 tool="forecast_labor",
                 data=result,
-                meta={"requires_confirmation": True},
+                meta=algorithm_meta(
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    reason_code=reason_code(1, no_data=not orders and not tasks),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="forecast_labor", error=str(exc)).model_dump()
 
     def detect_anomalies_tool(warehouse_code: str | None = None) -> dict[str, Any]:
         try:
+            as_of = decision_time()
             receipts = adapter.inbound_receipts()
             checks = adapter.check_results()
             tasks = adapter.task_records(warehouse_code or None)
             if warehouse_code:
                 receipts = [r for r in receipts if r.warehouse_code == warehouse_code]
                 checks = [c for c in checks if c.warehouse_code == warehouse_code]
-            result = detect_anomalies(receipts, checks, tasks)
+            result = detect_anomalies(
+                receipts, checks, tasks, params=algorithm_section("anomaly")
+            )
+            returned = min(len(result), 30)
             return ToolResult(
                 ok=True,
                 tool="detect_anomalies",
                 data=result[:30],
                 count=len(result),
-                meta={"warehouse_filter": warehouse_code, "requires_confirmation": True},
+                meta=page_meta(
+                    len(result), returned,
+                    warehouse_filter=warehouse_code,
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    reason_code=reason_code(
+                        len(result), no_data=not (receipts or checks or tasks)
+                    ),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="detect_anomalies", error=str(exc)).model_dump()
@@ -174,6 +249,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
         order_no: str | None = None, warehouse_code: str | None = None
     ) -> dict[str, Any]:
         try:
+            as_of = decision_time()
             orders = adapter.fulfillment_orders(warehouse_code or None)
             if order_no:
                 matched = [order for order in orders if order.order_no == order_no]
@@ -184,19 +260,29 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             else:
                 matched = orders
                 warnings = []
-            result = predict_fulfillment_risk(matched)
+            result = predict_fulfillment_risk(
+                matched, params=algorithm_section("fulfillment")
+            )
+            returned = min(len(result), 20)
             return ToolResult(
                 ok=True,
                 tool="predict_fulfillment_risk",
                 data=result[:20],
                 count=len(result),
-                meta={"warnings": warnings, "requires_confirmation": True},
+                meta=page_meta(
+                    len(result), returned,
+                    warnings=warnings,
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    reason_code=reason_code(len(result), no_data=not orders),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="predict_fulfillment_risk", error=str(exc)).model_dump()
 
     def predict_maintenance_tool(device_id: str | None = None) -> dict[str, Any]:
         try:
+            as_of = decision_time()
             devices = adapter.device_records()
             records = adapter.maintenance_records()
             if device_id:
@@ -212,13 +298,22 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 devices = filtered
             else:
                 warnings = []
-            result = predict_maintenance(devices, records)
+            result = predict_maintenance(devices, records, as_of=as_of)
+            returned = min(len(result), 10)
             return ToolResult(
                 ok=True,
                 tool="predict_maintenance",
                 data=result[:10],
                 count=len(result),
-                meta={"warnings": warnings, "requires_confirmation": True},
+                meta=page_meta(
+                    len(result), returned,
+                    warnings=warnings,
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    reason_code=reason_code(
+                        len(result), no_data=not devices or not records
+                    ),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="predict_maintenance", error=str(exc)).model_dump()
@@ -229,6 +324,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
         routing_strategy: str = "NEAREST",
     ) -> dict[str, Any]:
         try:
+            as_of = decision_time()
             locations = adapter.list_locations(warehouse_code or None)
             location_codes = {location.id: location.code for location in locations}
             occupancy = adapter.location_occupancy()
@@ -244,16 +340,20 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 adapter.task_records(warehouse_code or None),
                 adapter.device_records(),
                 routing_strategy=str(routing_strategy or "NEAREST").upper(),
+                params=algorithm_section("pick_path"),
             )
+            stop_count = int(result.get("stop_count") or 0)
             return ToolResult(
                 ok=True,
                 tool="suggest_pick_path",
                 data=result,
-                meta={
-                    "requires_confirmation": True,
-                    "basis": "库位坐标 + 历史任务密度 + 设备状态",
-                    "routing_strategy": result.get("routing_strategy"),
-                },
+                meta=algorithm_meta(
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    basis="库位坐标 + 历史任务密度 + 设备状态",
+                    routing_strategy=result.get("routing_strategy"),
+                    reason_code=reason_code(1, no_data=stop_count == 0),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="suggest_pick_path", error=str(exc)).model_dump()

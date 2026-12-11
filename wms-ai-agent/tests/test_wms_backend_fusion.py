@@ -190,6 +190,22 @@ def test_putaway_returns_single_result_and_no_comparison_by_default():
         assert key not in meta["final_answer"]
 
 
+def test_putaway_arbitration_can_override_backend_first_candidate():
+    registry = _registry()
+    handler = registry._handlers["wms_recommend_putaway"]
+    payload_rows = _putaway_payload()
+    first = payload_rows[0]["candidates"][0]
+    second = payload_rows[0]["candidates"][1]
+    first.update({"aisleWeight": 300, "remainWeight": 0, "isEmpty": False, "hasPallet": True})
+    second.update({"aisleWeight": 0, "remainWeight": 1000, "isEmpty": True, "hasPallet": False})
+
+    def run():
+        return handler(inbound_order_id=1, top_n=2)
+
+    payload = _with_mocked_get(payload_rows, run)
+    assert payload["data"][0]["最终上架库位"] == "1-2-1-2"
+
+
 def test_compare_mode_only_when_explicit():
     registry = _registry()
     handler = registry._handlers["wms_recommend_putaway"]
@@ -224,6 +240,7 @@ def test_pick_returns_one_execution_order_without_changing_allocations():
     assert payload["data"][0]["container_code"] == "P1"
     assert payload["data"][0]["batch_no"] == "B1"
     assert sum(row["建议出库数量"] for row in payload["data"]) == 8
+    assert "前两个数字" in payload["meta"]["location_parse_rule"]
     answer = payload["meta"]["final_answer"]
     assert "唯一推荐结果" in answer
     assert "测评对比模式" not in answer

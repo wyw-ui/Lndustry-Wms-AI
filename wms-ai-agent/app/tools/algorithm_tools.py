@@ -7,7 +7,13 @@ from decimal import Decimal
 from typing import Any
 
 from ..adapters.sql_adapter import SqlAdapter
-from ..algorithms.params import section as algorithm_section
+from ..algorithms.params import (
+    algorithm_meta,
+    decision_time,
+    page_meta,
+    reason_code,
+    section as algorithm_section,
+)
 from ..algorithms.reslot import suggest_reslot
 from ..algorithms.slotting import suggest_locations
 from ..algorithms.wave import suggest_waves
@@ -73,6 +79,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
         local_search_iterations: int = 0,
     ) -> dict[str, Any]:
         try:
+            as_of = decision_time()
             requested = warehouse_code or None
             orders = adapter.pending_outbound_orders(warehouse_code=requested)
             warnings: list[str] = []
@@ -97,20 +104,25 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                 skipped_out=skipped,
             )
             if skipped:
-                warnings.append(f"{len(skipped)} 条订单因容量硬约束未并入当前波次，已拆到后续波次")
+                needs_split = any("人工拆单" in str(row.get("reason", "")) for row in skipped)
+                suffix = "含单订单自身超容量，需人工拆单" if needs_split else "已拆到后续波次"
+                warnings.append(f"{len(skipped)} 条订单因容量硬约束未并入当前波次，{suffix}")
             return ToolResult(
                 ok=True,
                 tool="suggest_waves",
                 data=[item.model_dump(mode="json") for item in suggestions],
                 count=len(suggestions),
-                meta={
-                    "requires_confirmation": True,
-                    "note": "只读建议草稿，需人工确认后才可在业务系统成波",
-                    "orders_considered": len(orders),
-                    "strategy": str(strategy or "AUTO").upper(),
-                    "skipped_orders": skipped[:20],
-                    "warnings": warnings,
-                },
+                meta=page_meta(
+                    len(suggestions), len(suggestions),
+                    requires_confirmation=True,
+                    note="只读建议草稿，需人工确认后才可在业务系统成波",
+                    orders_considered=len(orders),
+                    strategy=str(strategy or "AUTO").upper(),
+                    skipped_orders=skipped[:20],
+                    warnings=warnings,
+                    as_of=as_of.isoformat(),
+                    reason_code=reason_code(len(suggestions), no_data=not orders),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="suggest_waves", error=str(exc)).model_dump()
@@ -123,6 +135,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
         warehouse_code: str | None = None,
     ) -> dict[str, Any]:
         try:
+            as_of = decision_time()
             skus = adapter.list_skus(sku_code=sku_code, limit=5)
             if not skus:
                 return ToolResult(
@@ -130,7 +143,11 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                     tool="suggest_locations",
                     data=[],
                     count=0,
-                    meta={"warning": f"未找到物料 {sku_code}"},
+                    meta=algorithm_meta(
+                        warning=f"未找到物料 {sku_code}",
+                        as_of=as_of.isoformat(),
+                        reason_code="no_data",
+                    ),
                 ).model_dump()
             sku = skus[0]
             locations = adapter.list_locations(warehouse_code=warehouse_code or None)
@@ -144,7 +161,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                 if code:
                     sku_locations.setdefault(item.sku_id, code)
             movements = adapter.analysis_movements(
-                since=datetime.now() - timedelta(weeks=8)
+                since=as_of - timedelta(weeks=8)
             )
             affinity = _affinity_from_movements(movements, sku_locations)
             frequency = _frequency_from_movements(movements)
@@ -169,16 +186,21 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                 tool="suggest_locations",
                 data=[item.model_dump(mode="json") for item in suggestions],
                 count=len(suggestions),
-                meta={
-                    "anchor_assumption": anchor_note,
-                    "requires_confirmation": True,
-                    "note": "只读建议，不上架、不回写库位",
-                    "strategy": str(strategy or "AUTO").upper(),
-                    "rejected_locations": rejected[:20],
-                    "warnings": [
+                meta=page_meta(
+                    len(suggestions), len(suggestions),
+                    anchor_assumption=anchor_note,
+                    requires_confirmation=True,
+                    note="只读建议，不上架、不回写库位",
+                    strategy=str(strategy or "AUTO").upper(),
+                    rejected_locations=rejected[:20],
+                    warnings=[
                         f"{len(rejected)} 个库位因超重/超容积/状态不可用被一票否决"
                     ] if rejected else [],
-                },
+                    as_of=as_of.isoformat(),
+                    reason_code=reason_code(
+                        len(suggestions), no_data=not locations, all_zero=bool(rejected) and not suggestions
+                    ),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="suggest_locations", error=str(exc)).model_dump()
@@ -189,7 +211,8 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
         weeks: int = 8,
     ) -> dict[str, Any]:
         try:
-            since = datetime.now() - timedelta(weeks=int(weeks or 8))
+            as_of = decision_time()
+            since = as_of - timedelta(weeks=int(weeks or 8))
             movements = adapter.analysis_movements(since=since)
             
             locations = adapter.list_locations(warehouse_code=warehouse_code or None)
@@ -219,7 +242,12 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                 ok=True,
                 tool="suggest_reslot",
                 data=result.model_dump(mode="json"),
-                meta={"requires_confirmation": True, "note": "只读建议，需人工复核后再移库"},
+                meta=algorithm_meta(
+                    requires_confirmation=True,
+                    note="只读建议，需人工复核后再移库",
+                    as_of=as_of.isoformat(),
+                    reason_code=reason_code(1, no_data=not movements),
+                ),
             ).model_dump()
         except Exception as exc:
             return ToolResult(ok=False, tool="suggest_reslot", error=str(exc)).model_dump()

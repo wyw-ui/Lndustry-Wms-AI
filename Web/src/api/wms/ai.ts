@@ -149,6 +149,15 @@ const aiApi = {
 	
 	formChat: (payload: { message: string; session_id?: string; form_key?: string; mode?: 'create' | 'update'; keyword?: string }) =>
 		aiHttp.post<FormState>(AI_ENDPOINTS['form.chat'].path, payload),
+
+	resolveAction: (payload: { message: string; action?: string }) =>
+		aiHttp.post<{
+			ok: boolean; action: string; title: string; entity: string; component: string;
+			mode: 'dialog' | 'confirm'; api: string;
+			keyword: string; match: 'exact' | 'fuzzy'; hint: string;
+			columns: string[]; labels: Record<string, string>; rows: Array<Record<string, any>>; count: number;
+			error?: string;
+		}>('/action/resolve', payload),
 	
 	recordOperationLog: (payload: {
 		actor: string;
@@ -158,7 +167,7 @@ const aiApi = {
 		detail?: Record<string, any>;
 	}) => aiHttp.post<{ recorded: boolean; trace: Record<string, any> }>(AI_ENDPOINTS['operation-logs.create'].path, payload),
 	
-	suggestions: (params?: { status?: string; limit?: number }) => aiHttp.get<{ items: AiSuggestion[] }>(AI_ENDPOINTS['suggestions.list'].path, { params }),
+	suggestions: (params?: { status?: string; suggestion_type?: string; limit?: number }) => aiHttp.get<{ items: AiSuggestion[] }>(AI_ENDPOINTS['suggestions.list'].path, { params }),
 	
 	suggestion: (id: number) => aiHttp.get<AiSuggestion>(bindPath(AI_ENDPOINTS['suggestions.get'].path, { suggestion_id: id })),
 	

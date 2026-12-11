@@ -44,6 +44,10 @@ def suggest_reslot(
     heavy_threshold = Decimal(str(cfg.get("heavy_weight_kg", 20)))
     layer_penalty = float(cfg.get("layer_penalty", 2.0))
     affinity_bonus = float(cfg.get("affinity_bonus", 3.0))
+    available_statuses = {
+        str(value).upper()
+        for value in cfg.get("available_location_statuses", ["AVAILABLE", "ENABLED", "1"])
+    }
     movables = [movement for movement in movements if movement.occurred_at is not None]
     if not movables:
         return ReSlotResult(
@@ -94,11 +98,13 @@ def suggest_reslot(
 
     coords: dict[str, tuple[float, float]] = {}
     available_locations: list[Location] = []
+    location_by_code: dict[str, Location] = {}
     for location in locations:
         if location.row_no is None or location.col_no is None:
             continue
         coords[location.code] = (float(location.row_no), float(location.col_no))
-        if not location.status or location.status.upper() in {"AVAILABLE", "ENABLED", "1"}:
+        location_by_code[location.code] = location
+        if not location.status or str(location.status).upper() in available_statuses:
             available_locations.append(location)
 
     suggestions: list[ReSlotSuggestion] = []
@@ -137,23 +143,33 @@ def suggest_reslot(
             continue
         if has_current:
             current_distance = _distance(coords[current_code], anchor)
-            
             distance_gain = (
                 min(100.0, max(0.0, (1.0 - best_distance / current_distance) * 100.0))
                 if current_distance > 0 else 0.0
             )
-            
+
+            current_location_obj = location_by_code.get(current_code)
             current_layer_penalty = 0.0
-            if (sku.weight or Decimal("0")) > heavy_threshold:
-                
-                pass
-            current_score = current_distance + current_layer_penalty
+            if (
+                (sku.weight or Decimal("0")) > heavy_threshold
+                and current_location_obj is not None
+                and current_location_obj.layer_no is not None
+            ):
+                current_layer_penalty = layer_penalty * float(current_location_obj.layer_no)
+            current_affinity_bonus = affinity_bonus if current_code in related_codes else 0.0
+            current_score = current_distance + current_layer_penalty - current_affinity_bonus
             score_gain = (
                 min(100.0, max(0.0, (1.0 - best_score / current_score) * 100.0))
                 if current_score > 0 else 0.0
             )
+            distance_text = (
+                f"物理距离缩短约 {distance_gain:.1f}%"
+                if distance_gain > 0
+                else "当前库位物理距离更优或持平，但综合评分可被重品/关联规则改善"
+            )
             expected_gain = (
-                f"物理距离缩短约 {distance_gain:.1f}%；综合得分提升约 {score_gain:.1f}%"
+                f"{distance_text}；"
+                f"综合得分提升约 {score_gain:.1f}%（同口径含层惩罚与关联奖励）"
             )
         else:
             expected_gain = "尚未分配库位，无法计算收益"

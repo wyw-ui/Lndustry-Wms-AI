@@ -147,7 +147,10 @@
 		if (state.ruleForm.id > 0) {
 			const res = await wmsOutboundOrderApi.getDetail(state.ruleForm.id);
 			const detail = res.data?.result ?? {};
-			state.ruleForm = { ...state.ruleForm, ...detail, details: detail.details ?? [] };
+			const incomingDetails = Array.isArray(state.ruleForm.details) && state.ruleForm.details.length
+				? state.ruleForm.details
+				: (detail.details ?? []);
+			state.ruleForm = { ...detail, ...state.ruleForm, details: incomingDetails };
 		}
 	};
 

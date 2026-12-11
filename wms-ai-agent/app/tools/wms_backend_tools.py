@@ -10,6 +10,7 @@ import urllib.request
 from typing import Any
 
 from ..algorithms.intelligence import _nearest_route
+from ..algorithms.params import section as algorithm_section
 from ..domain.models import ToolResult
 from .registry import ToolDefinition, ToolRegistry
 
@@ -20,6 +21,12 @@ wms_base_var: contextvars.ContextVar[str] = contextvars.ContextVar(
 )
 
 _FORBIDDEN_PUBLIC_WORDS = ("后台口径", "AI 口径", "AI口径", "二选一", "并列", "仅供参考")
+
+# 后台候选顺序只作为软先验，避免把 AI 仲裁退化成“永远选后台第一候选”。
+CANDIDATE_PRIOR_BASE = 3.0
+CANDIDATE_PRIOR_STEP = 0.3
+STRATEGY_COST_DIVISOR = 1000.0
+STRATEGY_COST_MAX = 3.0
 
 
 def _get(path: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -119,9 +126,20 @@ def _route_order(codes: list[Any]) -> list[str]:
 
 def _humanize_status(value: Any) -> str:
     text = str(value or "").strip()
-    if text.upper() in {"AVAILABLE", "ENABLED", "1"}:
+    cfg = algorithm_section("slotting")
+    available = {
+        str(item).upper()
+        for item in cfg.get("available_location_statuses", ["AVAILABLE", "ENABLED", "1"])
+    }
+    unavailable = {
+        str(item).upper()
+        for item in cfg.get(
+            "unavailable_location_statuses", ["DISABLED", "LOCKED", "BLOCKED", "0"]
+        )
+    }
+    if text.upper() in available:
         return "可用"
-    if text.upper() in {"DISABLED", "LOCKED", "BLOCKED", "0"}:
+    if text.upper() in unavailable:
         return "不可用"
     return text
 
@@ -141,10 +159,10 @@ def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         candidates = list(row.get("candidates") or [])
         scored: list[tuple[float, int, dict[str, Any]]] = []
         for index, candidate in enumerate(candidates):
-            score = max(0.0, 30.0 - index * 3.0)
+            score = max(0.0, CANDIDATE_PRIOR_BASE - index * CANDIDATE_PRIOR_STEP)
             cost = _as_float(candidate.get("策略排序权重"))
             if cost is not None:
-                score -= min(max(cost, 0.0) / 100.0, 12.0)
+                score -= min(max(cost, 0.0) / STRATEGY_COST_DIVISOR, STRATEGY_COST_MAX)
             remain = _as_float(candidate.get("剩余承重kg"))
             if remain is not None and remain >= 0:
                 score += min(remain / 1000.0, 6.0)
@@ -165,7 +183,7 @@ def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "库位状态": _humanize_status(best.get("status")),
             "命中策略": row.get("strategyName") or row.get("allocationRule") or "",
             "推荐理由": (
-                "在后台合法候选内，按就近代价、剩余承载和空位优先综合排序"
+                "在后台合法候选内，按原顺序软先验、策略代价、剩余承载和空位优先综合排序"
                 if best else "后台未返回可用候选，请人工核实单据状态"
             ),
             "inbound_detail_id": _first(row, ("detailId", "DetailId")),
@@ -347,6 +365,7 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
             "strategy_code": next((r.get("strategy_code") for r in final_rows if r.get("strategy_code")), ""),
             "wave_id": wave_id or 0,
             "outbound_order_id": outbound_order_id or 0,
+            "location_parse_rule": "按库位编码中数字出现的顺序提取，取前两个数字作为(行,列)；不足两个数字则不参与就近重排",
         }
         meta["final_answer"] = _compose_final_answer(
             "出库货源",

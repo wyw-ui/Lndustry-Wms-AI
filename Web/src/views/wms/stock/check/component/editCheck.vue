@@ -116,8 +116,15 @@
 	);
 
 	// 打开弹窗：默认全仓盘点
-	const openDialog = () => {
-		state.ruleForm = { name: undefined, warehouseId: undefined, scope: 1, zoneId: undefined, locationIds: [], remark: undefined };
+	const openDialog = (row?: any) => {
+		state.ruleForm = {
+			name: row?.name ?? row?.Name ?? undefined,
+			warehouseId: row?.warehouseId ?? row?.WarehouseId ?? undefined,
+			scope: row?.scope ?? row?.Scope ?? 1,
+			zoneId: row?.zoneId ?? undefined,
+			locationIds: row?.locationIds ?? [],
+			remark: row?.remark ?? row?.Remark ?? undefined,
+		};
 		state.isShowDialog = true;
 		formRef.value?.resetFields();
 	};

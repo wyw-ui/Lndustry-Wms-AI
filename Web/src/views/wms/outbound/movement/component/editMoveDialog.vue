@@ -135,8 +135,14 @@
 		state.ruleForm.targetLocationId = undefined;
 	};
 
-	const openDialog = () => {
-		state.ruleForm = { type: 1, warehouseId: undefined, locationId: undefined, targetLocationId: undefined, remark: undefined };
+	const openDialog = (row?: any) => {
+		state.ruleForm = {
+			type: row?.type ?? 1,
+			warehouseId: row?.warehouseId ?? undefined,
+			locationId: row?.locationId ?? undefined,
+			targetLocationId: row?.targetLocationId ?? undefined,
+			remark: row?.remark ?? undefined,
+		};
 		state.sourceOptions = [];
 		state.targetOptions = [];
 		state.warehouseName = '';

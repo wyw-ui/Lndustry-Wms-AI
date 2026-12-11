@@ -68,7 +68,7 @@ _DEVICE_PROFILE_INTENT_RE = re.compile(
 # 波次配置与作业策略字段高度相似（都有策略编码/策略名称/优先级/仓库），
 # 必须用实体专属词做前置区分，否则 14B 会把「修改波次配置」误判成「作业策略」。
 _WAVE_CONFIG_INTENT_RE = re.compile(
-    r"(波次配置|波次策略配置|新建波次|新增波次|修改波次|编辑波次|更新波次|波次策略)"
+    r"(波次配置|波次策略配置|波次策略|新建波次配置|新增波次配置|修改波次配置|编辑波次配置|更新波次配置)"
 )
 _STRATEGY_INTENT_RE = re.compile(
     r"(作业策略|分配规则|策略类型|新建策略|新增策略|修改策略|编辑策略|更新策略|填一个策略)"
@@ -302,9 +302,11 @@ EXTRACT_PROMPT = (
     "- 所有名称以 Id 结尾的字段和 lookup 类型字段，只允许抽取用户明确给出的真实 ID、编码或下拉选项名称；"
     "普通商品名、型号、描述都不能填进 ID 字段；\n"
     "- 用户没有明确说分类、仓库、库区、库位、容器、设备、物料时，lookup 字段必须留空；\n"
+    "- 单独的“编号是XXX”是含糊指代，除非明确写“容器编号/库位编号/物料编码”，否则不能填进任何 Id 字段；\n"
     "- 物料档案的 Name、Code、Spec：中文商品名填 Name，型号（如 IPHONE）填 Spec，只有用户明确说编码时才填 Code；\n"
     "- 数字只用阿拉伯数字，不要自己换算单位；\n"
     "- 数量/编码逐字照抄；\n"
+    "- 明细数组每一行只能使用 item_fields 里的 key，禁止使用中文标签作为 key；number 类型必须输出数字，不能输出字符串；\n"
     "- 输出格式：{\"字段key\": 值}，没有可抽取字段时输出 {}。\n"
     "字段定义：{fields}\n"
     "用户说：{message}\n"
@@ -505,21 +507,111 @@ def _extract_label_named_fields(
     for field in form.get("fields") or []:
         key = str(field.get("key") or "")
         label = str(field.get("label") or "")
-        if not key or not label.endswith("名称") or field.get("type") != "text":
+        # 修改模式下用户常说「备注改为XXX」「规格改为YYY」，
+        # 不能只兜底名称类字段，否则新值会被数据库旧值覆盖。
+        if not key or len(label) < 2 or field.get("type") != "text":
             continue
         if _field_value_present(result.get(key)):
             continue
         match = re.search(
             re.escape(label)
-            + r"\s*(?:改为|改成|变更为|修改为|调整为|设为|是|为|[:：])\s*([^\s，,。；;「」]+)",
+            + r"\s*(?:改为|改成|变更为|修改为|调整为|设为|更新为|是|为|[:：])\s*([^\s，,。；;「」]+)",
             text,
         )
         if match:
             result[key] = match.group(1).strip()
 
 
+def _normalize_detail_rows(form: dict[str, Any], result: dict[str, Any]) -> None:
+    """把 LLM 返回的明细标签 key 归一成配置 key，并把数字字段转成数值。
+
+    14B 模型偶尔会把 item_fields 的 label 当成 JSON key（如「数量」），
+    或把数量写成字符串（如 "50"）；原生表单和后端 API 都无法直接使用。
+    """
+    for field in form.get("fields") or []:
+        if field.get("type") != "detail_list":
+            continue
+        rows = result.get(field.get("key"))
+        if not isinstance(rows, list):
+            continue
+        item_fields = field.get("item_fields") or []
+        by_key = {str(f.get("key") or ""): f for f in item_fields}
+        by_label = {str(f.get("label") or ""): f for f in item_fields}
+        normalized: list[dict[str, Any]] = []
+        for raw in rows:
+            if not isinstance(raw, dict):
+                continue
+            row: dict[str, Any] = {}
+            for raw_key, value in raw.items():
+                text_key = str(raw_key or "").strip()
+                item = by_key.get(text_key) or by_label.get(text_key)
+                if not item:
+                    continue
+                key = str(item.get("key") or "")
+                if not key:
+                    continue
+                if item.get("type") == "number" or key.lower().endswith("qty"):
+                    try:
+                        number_text = str(value).strip()
+                        value = float(number_text) if "." in number_text else int(number_text)
+                    except (TypeError, ValueError):
+                        pass
+                row[key] = value
+            if not row:
+                continue
+            # 单号误抽防护：修改模式下 14B 会把「CK-20261210-0001」这类
+            # 业务单号当成明细物料，并把单号中的 20261210 当成数量。
+            # 物料编码至少含字母，纯单号样式（字母前缀 + 8 位日期 + 流水）一律丢弃。
+            sku_item = next((f for f in item_fields if f.get("lookup") == "sku"), None)
+            if sku_item:
+                sku_value = str(row.get(str(sku_item.get("key") or ""), "") or "").strip()
+                if sku_value and re.match(r"^[A-Za-z]+[-_]?\d{8}[-_]\d+$", sku_value):
+                    continue
+            normalized.append(row)
+        # 即使全部被过滤也要写回空列表，否则旧的伪明细会残留到修改模式里。
+        result[field["key"]] = normalized
+
+
+_LOOKUP_HINTS: dict[str, tuple[str, ...]] = {
+    "container": ("容器", "托盘", "箱号"),
+    "location": ("库位", "储位", "货位"),
+    "sku": ("物料", "料号", "货品", "商品"),
+    "warehouse": ("仓库", "库房"),
+    "zone": ("库区", "区域"),
+    "aisle": ("巷道",),
+    "category": ("分类", "类别"),
+    "brand": ("品牌",),
+    "merchant": ("供应商", "商户", "往来单位"),
+    "device": ("设备",),
+    "user": ("处理人", "人员", "员工", "质检员", "拣货员"),
+}
+
+
+def _drop_ambiguous_lookup_ids(
+    form: dict[str, Any], message: str, result: dict[str, Any]
+) -> None:
+    """裸编号不能当 lookup：用户没在数字旁点明是哪类对象时清除，防 14B 把“编号879...”误填容器。"""
+    text = str(message or "")
+    for field in form.get("fields") or []:
+        key = str(field.get("key") or "")
+        value = result.get(key)
+        if field.get("type") != "lookup" or value in (None, ""):
+            continue
+        value_text = str(value).strip()
+        if not re.fullmatch(r"\d{6,}", value_text):
+            continue
+        hints = _LOOKUP_HINTS.get(str(field.get("lookup") or ""), ())
+        pos = text.find(value_text)
+        if pos < 0:
+            continue
+        # 只看紧邻数字前的限定词：「容器编号879...」算，「新增容器装载，编号是879...」不算
+        before = text[max(0, pos - 5):pos]
+        if not any(hint in before for hint in hints):
+            result.pop(key, None)
+
+
 async def extract_fields(
-    form_key: str, message: str, client: Any
+    form_key: str, message: str, client: Any, mode: str = "create"
 ) -> dict[str, Any]:
     ""
     cfg = load_config()
@@ -528,14 +620,17 @@ async def extract_fields(
         return {}
     fields = []
     for field in form.get("fields") or []:
-        fields.append({
+        item = {
             "key": field.get("key"),
             "label": field.get("label"),
             "type": field.get("type"),
             "lookup": field.get("lookup"),
             "options": field.get("options"),
             "prompt": field.get("prompt"),
-        })
+        }
+        if field.get("type") == "detail_list":
+            item["item_fields"] = field.get("item_fields") or []
+        fields.append(item)
 
 
     prompt = EXTRACT_PROMPT.replace("{fields}", json.dumps(fields, ensure_ascii=False)).replace(
@@ -557,6 +652,12 @@ async def extract_fields(
     for field in form.get("fields") or []:
         if field.get("type") != "detail_list":
             continue
+        if mode == "update":
+            # 修改模式明细以数据库现有值为底；本句没明确给出明细时不要兜底抽取，
+            # 否则业务单号会被当成物料、日期会被当成数量。
+            if not isinstance(result.get(field.get("key")), list):
+                result.pop(field.get("key"), None)
+            continue
         rows = result.get(field.get("key"))
         if isinstance(rows, list) and rows:
             continue
@@ -565,7 +666,9 @@ async def extract_fields(
             result[field["key"]] = fallback
 
 
+    _normalize_detail_rows(form, result)
     _extract_warehouse_fields(form, message, result)
     _extract_item_sku_fields(form_key, message, result)
     _extract_label_named_fields(form_key, message, result)
+    _drop_ambiguous_lookup_ids(form, message, result)
     return result

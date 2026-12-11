@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -41,8 +42,11 @@ def db_one(sql: str, args: tuple[Any, ...] = ()) -> tuple[Any, ...] | None:
 
 
 def db_all(sql: str, args: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    password = os.environ.get("WMS_DB_PASSWORD")
+    if not password:
+        raise RuntimeError("WMS_DB_PASSWORD is not set")
     connection = pymysql.connect(
-        host="127.0.0.1", port=3306, user="wms", password="Wms@2026App",
+        host="127.0.0.1", port=3306, user="wms", password=password,
         database="admin_wms_biz", charset="utf8mb4",
     )
     try:

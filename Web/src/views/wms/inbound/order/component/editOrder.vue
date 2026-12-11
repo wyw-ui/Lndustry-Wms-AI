@@ -136,7 +136,12 @@
 			try {
 				const res = await wmsInboundOrderApi.getDetail(state.ruleForm.id);
 				const detail = res.data?.result ?? {};
-				state.ruleForm = { ...state.ruleForm, ...detail, details: detail.details ?? [] };
+				// 详情作底、传入优先：AI 修改时传来的新值不能被数据库旧值覆盖；
+				// 明细若调用方已传入（如 AI 预填）则保留，否则回查详情。
+				const incomingDetails = Array.isArray(state.ruleForm.details) && state.ruleForm.details.length
+					? state.ruleForm.details
+					: (detail.details ?? []);
+				state.ruleForm = { ...detail, ...state.ruleForm, details: incomingDetails };
 			} finally {
 				state.loading = false;
 			}

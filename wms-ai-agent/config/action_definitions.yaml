@@ -1,0 +1,66 @@
+# AI Copilot 流程作业动作定义
+# 用户说动作词时，AI 不自己执行业务动作，而是定位单据并弹出前端原生作业弹窗，
+# 由原生弹窗完成真实校验与提交。keyword 精确时直接定位，模糊时返回候选让用户选。
+settings:
+  candidate_limit: 50
+
+actions:
+  inbound_receive:
+    title: 入库收货
+    entity: inbound_order
+    component: receiveDialog
+    mode: dialog
+    keywords: [入库单收货, 收货, 入库收货, 执行收货, 确认收货]
+    status_field: status
+    # 待收货状态（前端列表 status=1 待收货），仅作展示提示，不做强制过滤
+    hint: 请选择要收货的入库单
+
+  qc_start:
+    title: 开始质检
+    entity: qc_order
+    component: ''
+    mode: confirm
+    api: wmsQcOrder.start
+    keywords: [开始质检, 质检, 分配质检, 执行质检]
+    hint: 请选择要开始质检的质检单
+
+  qc_submit:
+    title: 提交质检
+    entity: qc_order
+    component: qcSubmitDialog
+    mode: dialog
+    keywords: [提交质检, 质检提交, 提交检验结果]
+    hint: 请选择要提交结果的质检单
+
+  putaway_issue:
+    title: 上架
+    entity: putaway_task
+    component: putawayIssueDialog
+    mode: dialog
+    keywords: [上架, 执行上架, 确认上架, 下发上架]
+    hint: 请选择要上架的任务
+
+  wave_issue:
+    title: 出库任务
+    entity: wave
+    component: wmsSourceRecommendDialog
+    mode: dialog
+    keywords: [出库任务, 执行出库, 下发波次]
+    hint: 请选择要执行出库任务的波次
+
+  check_start:
+    title: 开始盘点
+    entity: check_order
+    component: ''
+    mode: confirm
+    api: wmsCheckOrder.start
+    keywords: [开始盘点, 执行盘点]
+    hint: 请选择要开始盘点的盘点单
+
+  check_input:
+    title: 录入实盘
+    entity: check_order
+    component: inputQtyDialog
+    mode: dialog
+    keywords: [录入实盘, 实盘录入, 录入盘点数量, 填写实盘]
+    hint: 请选择要录入实盘数量的盘点单

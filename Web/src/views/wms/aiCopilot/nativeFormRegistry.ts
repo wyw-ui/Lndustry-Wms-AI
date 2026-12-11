@@ -33,6 +33,8 @@ export type NativeFormSpec = {
 	defaults?: Record<string, any>;
 	/** 需要排除、不传给原生组件的 AI 字段 */
 	drop?: string[];
+	/** 原生组件只支持新增（如移库只有「创建移库单」），修改时回退 AI 简化表单 */
+	createOnly?: boolean;
 };
 
 const registry: Record<string, NativeFormSpec> = {
@@ -55,6 +57,11 @@ const registry: Record<string, NativeFormSpec> = {
 	container: {
 		title: '容器',
 		loader: () => import('/@/views/wms/basic/container/component/editContainer.vue'),
+		rename: {
+			MaxUnitQty: 'loadWeight',
+			maxUnitQty: 'loadWeight',
+			max_unit_qty: 'loadWeight',
+		},
 	},
 	container_content: {
 		title: '容器装载',
@@ -106,6 +113,7 @@ const registry: Record<string, NativeFormSpec> = {
 	stock_transfer: {
 		title: '移库订单',
 		loader: () => import('/@/views/wms/outbound/movement/component/editMoveDialog.vue'),
+		createOnly: true,
 	},
 	check_order: {
 		title: '盘点单',
@@ -137,6 +145,13 @@ function lowerFirst(key: string): string {
 	return key ? key.charAt(0).toLowerCase() + key.slice(1) : key;
 }
 
+function toCamelKey(key: string): string {
+	if (key.includes('_')) {
+		return key.toLowerCase().replace(/_([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
+	}
+	return lowerFirst(key);
+}
+
 /**
  * 把 AI 收集的字段对象（PascalCase）转成原生 openDialog 需要的 camelCase 行对象。
  * @param aiValues AI 表单值（formValues 或 values 合集中的原始值）
@@ -150,8 +165,21 @@ export function toNativeRow(
 	const drop = new Set(spec.drop || []);
 	for (const [key, value] of Object.entries(aiValues || {})) {
 		if (!key || drop.has(key) || value === undefined) continue;
-		const nativeKey = spec.rename?.[key] || lowerFirst(key);
-		row[nativeKey] = value;
+		const nativeKey = spec.rename?.[key] || toCamelKey(key);
+		// 明细数组里的字段还要再转一层：AI 配置用 SkuId/ExpectQty，
+		// 原生表单用 skuId/expectQty，直接透传会导致明细无法预填。
+		if (Array.isArray(value)) {
+			row[nativeKey] = value.map((item: any) => {
+				if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+				const nativeItem: Record<string, any> = {};
+				for (const [itemKey, itemValue] of Object.entries(item)) {
+					nativeItem[spec.rename?.[itemKey] || toCamelKey(itemKey)] = itemValue;
+				}
+				return nativeItem;
+			});
+		} else {
+			row[nativeKey] = value;
+		}
 	}
 	for (const [key, value] of Object.entries(spec.defaults || {})) {
 		if (row[key] === undefined) row[key] = value;

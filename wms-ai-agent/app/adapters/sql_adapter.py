@@ -56,6 +56,17 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+def _datetime_or_none(value: Any) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
 def _dec_or_none(value: Any) -> Decimal | None:
     if value is None or value == "":
         return None
@@ -571,6 +582,12 @@ class SqlAdapter(WmsAdapter):
                 id=int(row["inbound_order_detail__id"]),
                 order_no=_text(row.get("inbound_order__order_no")),
                 warehouse_code=_text(row.get("warehouse__code")) or None,
+                order_status=(
+                    int(row.get("inbound_order__status"))
+                    if row.get("inbound_order__status") not in (None, "")
+                    else None
+                ),
+                expect_time=_datetime_or_none(row.get("inbound_reserve__expect_time")),
                 sku_id=int(row["inbound_order_detail__sku_id"]),
                 sku_code=_text(row.get("sku__code")) or None,
                 sku_name=_text(row.get("sku__name")) or None,

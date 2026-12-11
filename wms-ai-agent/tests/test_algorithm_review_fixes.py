@@ -10,18 +10,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.agent.render import has_hallucinated_number
 from app.algorithms.intelligence import (
+    detect_anomalies,
     forecast_demand,
     forecast_labor,
+    predict_fulfillment_risk,
+    predict_maintenance,
+    predict_stockout,
     suggest_pick_path,
+    suggest_replenishment,
     suggest_transfer,
+)
+from app.algorithms.params import (
+    algorithm_meta,
+    page_meta,
+    reason_code,
+    section as algorithm_section,
 )
 from app.algorithms.reslot import suggest_reslot
 from app.algorithms.slotting import suggest_locations
-from app.algorithms.wave import suggest_waves
+from app.algorithms.wave import _order_anchor_distance, suggest_waves
 from app.domain.models import (
+    CheckResult,
+    Device,
     FulfillmentOrder,
+    InboundReceipt,
     InventoryItem,
     Location,
+    MaintenanceRecord,
     LocationOccupancy,
     OutboundOrder,
     OutboundOrderLine,
@@ -179,8 +194,8 @@ transfers = suggest_transfer(inventory, [], warnings, forecasts=forecasts_t,
 qty = Decimal(transfers[0]["suggested_qty"]) if transfers else Decimal("0")
 check("5a 预测缺口：调拨量=min(源可调出30, 预测缺口30)=30，不是15",
       qty == Decimal("30.00"), f"qty={qty}, transfers={transfers}")
-check("5b 预测缺口：reason 明确写预测缺口口径",
-      bool(transfers) and "预测缺口" in transfers[0]["reason"],
+check("5b 预测缺口：reason 明确写需求口径与缺口",
+      bool(transfers) and "缺口" in transfers[0]["reason"] and "需求口径" in transfers[0]["reason"],
       f"reason={transfers[0]['reason'] if transfers else 'N/A'}")
 
 # ---------- 6. pick_path S_SHAPE/RETURN ----------
@@ -220,6 +235,399 @@ check("8c SKU-01 中的 01 不被当独立数字误判",
       not has_hallucinated_number("SKU-01 库存 400 件", executed))
 check("8d 无数字回答不触发幻觉",
       not has_hallucinated_number("库存查询完成", executed))
+
+# ---------- 9. 2026-12-11 算法硬伤修复 ----------
+single_day = forecast_demand(
+    [StockMovement(
+        id=9001, sku_id=9, sku_code="ONE-DAY",
+        movement_type="SALES_OUT", direction=2, quantity=Decimal("3"),
+        occurred_at=now,
+    )],
+    days=3,
+)
+check("9a 单日样本不再除零，按日均静态外推",
+      len(single_day) == 1 and Decimal(single_day[0]["forecast_qty"]) == Decimal("9.00")
+      and "样本不足" in single_day[0]["method"],
+      f"single_day={single_day}")
+
+season_movements = []
+for day_index in range(21):
+    sample_day = now - timedelta(days=20 - day_index)
+    season_qty = Decimal("4") if sample_day.weekday() >= 5 else Decimal("1")
+    season_movements.append(StockMovement(
+        id=9100 + day_index, sku_id=10, sku_code="SEASON",
+        movement_type="SALES_OUT", direction=2, quantity=season_qty,
+        occurred_at=sample_day,
+    ))
+seasonal = forecast_demand(season_movements, days=7)
+check("9b 样本充足时启用轻量周季节基线",
+      bool(seasonal) and "季节基线" in seasonal[0]["method"],
+      f"method={seasonal[0]['method'] if seasonal else 'N/A'}")
+
+heavy_sku = [Sku(id=2, code="HEAVY", name="重品", weight=Decimal("30"))]
+heavy_locations = [
+    Location(id=11, code="H-01", warehouse_id=1, row_no=1, col_no=1, layer_no=5,
+             max_weight=Decimal("100"), status="AVAILABLE"),
+    Location(id=12, code="H-02", warehouse_id=1, row_no=2, col_no=1, layer_no=0,
+             max_weight=Decimal("100"), status="AVAILABLE"),
+]
+heavy_movements = [
+    StockMovement(
+        id=9200 + i, sku_id=2, sku_code="HEAVY",
+        movement_type="SALES_OUT", direction=2, quantity=Decimal("10"),
+        location_code="H-01", occurred_at=now - timedelta(days=30 - i),
+    )
+    for i in range(25)
+]
+heavy_result = suggest_reslot(
+    heavy_movements, heavy_sku, heavy_locations, top_n=1,
+    params={"heavy_weight_kg": 20, "layer_penalty": 2.0, "affinity_bonus": 3.0},
+)
+heavy_gain = heavy_result.suggestions[0].expected_gain if heavy_result.suggestions else ""
+check("9c 重品收益计算含当前库位层惩罚",
+      bool(heavy_result.suggestions)
+      and heavy_result.suggestions[0].suggested_location == "H-02"
+      and float(heavy_gain.split("综合得分提升约 ")[1].split("%")[0]) > 50,
+      f"gain={heavy_gain}")
+
+calibration_tasks = [
+    TaskRecord(id=9300 + i, task_no=f"CT-{i}", target_location_id=i)
+    for i in range(5)
+]
+calibration_devices = [Device(id=99, code="D-CAL", name="调试设备", status=0)]
+calibrated_pick = suggest_pick_path(
+    "W-CAL", pick_locations, pick_codes, calibration_tasks, calibration_devices,
+    routing_strategy="NEAREST",
+    params={
+        "meters_per_grid": 2,
+        "walk_speed_m_per_min": 60,
+        "pick_minutes_per_stop": 1,
+        "congestion_weight_per_task": 0.01,
+        "idle_device_delay_minutes": 3,
+    },
+)
+check("9d 物理米标定生效",
+      calibrated_pick["estimated_distance"].get("meters", {}).get("unit") == "米",
+      f"distance={calibrated_pick['estimated_distance']}")
+check("9e 拥堵和设备权重真正进入耗时公式",
+      "已按每任务" in calibrated_pick["congestion_factor"]
+      and "已按每台" in calibrated_pick["device_availability"]
+      and calibrated_pick["estimated_minutes"]["value"] > 0,
+      f"minutes={calibrated_pick['estimated_minutes']}")
+
+# ---------- 10. 用户评审 18 条对应修复 ----------
+savings_coords = {
+    "ANCHOR": (0.0, 0.0),
+    "NEAR-A": (1000.0, 0.0),
+    "NEAR-B": (1001.0, 0.0),
+    "FAR-Y": (1.0, 10000.0),
+    "SMALL": (1.0, 0.0),
+}
+savings_orders = [
+    order("SV-1", 1, 1, 1),
+    order("SV-2", 1, 1, 1),
+    order("SV-3", 1, 1, 1),
+    order("SV-4", 1, 1, 1),
+]
+for savings_order, savings_code in zip(
+    savings_orders, ["NEAR-A", "NEAR-B", "FAR-Y", "SMALL"]
+):
+    savings_order.lines[0].location_code = savings_code
+savings_waves = suggest_waves(
+    savings_orders, location_coords=savings_coords, strategy="SAVINGS",
+    max_orders_per_wave=2,
+)
+first_wave = set(savings_waves[0].order_numbers) if savings_waves else set()
+check("10a SAVINGS 使用订单间距离而非 union 退化公式",
+      first_wave == {"SV-1", "SV-2"},
+      f"waves={[w.order_numbers for w in savings_waves]}")
+
+oversized_skipped: list[dict] = []
+oversized_waves = suggest_waves(
+    [order("BIG-1", 100, 1, 1)],
+    capacity={"max_quantity": 50, "max_volume_cm3": 2000000, "max_weight_kg": 500},
+    skipped_out=oversized_skipped,
+)
+check("10b 单订单超容量被排除并提示人工拆单",
+      not oversized_waves and any("人工拆单" in str(r.get("reason", "")) for r in oversized_skipped),
+      f"skipped={oversized_skipped}")
+
+transfer_inventory = [
+    InventoryItem(sku_id=30, sku_code="X", warehouse_id=1, warehouse_code="A", available_qty=Decimal("1000")),
+    InventoryItem(sku_id=30, sku_code="X", warehouse_id=2, warehouse_code="B", available_qty=Decimal("500")),
+]
+transfer_forecasts = [
+    {"sku_id": 30, "sku_code": "X", "warehouse_code": "A", "avg_daily_demand": "1666.67"},
+    {"sku_id": 30, "sku_code": "X", "warehouse_code": "B", "avg_daily_demand": "0"},
+]
+surplus_transfer = suggest_transfer(
+    transfer_inventory, [], [], forecasts=transfer_forecasts,
+    params={"max_out_ratio": 0.3, "lead_time_days": 3},
+)
+check("10c 调拨按仓需求盈余选源/目标，不再按绝对库存",
+      bool(surplus_transfer)
+      and surplus_transfer[0]["source_warehouse"] == "B"
+      and surplus_transfer[0]["target_warehouse"] == "A",
+      f"transfer={surplus_transfer}")
+
+lead_zero_inventory = [
+    InventoryItem(sku_id=31, sku_code="LZ", warehouse_id=1, warehouse_code="A", available_qty=Decimal("100")),
+    InventoryItem(sku_id=31, sku_code="LZ", warehouse_id=2, warehouse_code="B", available_qty=Decimal("0")),
+]
+lead_zero = suggest_transfer(
+    lead_zero_inventory, [],
+    [StockWarning(id=3, sku_id=31, min_stock=Decimal("10"))],
+    forecasts=[{"sku_id": 31, "sku_code": "LZ", "avg_daily_demand": "10"}],
+    params={"max_out_ratio": 0.3, "lead_time_days": 0},
+)
+check("10d lead_time_days=0 兜底为 1，调拨不再恒为 0",
+      bool(lead_zero) and int(lead_zero[0]["lead_time_days"]) == 1
+      and Decimal(lead_zero[0]["suggested_qty"]) > 0,
+      f"lead_zero={lead_zero}")
+
+one_record_device = Device(id=88, code="D-ONE", name="单条设备", maintain_cycle=30)
+one_record = [MaintenanceRecord(
+    id=1, record_no="M-ONE", device_id=88,
+    report_time=now - timedelta(days=40), labor_minutes=60,
+    total_cost=Decimal("100"),
+)]
+one_maintenance = predict_maintenance([one_record_device], one_record)
+check("10e 单条维护记录用 maintain_cycle 兜底，不再除零",
+      bool(one_maintenance) and one_maintenance[0]["avg_interval_days"] == 30,
+      f"maintenance={one_maintenance}")
+
+cancelled = predict_fulfillment_risk(
+    [FulfillmentOrder(id=89, order_no="CNL-1", status=7, plan_time=now)],
+    params={"cancel_statuses": [7, 8]},
+)
+check("10f 已取消/已作废订单不进入履约风险",
+      cancelled == [], f"cancelled={cancelled}")
+
+anomaly_receipts = [
+    InboundReceipt(id=1, order_no="OVER-1", sku_id=1, expect_qty=Decimal("10"), recv_qty=Decimal("12"), order_status=5),
+    InboundReceipt(id=2, order_no="TRANSIT-1", sku_id=1, expect_qty=Decimal("100"), recv_qty=Decimal("0"), order_status=1),
+]
+anomaly_checks = [CheckResult(
+    id=1, order_no="CHK-1", sku_id=1, book_qty=Decimal("10"), real_qty=Decimal("12"),
+    item_count=1, input_count=1,
+)]
+anomaly_tasks = [TaskRecord(id=1, task_no="T-7", status=7)]
+anomalies = detect_anomalies(
+    anomaly_receipts, anomaly_checks, anomaly_tasks,
+    params={"task_abnormal_statuses": [5, 6, 7, 8, 9], "in_transit_statuses": [1, 2]},
+)
+anomaly_types = [item["type"] for item in anomalies]
+check("10g 超收/盘盈/新异常态覆盖，且在途订单不计短收",
+      "入库超收" in anomaly_types
+      and "盘点差异（盘盈）" in anomaly_types
+      and any(item["type"] == "任务异常" and item["severity"] == "高" for item in anomalies)
+      and not any(item["doc_no"] == "TRANSIT-1" for item in anomalies),
+      f"types={anomaly_types}")
+
+transit_stockout = predict_stockout(
+    [{"sku_id": 40, "sku_code": "Z", "avg_daily_demand": "20"}],
+    [InventoryItem(sku_id=40, sku_code="Z", warehouse_id=1, warehouse_code="A", available_qty=Decimal("100"))],
+    [],
+    horizon_days=14,
+    receipts=[InboundReceipt(
+        id=3, order_no="IN-1", sku_id=40, expect_qty=Decimal("500"), recv_qty=Decimal("0"),
+        order_status=1, expect_time=now + timedelta(days=3),
+    )],
+    params={"in_transit_statuses": [1, 2], "default_arrival_days": 3},
+)
+check("10h 在途入库真正计入缺货判断",
+      bool(transit_stockout)
+      and Decimal(transit_stockout[0]["in_transit_qty"]) == Decimal("500.00")
+      and Decimal(transit_stockout[0]["days_to_stockout"]) == Decimal("30.0")
+      and "已计入在途" in transit_stockout[0]["in_transit_note"],
+      f"stockout={transit_stockout}")
+
+below_min_replenishment = suggest_replenishment(
+    [{"sku_id": 50, "sku_code": "SAFE", "avg_daily_demand": "0"}],
+    [InventoryItem(sku_id=50, sku_code="SAFE", warehouse_id=1, warehouse_code="A", available_qty=Decimal("5"))],
+    [StockWarning(id=4, sku_id=50, min_stock=Decimal("10"))],
+)
+check("10i 低于安全库存但无预测消耗时单独标识",
+      bool(below_min_replenishment)
+      and Decimal(below_min_replenishment[0]["suggested_qty"]) == 0
+      and "低于安全库存但无预测消耗" in below_min_replenishment[0]["trigger"],
+      f"replenishment={below_min_replenishment}")
+
+sparse_movements = [
+    StockMovement(
+        id=9400 + index, sku_id=60, sku_code="SPARSE",
+        movement_type="SALES_OUT", direction=2, quantity=Decimal("5"),
+        occurred_at=now - timedelta(days=20 - index * 10),
+    )
+    for index in range(3)
+]
+sparse_forecast = forecast_demand(
+    sparse_movements, days=7,
+    params={"min_seasonal_samples": 14, "seasonal_period_days": 7},
+)
+check("10j 非零出库日不足时不启用季节基线",
+      bool(sparse_forecast)
+      and sparse_forecast[0]["active_sample_days"] == 3
+      and "季节基线" not in sparse_forecast[0]["method"],
+      f"method={sparse_forecast[0]['method'] if sparse_forecast else 'N/A'}")
+
+# ---------- 11. 验收前 6 个细节补丁 ----------
+centroid_order = order("SV-100", 1, 1, 1)
+centroid_order.lines[0].location_code = "NEAR-A"
+centroid_order.lines.append(OutboundOrderLine(
+    sku_id=1, quantity=Decimal(1), volume_cm3=Decimal(1), weight_kg=Decimal(1),
+    location_code="ANCHOR",
+))
+centroid_distance = _order_anchor_distance(centroid_order, savings_coords)
+check("11a SAVINGS 的 d(i) 统一为质心到锚点距离",
+      abs(centroid_distance - 500.0) < 1e-6,
+      f"d(i)={centroid_distance}, expected=500.0")
+
+missing_slot_days = []
+cursor = (now - timedelta(days=70)).date()
+while len(missing_slot_days) < 21:
+    if cursor.weekday() < 5:
+        missing_slot_days.append(cursor)
+    cursor += timedelta(days=1)
+missing_slot_movements = [
+    StockMovement(
+        id=9500 + index, sku_id=70, sku_code="WEEKDAY",
+        movement_type="SALES_OUT", direction=2, quantity=Decimal("2"),
+        occurred_at=datetime(day.year, day.month, day.day),
+    )
+    for index, day in enumerate(missing_slot_days)
+]
+missing_slot_forecast = forecast_demand(
+    missing_slot_movements, days=7,
+    params={"min_seasonal_samples": 14, "seasonal_period_days": 7},
+)
+missing_slots = set(missing_slot_forecast[0]["seasonal_missing_slots"]) if missing_slot_forecast else set()
+check("11b 季节基线无样本 weekday 用中性系数并输出缺失槽",
+      bool(missing_slot_forecast)
+      and "季节基线" in missing_slot_forecast[0]["method"]
+      and {5, 6}.issubset(missing_slots),
+      f"missing_slots={sorted(missing_slots)}, method={missing_slot_forecast[0]['method'] if missing_slot_forecast else 'N/A'}")
+
+over_receipt_receipts = [
+    InboundReceipt(
+        id=5, order_no="TRANSIT-OVER", sku_id=80,
+        expect_qty=Decimal("10"), recv_qty=Decimal("20"), order_status=2,
+    ),
+    InboundReceipt(
+        id=6, order_no="DONE-OVER", sku_id=80,
+        expect_qty=Decimal("10"), recv_qty=Decimal("20"), order_status=5,
+    ),
+]
+over_receipt_anomalies = detect_anomalies(
+    over_receipt_receipts, [], [],
+    params={"task_abnormal_statuses": [5, 6, 7, 8, 9], "in_transit_statuses": [1, 2]},
+)
+check("11c 在途入库单同时跳过短收和超收",
+      any(item["type"] == "入库超收" and item["doc_no"] == "DONE-OVER" for item in over_receipt_anomalies)
+      and not any(item["doc_no"] == "TRANSIT-OVER" for item in over_receipt_anomalies),
+      f"anomalies={over_receipt_anomalies}")
+
+# ---------- 12. 可信度工程补丁 ----------
+fixed_asof = datetime(2026, 12, 11, 12, 0)
+asof_receipt = InboundReceipt(
+    id=90, order_no="ASOF-1", sku_id=90, expect_qty=Decimal("100"),
+    recv_qty=Decimal("0"), order_status=1,
+    expect_time=fixed_asof + timedelta(days=2),
+)
+asof_stockout = predict_stockout(
+    [{"sku_id": 90, "sku_code": "ASOF", "avg_daily_demand": "10"}],
+    [], [],
+    receipts=[asof_receipt],
+    params={"in_transit_statuses": [1], "default_arrival_days": 3},
+    as_of=fixed_asof,
+)
+check("12a as_of 固定后缺货预测可复现",
+      bool(asof_stockout)
+      and asof_stockout[0]["in_transit_arrival_days"] == 2
+      and Decimal(asof_stockout[0]["in_transit_qty"]) == Decimal("100.00"),
+      f"stockout={asof_stockout}")
+
+asof_device = Device(id=91, code="ASOF-D", name="基准设备", maintain_cycle=30)
+asof_record = MaintenanceRecord(
+    id=91, record_no="M-ASOF", device_id=91,
+    report_time=fixed_asof - timedelta(days=10),
+    labor_minutes=60, total_cost=Decimal("100"),
+)
+asof_maintenance = predict_maintenance(
+    [asof_device], [asof_record], as_of=fixed_asof
+)
+check("12b as_of 固定后设备维护可复现",
+      bool(asof_maintenance) and asof_maintenance[0]["elapsed_days"] == 10,
+      f"maintenance={asof_maintenance}")
+
+meta_sample = algorithm_meta(trace="ok")
+page_sample = page_meta(12, 10, trace="ok")
+reason_samples = [
+    reason_code(0, no_data=True),
+    reason_code(0),
+    reason_code(5, all_zero=True),
+    reason_code(5),
+]
+check("12c 版本指纹与截断/原因码辅助函数可用",
+      bool(meta_sample.get("algorithm_version"))
+      and len(str(meta_sample.get("params_hash"))) == 16
+      and page_sample["total_count"] == 12
+      and page_sample["returned_count"] == 10
+      and page_sample["truncated"] is True
+      and reason_samples == ["no_data", "filtered", "all_zero", None],
+      f"meta={meta_sample}, page={page_sample}, reasons={reason_samples}")
+
+replenishment_cfg = algorithm_section("replenishment")
+check("12d 补货提前期来自算法参数配置",
+      int(replenishment_cfg.get("lead_time_days", 0)) == 3,
+      f"replenishment={replenishment_cfg}")
+
+severity_task = TaskRecord(id=96, task_no="SEV-9", status=9)
+sev_default = detect_anomalies(
+    [], [], [severity_task],
+    params={"task_abnormal_statuses": [9], "high_severity_statuses": [6, 7, 8, 9]},
+)
+sev_custom = detect_anomalies(
+    [], [], [severity_task],
+    params={"task_abnormal_statuses": [9], "high_severity_statuses": []},
+)
+abnormal_order = FulfillmentOrder(
+    id=97, order_no="ABN-1", status=5,
+    plan_time=fixed_asof, ship_time=fixed_asof,
+)
+risk_default = predict_fulfillment_risk(
+    [abnormal_order], params={"cancel_statuses": [7, 8], "abnormal_statuses": [5, 6]}
+)
+risk_custom = predict_fulfillment_risk(
+    [abnormal_order], params={"cancel_statuses": [7, 8], "abnormal_statuses": [9]}
+)
+check("12e 任务异常与履约异常状态可配置",
+      bool(sev_default) and sev_default[0]["severity"] == "高"
+      and bool(sev_custom) and sev_custom[0]["severity"] == "中"
+      and bool(risk_default) and risk_default[0]["risk_level"] == "高"
+      and bool(risk_custom) and risk_custom[0]["risk_level"] == "低",
+      f"sev={sev_default}/{sev_custom}, risk={risk_default}/{risk_custom}")
+
+status_sku = Sku(id=95, code="STS", name="状态测试")
+status_location = Location(
+    id=95, code="STS-01", warehouse_id=1, row_no=1, col_no=1,
+    max_weight=Decimal("100"), status="CUSTOM_OK",
+)
+custom_status_slots = suggest_locations(
+    status_sku, [status_location], [], quantity=1,
+    params={
+        "hard_reject_overload": True,
+        "available_location_statuses": ["CUSTOM_OK"],
+        "affinity_bonus": 8.0,
+    },
+)
+default_status_slots = suggest_locations(
+    status_sku, [status_location], [], quantity=1,
+    params={"hard_reject_overload": True, "affinity_bonus": 8.0},
+)
+check("12f 库位可用状态可配置",
+      bool(custom_status_slots) and not default_status_slots,
+      f"custom={custom_status_slots}, default={default_status_slots}")
 
 print(f"\n===== RESULT: {PASS} PASS / {FAIL} FAIL =====")
 sys.exit(1 if FAIL else 0)

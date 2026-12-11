@@ -123,8 +123,11 @@
 
 				<div v-if="activeSideTab === 'suggestions'" class="copilot__side-body">
 					<div class="copilot__side-toolbar">
-						<el-select v-model="statusFilter" size="small" style="width: 122px" @change="loadSuggestions(true)">
+						<el-select v-model="statusFilter" size="small" placeholder="待审批" style="width: 112px" @change="loadSuggestions(true)">
 							<el-option v-for="o in statusOptions" :key="o.value" :label="o.label" :value="o.value" />
+						</el-select>
+						<el-select v-model="typeFilter" size="small" placeholder="全部类型" style="width: 142px" @change="loadSuggestions(true)">
+							<el-option v-for="o in typeOptions" :key="o.value" :label="o.label" :value="o.value" />
 						</el-select>
 						<span class="copilot__toolbar-count">共 {{ suggestions.length }} 条</span>
 						<el-button size="small" text :loading="suggestionLoading" @click="loadSuggestions(true)">刷新</el-button>
@@ -136,91 +139,19 @@
 						<small>在对话中提出建议类问题后自动生成草稿</small>
 					</div>
 
-					<div v-for="row in suggestions" :key="row.id" class="copilot__suggestion" :class="{ 'is-open': expandedId === row.id }">
-						<div class="copilot__suggestion-head" @click="toggleDetail(row)">
+					<div v-for="group in suggestionGroups" :key="group.type" class="copilot__suggestion copilot__group-card" @click="openGroup(group)">
+						<div class="copilot__suggestion-head">
 							<div class="copilot__suggestion-top">
-								<b>#{{ row.id }} · {{ typeLabel(row.suggestion_type) }}</b>
-								<span class="copilot__status" :data-status="row.status">{{ statusLabel(row.status) }}</span>
-								<span v-if="executionMark(row.id)" class="copilot__executed-mark">已执行：{{ executionMark(row.id) }}</span>
+								<b>{{ group.label }}</b>
+								<span class="copilot__group-count">{{ group.count }} 条</span>
+								<span v-if="group.pending" class="copilot__group-pending">{{ group.pending }} 待处理</span>
+								<span class="copilot__status" :data-status="group.latest.status">{{ statusLabel(group.latest.status) }}</span>
 							</div>
-							<p class="copilot__suggestion-sum">{{ summaryOf(row) }}</p>
+							<p class="copilot__suggestion-sum">{{ summaryOf(group.latest) }}</p>
 							<div class="copilot__suggestion-meta">
-								<span>{{ formatTime(row.created_at) }}</span>
-								<span>{{ expandedId === row.id ? '收起详情 ▲' : '展开详情 ▼' }}</span>
+								<span>最近 {{ formatTime(group.latest.created_at) }}</span>
+								<span class="copilot__group-open">查看详情 ▸</span>
 							</div>
-						</div>
-						<div class="copilot__suggestion-actions">
-							<template v-if="canShowExecute(row)">
-								<el-button
-									v-if="executionAvailability(row).ok"
-									size="small"
-									type="primary"
-									plain
-									:loading="isBusy(row.id)"
-									@click.stop="confirmExecute(row)"
-								>
-									确认执行
-								</el-button>
-								<el-tooltip v-else :content="executionAvailability(row).reason" placement="top">
-									<span>
-										<el-button size="small" plain disabled>确认执行</el-button>
-									</span>
-								</el-tooltip>
-								<el-checkbox
-									v-if="row.suggestion_type === 'suggest_waves'"
-									v-model="issueWaveMap[row.id]"
-									size="small"
-									class="copilot__execute-check"
-									@click.stop
-								>
-									同时下发拣货任务
-								</el-checkbox>
-							</template>
-							<el-button v-if="canShowTrace(row)" size="small" text type="primary" @click.stop="viewTrace(row)">查看执行留痕</el-button>
-							<template v-if="row.status === 'pending'">
-								<el-button size="small" type="success" plain :loading="isBusy(row.id)" @click="approve(row)">批准</el-button>
-								<el-button size="small" type="danger" plain :disabled="isBusy(row.id)" @click="reject(row)">驳回</el-button>
-							</template>
-							<el-button
-								v-else-if="row.status === 'executed' || row.status === 'failed'"
-								size="small"
-								type="warning"
-								plain
-								:loading="isBusy(row.id)"
-								@click="rollback(row)"
-							>
-								回滚
-							</el-button>
-							<span v-else class="copilot__final">终态 · 无可执行操作</span>
-						</div>
-						<div v-if="expandedId === row.id" class="copilot__detail">
-							<div v-if="detailLoading" class="copilot__empty">正在加载详情与审批日志…</div>
-							<template v-else>
-								<div class="copilot__detail-title">建议内容</div>
-								<template v-if="humanDetail.rows.length">
-									<div class="copilot__human">
-										<div v-for="(r, i) in humanDetail.rows" :key="i" class="copilot__human-row" :class="{ 'is-strong': r.strong }">
-											<span class="copilot__human-label">{{ r.label }}</span>
-											<span class="copilot__human-value">{{ r.value }}</span>
-										</div>
-									</div>
-									<div v-if="humanDetail.warnings.length" class="copilot__human-warn">
-										<div v-for="(w, i) in humanDetail.warnings" :key="i">⚠ {{ w }}</div>
-									</div>
-								</template>
-								<div v-else class="copilot__empty">该建议暂无可展示的内容</div>
-
-								<div class="copilot__detail-title">审批日志 <span>{{ approvalLog.length }} 条</span></div>
-								<div v-if="!approvalLog.length" class="copilot__empty">暂无审批日志</div>
-								<div v-for="(l, i) in approvalLog" :key="i" class="copilot__log">
-								<div class="copilot__log-top">
-									<b>{{ logActionLabel(l) }}</b>
-									<span v-if="(l.from_status || l.from) && (l.to_status || l.to)">{{ statusLabel(l.from_status || l.from) }} → {{ statusLabel(l.to_status || l.to) }}</span>
-								</div>
-									<div class="copilot__log-meta">{{ actorLabel(l.actor || l.approver) }} · {{ formatTime(l.created_at || l.timestamp) }}</div>
-									<small v-if="humanizeLogDetail(l.note || l.reason || l.detail)">{{ humanizeLogDetail(l.note || l.reason || l.detail) }}</small>
-								</div>
-							</template>
 						</div>
 					</div>
 				</div>
@@ -250,6 +181,101 @@
 
 			</aside>
 		</div>
+
+		<!-- 建议中心：按类型聚合，点类型卡先列出同类全部记录，再点单条看完整详情 -->
+		<el-dialog v-model="groupVisible" :title="`${groupTitle} · ${groupRows.length} 条`" width="900px" append-to-body class="copilot__group-dialog" modal-class="copilot__dialog-mask" destroy-on-close>
+			<template #header>
+				<div class="copilot__dialog-head">
+					<div class="copilot__dialog-mark">≡</div>
+					<div class="copilot__dialog-heading">
+						<div class="copilot__dialog-title">{{ groupTitle }}</div>
+						<div class="copilot__dialog-sub">同类建议共 {{ groupRows.length }} 条 · 点击任意一条查看详情与审批留痕</div>
+					</div>
+				</div>
+			</template>
+			<el-table :data="groupRows" border size="small" max-height="520" @row-click="openSuggestionDetail">
+				<el-table-column prop="id" label="编号" width="100" align="center" />
+				<el-table-column label="状态" width="100" align="center">
+					<template #default="scope"><span class="copilot__status" :data-status="scope.row.status">{{ statusLabel(scope.row.status) }}</span></template>
+				</el-table-column>
+				<el-table-column label="摘要" min-width="300" show-overflow-tooltip>
+					<template #default="scope">{{ summaryOf(scope.row) }}</template>
+				</el-table-column>
+				<el-table-column label="生成时间" width="170" align="center">
+					<template #default="scope">{{ formatTime(scope.row.created_at) }}</template>
+				</el-table-column>
+				<el-table-column label="操作" width="100" fixed="right" align="center">
+					<template #default="scope">
+						<el-button link type="primary" @click.stop="openSuggestionDetail(scope.row)">查看详情</el-button>
+					</template>
+				</el-table-column>
+			</el-table>
+		</el-dialog>
+
+		<el-dialog v-model="detailVisible" :title="detailTitle" width="820px" append-to-body class="copilot__detail-dialog" modal-class="copilot__dialog-mask" destroy-on-close @closed="onDetailClosed">
+			<template #header>
+				<div class="copilot__dialog-head">
+					<div class="copilot__dialog-mark">✦</div>
+					<div class="copilot__dialog-heading">
+						<div class="copilot__dialog-title">{{ detailTitle }}</div>
+						<div class="copilot__dialog-sub">建议详情与审批留痕</div>
+					</div>
+				</div>
+			</template>
+			<div v-if="detailLoading" class="copilot__empty">正在加载详情与审批日志…</div>
+			<template v-else>
+				<div class="copilot__detail-form">
+					<section class="copilot__detail-section">
+						<div class="copilot__detail-title">建议内容</div>
+						<template v-if="humanDetail.rows.length">
+							<div class="copilot__human">
+								<template v-for="(r, i) in humanDetail.rows" :key="i">
+									<div v-if="r.groupHeader" class="copilot__human-group">{{ r.label }}</div>
+									<div v-else class="copilot__human-row" :class="{ 'is-strong': r.strong }">
+										<span class="copilot__human-label">{{ r.label }}</span>
+										<span class="copilot__human-value">{{ r.value }}</span>
+									</div>
+								</template>
+							</div>
+							<div v-if="humanDetail.warnings.length" class="copilot__human-warn">
+								<div v-for="(w, i) in humanDetail.warnings" :key="i">⚠ {{ w }}</div>
+							</div>
+						</template>
+						<div v-else class="copilot__empty">该建议暂无可展示的内容</div>
+					</section>
+
+					<section class="copilot__detail-section">
+						<div class="copilot__detail-title">审批日志 <span>{{ approvalLog.length }} 条</span></div>
+						<div v-if="!approvalLog.length" class="copilot__empty">暂无审批日志</div>
+						<div v-else class="copilot__timeline">
+							<div v-for="(l, i) in approvalLog" :key="i" class="copilot__log">
+								<div class="copilot__log-dot"></div>
+								<div class="copilot__log-top">
+									<b>{{ logActionLabel(l) }}</b>
+									<span v-if="(l.from_status || l.from) && (l.to_status || l.to)">{{ statusLabel(l.from_status || l.from) }} → {{ statusLabel(l.to_status || l.to) }}</span>
+								</div>
+								<div class="copilot__log-meta">{{ actorLabel(l.actor || l.approver) }} · {{ formatTime(l.created_at || l.timestamp) }}</div>
+								<small v-if="humanizeLogDetail(l.note || l.reason || l.detail)">{{ humanizeLogDetail(l.note || l.reason || l.detail) }}</small>
+							</div>
+						</div>
+					</section>
+				</div>
+			</template>
+			<template #footer>
+				<div class="copilot__dialog-footer">
+					<el-button @click="detailVisible = false">关闭</el-button>
+					<template v-if="detailRow">
+						<el-button v-if="canShowTrace(detailRow)" size="small" text type="primary" @click="viewTrace(detailRow)">执行留痕</el-button>
+						<el-button v-if="canShowExecute(detailRow)" type="primary" plain :loading="isBusy(detailRow.id)" @click="confirmExecute(detailRow)">确认执行</el-button>
+						<template v-if="detailRow.status === 'pending'">
+							<el-button type="success" plain :loading="isBusy(detailRow.id)" @click="approve(detailRow)">批准</el-button>
+							<el-button type="danger" plain :disabled="isBusy(detailRow.id)" @click="reject(detailRow)">驳回</el-button>
+						</template>
+						<el-button v-else-if="detailRow.status === 'executed' || detailRow.status === 'failed'" type="warning" plain :loading="isBusy(detailRow.id)" @click="rollback(detailRow)">回滚</el-button>
+					</template>
+				</div>
+			</template>
+		</el-dialog>
 
 		<el-dialog
 			v-model="traceVisible"
@@ -596,6 +622,30 @@
 			</template>
 		</el-dialog>
 
+		<!-- 作业动作候选：用户只说动作没说具体单据时，列出真实单据让其选择，避免误操作其它单据 -->
+		<el-dialog v-model="actionCandidateVisible" :title="`选择${actionCandidateTitle}单据`" width="820px" append-to-body destroy-on-close>
+			<div class="action-candidate-tip">{{ actionCandidateHint }}</div>
+			<el-table :data="actionCandidateRows" border size="small" max-height="430" @row-click="chooseActionCandidate">
+				<el-table-column type="index" label="序号" width="62" align="center" />
+				<el-table-column
+					v-for="col in actionCandidateColumns"
+					:key="col"
+					:prop="col"
+					:label="actionCandidateLabels[col] || col"
+					min-width="130"
+					show-overflow-tooltip
+				/>
+				<el-table-column label="操作" width="90" fixed="right" align="center">
+					<template #default="scope">
+						<el-button link type="primary" @click.stop="chooseActionCandidate(scope.row)">选择</el-button>
+					</template>
+				</el-table-column>
+			</el-table>
+			<template #footer>
+				<el-button @click="actionCandidateVisible = false">取消</el-button>
+			</template>
+		</el-dialog>
+
 		<!-- 原生业务表单：AI 收集完字段后原样弹出对应业务的 edit*.vue，与手动新增/编辑完全一致。
 		     Teleport 到 body 使其 DOM 脱离 .copilot 深色作用域，避免 AI 深色样式污染原生浅色表单。 -->
 		<Teleport to="body">
@@ -605,6 +655,7 @@
 				ref="nativeFormRef"
 				:title="nativeFormTitle"
 				@handle-query="onNativeFormSaved"
+				@handleQuery="onNativeFormSaved"
 			/>
 		</Teleport>
 	</div>
@@ -628,6 +679,7 @@ import {
 import { useWmsCurrentUser } from '../common/wmsCurrentUser';
 import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText, humanizeDateTime } from './fieldLabels';
 import { getNativeForm, toNativeRow, type NativeFormSpec } from './nativeFormRegistry';
+import { getActionForm, type ActionFormSpec } from './actionFormRegistry';
 
 
 function warehouseNamesFromTools(toolCalls: AiToolCall[]): Record<string, string> {
@@ -738,6 +790,11 @@ const formValues = reactive<Record<string, any>>({});
 const nativeFormComponent = ref<any>(null);
 const nativeFormRef = ref<any>(null);
 const nativeFormKey = ref('');
+/** 当前挂载的是作业动作弹窗时记录动作信息，区分于普通 CRUD 表单留痕 */
+const activeAction = ref<{ action: string; title: string; row: Record<string, any> } | null>(null);
+/** 作业动作候选单据：模糊输入时让客户自己选，禁止 AI 猜单据 */
+const actionCandidateVisible = ref(false);
+const actionCandidateResolve = ref<ActionResolve | null>(null);
 /** 原生表单提交成功回调（由 openNativeForm 注入） */
 let nativeFormOnSaved: (() => void) | null = null;
 
@@ -759,6 +816,34 @@ const formLookupsLoaded = ref(false);
 const formHints = ref<Array<{ key: string; title: string; hints: string[] }>>([]);
 const FORM_GENERIC_RE = /(新建|新增|填写|填一[张个]|建一[张个]|我要建|我要填|录入|登记|创建|预约|修改|更改|改成|改为|编辑|更新|调整为)/;
 const ANALYSIS_INTENT_RE = /(建议|推荐|预测|分析|异常|盘点报告|补货方案|库位优化|拣货路径|波次组合)/;
+
+// 流程作业动作：这些是「对已有单据执行动作」，不是填表，优先于填表意图识别。
+const ACTION_RE = /(入库单.{0,6}收货|入库收货|收货|开始质检|提交质检|质检提交|质检结果|上架|出库任务|执行出库|下发波次|开始盘点|执行盘点|录入实盘|实盘录入|录入盘点数量|填写实盘)/;
+// 前端有「上架任务」这个菜单，单说「新增上架任务」是建单不是作业；此处排除建单/改单语境。
+const ACTION_EXCLUDE_RE = /(新增|新建|创建|填写|修改|编辑|更新)/;
+function looksLikeActionIntent(text: string): boolean {
+	const t = String(text || '');
+	if (!ACTION_RE.test(t)) return false;
+	return !(ACTION_EXCLUDE_RE.test(t) && !/(执行|开始|确认|提交|下发|收货|实盘)/.test(t));
+}
+
+type ActionResolve = {
+	ok: boolean; action: string; title: string; entity: string; component: string;
+	mode: 'dialog' | 'confirm'; api: string;
+	keyword: string; match: 'exact' | 'fuzzy'; hint: string;
+	columns: string[]; labels: Record<string, string>; rows: Array<Record<string, any>>; count: number;
+	error?: string;
+};
+
+const actionCandidateRows = computed(() => actionCandidateResolve.value?.rows ?? []);
+const actionCandidateColumns = computed(() => (actionCandidateResolve.value?.columns ?? []).filter((c) => !String(c).match(/^(warehouse_id|inbound_order_id|is_delete)$/i)));
+const actionCandidateLabels = computed(() => actionCandidateResolve.value?.labels ?? {});
+const actionCandidateTitle = computed(() => actionCandidateResolve.value?.title ?? '');
+const actionCandidateHint = computed(() => {
+	const r = actionCandidateResolve.value;
+	if (!r) return '';
+	return `${r.hint}。共找到 ${r.count} 条${r.keyword ? `，定位线索：${r.keyword}` : ''}。`;
+});
 
 function looksLikeFormIntent(text: string): boolean {
 	const t = String(text || '').trim();
@@ -787,7 +872,32 @@ async function loadFormHints(silent = true) {
 
 const suggestions = ref<AiSuggestion[]>([]);
 const suggestionLoading = ref(false);
-const statusFilter = ref('');
+const statusFilter = ref('pending');
+const typeFilter = ref('');
+
+// 建议中心三层结构：类型卡（每类一条）→ 同类记录列表 → 单条详情表单弹窗
+const groupVisible = ref(false);
+const groupRows = ref<AiSuggestion[]>([]);
+const groupTitle = ref('');
+const detailVisible = ref(false);
+const detailRow = ref<AiSuggestion | null>(null);
+const detailTitle = computed(() => (detailRow.value ? `建议详情 · #${detailRow.value.id} ${typeLabel(detailRow.value.suggestion_type)}` : '建议详情'));
+const suggestionGroups = computed(() => {
+	const map = new Map<string, AiSuggestion[]>();
+	for (const row of suggestions.value || []) {
+		const type = String(row?.suggestion_type || 'unknown');
+		if (!map.has(type)) map.set(type, []);
+		map.get(type)!.push(row);
+	}
+	return Array.from(map, ([type, rows]) => ({
+		type,
+		label: typeLabel(type),
+		rows,
+		latest: rows[0],
+		count: rows.length,
+		pending: rows.filter((r) => r.status === 'pending').length,
+	}));
+});
 const expandedId = ref<number | null>(null);
 const activeSideTab = ref<'suggestions' | 'operations'>('suggestions');
 const operationLog = ref<any[]>([]);
@@ -958,7 +1068,11 @@ async function loadHealth(silent = false) {
 async function loadSuggestions(silent = false) {
 	suggestionLoading.value = true;
 	try {
-		const res = await aiApi.suggestions({ limit: 50, ...(statusFilter.value ? { status: statusFilter.value } : {}) });
+		const res = await aiApi.suggestions({
+			limit: 50,
+			...(statusFilter.value ? { status: statusFilter.value } : {}),
+			...(typeFilter.value ? { suggestion_type: typeFilter.value } : {}),
+		});
 		const items = (res.data as any)?.items;
 		suggestions.value = Array.isArray(items) ? items : [];
 		suggestions.value.forEach((s) => {
@@ -1008,6 +1122,9 @@ function resetFormSession() {
 	nativeFormRef.value = null;
 	nativeFormKey.value = '';
 	nativeFormTitle.value = '';
+	activeAction.value = null;
+	actionCandidateVisible.value = false;
+	actionCandidateResolve.value = null;
 	nativeFormOnSaved = null;
 }
 
@@ -1021,8 +1138,12 @@ const nativeFormTitle = ref('');
  * 判断是否用原生业务表单承接该 form_key。
  * 有原生 edit 组件且能安全复用时返回 spec，否则返回 null（走 AI 简化表单兜底）。
  */
-function resolveNativeSpec(formKey: string): NativeFormSpec | null {
-	return getNativeForm(formKey);
+function resolveNativeSpec(formKey: string, mode?: string): NativeFormSpec | null {
+	const spec = getNativeForm(formKey);
+	if (!spec) return null;
+	// 原生组件只支持新增的（如移库），修改时回退 AI 简化表单，避免弹错语义的弹窗。
+	if (mode === 'update' && spec.createOnly) return null;
+	return spec;
 }
 
 /**
@@ -1035,7 +1156,35 @@ async function openNativeForm(state: FormState, spec: NativeFormSpec): Promise<b
 		...(state.values || {}),
 		...formValues,
 	};
+	// 二次兜底：历史 form session / detail_list 里可能残留 lookup 空串，
+	// 传给原生数字型下拉会触发后端模型绑定错误，这里直接剔除。
+	for (const field of state.fields || []) {
+		if ((field.type === 'lookup' || field.type === 'number' || field.type === 'datetime') &&
+			(merged[field.key] === '' || merged[field.key] === null)) {
+			delete merged[field.key];
+		}
+	}
 	const row = toNativeRow(merged, spec);
+	// 原生出库明细用 row.sku.code/name 展示物料，AI 只预填了 skuId；
+	// 这里按 lookup 缓存补回展示对象，原生组件提交时会自行剔除，不影响后端。
+	if (Array.isArray(row.details)) {
+		const skuOptions = formLookups.sku || [];
+		for (const detail of row.details) {
+			if (!detail || detail.skuId == null || detail.sku) continue;
+			const hit = skuOptions.find((o: any) => String(o.value) === String(detail.skuId));
+			if (!hit) continue;
+			const code = hit.code || '';
+			const name = String(hit.label || '').replace(/^.*?（/, '').replace(/）$/, '');
+			detail.sku = { code, name };
+		}
+	}
+	// 移库原生表单是「单库位对」模型（顶层 locationId/targetLocationId），
+	// AI 配置是 Details 明细数组；取第一条明细映射到顶层，才能预填原生表单。
+	if (state.form_key === 'stock_transfer' && Array.isArray(row.details) && row.details.length) {
+		const first = row.details[0] || {};
+		if (first.locationId != null && row.locationId == null) row.locationId = first.locationId;
+		if (first.targetLocationId != null && row.targetLocationId == null) row.targetLocationId = first.targetLocationId;
+	}
 	// 原生组件以 id>0 判断编辑，确保 Id 以 camelCase 传入
 	if (state.mode === 'update' && row.id == null && merged.Id != null) {
 		row.id = merged.Id;
@@ -1061,10 +1210,12 @@ async function openNativeForm(state: FormState, spec: NativeFormSpec): Promise<b
 			return false;
 		}
 		try {
-			inst.openDialog(row);
+			// openDialog 在部分原生组件里是 async（如作业策略要加载规则下拉），
+			// 必须等它完成再返回，否则详情回查/下拉加载会与提交竞态。
+			await inst.openDialog(row);
 		} catch (e) {
 			console.warn('[AI Copilot] 原生表单预填失败，改为空白打开', e);
-			inst.openDialog({});
+			await inst.openDialog({});
 		}
 		// AI 简化表单不再弹出
 		formPreviewVisible.value = false;
@@ -1117,7 +1268,175 @@ async function recordNativeFormSaved(state: FormState, row: Record<string, any>)
 function onNativeFormSaved() {
 	const cb = nativeFormOnSaved;
 	nativeFormOnSaved = null;
+	const action = activeAction.value;
+	if (action) {
+		// 原生组件可能同时抛出 handleQuery / handle-query 两个事件，先清空再处理，防止回显两次。
+		activeAction.value = null;
+		void recordActionSaved(action);
+	}
 	if (cb) cb();
+}
+
+/** 作业动作在原生弹窗提交成功后写操作留痕，并向客户回显确定结果 */
+async function recordActionSaved(action: { action: string; title: string; row: Record<string, any> }) {
+	const id = action.row?.id ?? action.row?.Id ?? '';
+	try {
+		await aiApi.recordOperationLog({
+			actor: 'AI Copilot 测评台',
+			execution_type: `action_${action.action}`,
+			external_id: id ? String(id) : String(Date.now()),
+			external_no: id ? String(id) : action.title,
+			detail: {
+				message: `${action.title}已通过 AI 定位单据、原生作业弹窗确认执行`,
+				action: action.action,
+				payload: action.row,
+			},
+		});
+	} catch (logError) {
+		console.warn('[AI Copilot] 作业动作留痕失败', logError);
+	}
+	messages.value.push({
+		id: seq++,
+		role: 'assistant',
+		text: `${action.title}已在确认弹窗中完成提交。如需继续处理其他单据，请直接告诉我。`,
+		toolCalls: [],
+		time: nowTime(),
+	});
+	activeAction.value = null;
+	resetFormSession();
+	scrollToBottom();
+	void loadSuggestions(true);
+}
+
+function actionRowLabel(row: Record<string, any>): string {
+	if (!row) return '';
+	return String(row.orderNo || row.order_no || row.name || row.id || '');
+}
+
+/** 流程作业动作：先定位真实单据，精确唯一直接弹窗，模糊则弹候选列表让客户选。 */
+async function sendActionMessage(text: string) {
+	const userMsg: ChatMessage = { id: seq++, role: 'user', text, toolCalls: [], time: nowTime() };
+	const aiMsg: ChatMessage = { id: seq++, role: 'assistant', text: '', toolCalls: [], time: nowTime(), pending: true };
+	messages.value.push(userMsg, aiMsg);
+	inputText.value = '';
+	sending.value = true;
+	scrollToBottom();
+	try {
+		const response = await aiApi.resolveAction({ message: text });
+		const resolve = (response as any).data as ActionResolve;
+		if (!resolve?.ok) {
+			aiMsg.text = `我没有识别到可执行的单据，${resolve?.error || '请写明要执行的动作和单据'}。`;
+			return;
+		}
+		if (!resolve.count) {
+			aiMsg.text = `没有找到匹配的${resolve.title}单据${resolve.keyword ? `（${resolve.keyword}）` : ''}。请提供更准确的单号，或到${resolve.title}页面确认单据是否已生成。`;
+			return;
+		}
+		if (resolve.match === 'exact' && resolve.count === 1) {
+			const label = actionRowLabel(resolve.rows[0]);
+			aiMsg.text = `已准确找到${resolve.title}单据 ${label}，正在打开前端确认窗体，请核对后提交。`;
+			scrollToBottom();
+			await openActionForm(resolve, resolve.rows[0]);
+			return;
+		}
+		aiMsg.text = `${resolve.hint}。共找到 ${resolve.count} 条，请在下方选择一条后继续。`;
+		actionCandidateResolve.value = resolve;
+		actionCandidateVisible.value = true;
+	} catch (e: any) {
+		console.error('[AI Copilot] 作业动作失败', e);
+		aiMsg.text = friendlyError(e, '单据定位失败，请稍后再试');
+	} finally {
+		aiMsg.pending = false;
+		sending.value = false;
+		scrollToBottom();
+	}
+}
+
+/** 客户在候选列表里选中一条单据后，按前端原生形态打开作业弹窗 */
+async function chooseActionCandidate(row: Record<string, any>) {
+	const resolve = actionCandidateResolve.value;
+	if (!resolve) return;
+	actionCandidateVisible.value = false;
+	messages.value.push({
+		id: seq++, role: 'user', text: `选择${resolve.title}单据：${actionRowLabel(row)}`, toolCalls: [], time: nowTime(),
+	});
+	scrollToBottom();
+	await openActionForm(resolve, row);
+}
+
+/** 前端「开始质检 / 开始盘点」没有表单，只有确认弹窗 + 接口，AI 必须走完全相同路径 */
+async function runConfirmAction(resolve: ActionResolve, row: Record<string, any>, spec: ActionFormSpec) {
+	const label = actionRowLabel(row);
+	const text = spec.confirmText?.(row) ?? `确认${resolve.title}【${label}】?`;
+	let confirmed = false;
+	try {
+		await ElMessageBox.confirm(text, '确认操作', {
+			confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning',
+		});
+		confirmed = true;
+	} catch {
+		messages.value.push({
+			id: seq++, role: 'assistant', text: `已取消${resolve.title}，没有改动任何单据。`, toolCalls: [], time: nowTime(),
+		});
+		return;
+	}
+	if (!confirmed) return;
+	try {
+		if (spec.api === 'wmsQcOrder.start') await wmsQcOrderApi.start(Number(row.id));
+		else if (spec.api === 'wmsCheckOrder.start') await wmsCheckOrderApi.start(Number(row.id));
+		else throw new Error('未配置对应的前端接口');
+		await recordActionSaved({ action: resolve.action, title: resolve.title, row });
+	} catch (e: any) {
+		messages.value.push({
+			id: seq++, role: 'assistant', text: `${resolve.title}没有成功，${friendlyError(e, '请稍后重试或到前端页面处理')}`, toolCalls: [], time: nowTime(),
+		});
+		scrollToBottom();
+	}
+}
+
+/** 按前端真实作业形态打开：有表单的复用原生弹窗，无表单的复用前端确认弹窗 */
+async function openActionForm(resolve: ActionResolve, row: Record<string, any>) {
+	const spec = getActionForm(resolve.action);
+	if (!spec) {
+		messages.value.push({
+			id: seq++, role: 'assistant', text: `${resolve.title}暂时不能通过对话执行，请到前端对应页面处理。`, toolCalls: [], time: nowTime(),
+		});
+		return;
+	}
+	actionCandidateResolve.value = null;
+	if (spec.mode === 'confirm') {
+		await runConfirmAction(resolve, row, spec);
+		return;
+	}
+	if (!spec.loader) {
+		messages.value.push({
+			id: seq++, role: 'assistant', text: `${resolve.title}暂时不能通过对话执行，请到前端对应页面处理。`, toolCalls: [], time: nowTime(),
+		});
+		return;
+	}
+	try {
+		const mod = await spec.loader();
+		activeAction.value = { action: resolve.action, title: resolve.title, row };
+		nativeFormTitle.value = resolve.title;
+		nativeFormKey.value = `action_${resolve.action}`;
+		nativeFormComponent.value = mod.default;
+		await nextTick();
+		await nextTick();
+		const inst: any = nativeFormRef.value;
+		if (!inst || typeof inst.openDialog !== 'function') {
+			throw new Error('作业弹窗没有加载完成');
+		}
+		await inst.openDialog(row);
+		formPreviewVisible.value = false;
+	} catch (e) {
+		console.warn('[AI Copilot] 作业弹窗加载失败', e);
+		activeAction.value = null;
+		nativeFormComponent.value = null;
+		messages.value.push({
+			id: seq++, role: 'assistant', text: `${resolve.title}弹窗没有打开成功，请到前端对应页面处理。`, toolCalls: [], time: nowTime(),
+		});
+		scrollToBottom();
+	}
 }
 
 
@@ -1443,7 +1762,14 @@ async function applyFormState(state: FormState): Promise<{ invalidLookups: strin
 			}
 		}
 		if (field.type === 'bool' && typeof value === 'string') value = value === 'true' || value === '是' || value === '需要';
-		formValues[field.key] = value ?? (field.type === 'number' ? undefined : '');
+		// lookup/number 字段未解析时不能写空串：原生表单会把 '' 提交给 long/long? 字段，
+		// ASP.NET 模型绑定会直接报英文 "The supplied value is invalid."。
+		if (value === undefined || value === null || (field.type === 'datetime' && value === '')) {
+			if (field.type === 'lookup' || field.type === 'number' || field.type === 'datetime') delete formValues[field.key];
+			else formValues[field.key] = '';
+		} else {
+			formValues[field.key] = value;
+		}
 		if (state.values && typeof state.values === 'object') state.values[field.key] = value;
 	}
 	return { invalidLookups, autoCreatedCategories, notes };
@@ -1534,7 +1860,7 @@ async function sendFormMessage(text: string) {
 				ElMessage.warning(`已清除无法匹配的下拉内容，请重新选择：${applied.invalidLookups.join('、')}`);
 			}
 			// 优先弹出与前端一致的原生业务表单；无原生组件时回退到 AI 简化表单。
-			const nativeSpec = resolveNativeSpec(state.form_key || '');
+			const nativeSpec = resolveNativeSpec(state.form_key || '', state.mode);
 			if (nativeSpec) {
 				const opened = await openNativeForm(state, nativeSpec);
 				if (!opened) formPreviewVisible.value = true;
@@ -1722,6 +2048,11 @@ async function sendMessage(preset?: string) {
 		return;
 	}
 	const inFormSession = Boolean(formSessionId.value);
+	// 作业动作优先于填表：「收货 / 开始质检 / 出库任务」是对已有单据执行动作，不是新增表单。
+	if (!inFormSession && looksLikeActionIntent(text)) {
+		await sendActionMessage(text);
+		return;
+	}
 	if (inFormSession || looksLikeFormIntent(text)) {
 		await sendFormMessage(text);
 		return;
@@ -1935,7 +2266,7 @@ function sanitizeText(raw: string): string {
 		.trim();
 }
 
-type HumanRow = { label: string; value: string; strong?: boolean };
+type HumanRow = { label: string; value: string; strong?: boolean; groupHeader?: boolean };
 
 
 function parseContent(c: any): any {
@@ -1971,11 +2302,18 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 	});
 
 	const seen = new Set<string>();
+	const FIELD_VALUE_MAPS: Record<string, Record<string, string>> = {
+		maintenance_type: { '1': '保养', '2': '维修', '3': '点检', '4': '校准' },
+	};
 	const addRow = (key: string, raw: any, overrideLabel?: string) => {
 		if (SKIP_KEYS.has(key) || key === 'warnings' || key.startsWith('_')) return;
 		if (!overrideLabel && isTechnicalKey(key)) return;
 		const label = overrideLabel || labelOf(key);
-		const value = displayValue(raw);
+		let normalized = raw;
+		const mapped = FIELD_VALUE_MAPS[key]?.[String(raw)];
+		if (mapped) normalized = mapped;
+		else if (typeof raw === 'string' && /(?:_time|_at|window|date)$/.test(key)) normalized = humanizeDateTime(raw);
+		const value = displayValue(normalized);
 		if (value === '—' || value === '无') return;
 		const sig = `${label}=${value}`;
 		if (seen.has(sig)) return;
@@ -1995,6 +2333,18 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 	};
 
 
+	const groupHeadersSeen = new Set<string>();
+	const groupOf = (item: any): { key: string; value: string } | null => {
+		if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+		for (const key of ['device_name', 'device_code', 'order_no', 'doc_no', 'sku_code', 'sku_name', 'location_code', 'warehouse_name', 'warehouse_code', 'name', 'code']) {
+			const raw = item[key];
+			if (raw !== undefined && raw !== null && String(raw).trim()) {
+				return { key, value: String(raw).trim() };
+			}
+		}
+		return null;
+	};
+
 	const skuCodeSeen = new Set<string>();
 	const addSkuPair = (node: any) => {
 		const code = pickField(node, 'sku_code', 'skuCode', 'code');
@@ -2008,12 +2358,26 @@ function humanizeContent(content: any): { rows: HumanRow[]; warnings: string[] }
 	const walk = (node: any, depth: number) => {
 		if (depth > 4 || rows.length > 40) return;
 		if (Array.isArray(node)) {
-			node.slice(0, 5).forEach((item, i) => {
-				if (item && typeof item === 'object' && ('value' in item || 'unit' in item)) {
+			const items = node.slice(0, 5);
+			const groups = items.map((item) => ({ item, group: groupOf(item) }));
+			const grouped = groups.length > 1 && groups.every((g) => !!g.group);
+			groups.forEach(({ item, group }, i) => {
+				if (item && typeof item === 'object' && !Array.isArray(item) && ('value' in item || 'unit' in item)) {
 					addMeasure(`第${i + 1}项`, item);
-				} else if (item && typeof item === 'object') {
-					addSkuPair(item);
-					Object.keys(item).forEach((k) => addRow(k, item[k]));
+				} else if (item && typeof item === 'object' && !Array.isArray(item)) {
+					if (grouped && group) {
+						const sig = `group:${group.value}`;
+						if (!groupHeadersSeen.has(sig)) {
+							groupHeadersSeen.add(sig);
+							rows.push({ label: group.value, value: '', strong: true, groupHeader: true });
+						}
+						Object.keys(item).forEach((k) => {
+							if (k !== group.key) addRow(k, item[k]);
+						});
+					} else {
+						addSkuPair(item);
+						Object.keys(item).forEach((k) => addRow(k, item[k]));
+					}
 				} else if (item !== null && item !== undefined) {
 					addRow(`第${i + 1}项`, item);
 				}
@@ -2214,8 +2578,109 @@ function typeLabel(s: string): string {
 	return TYPE_LABELS[s] || 'AI 建议';
 }
 
+const typeOptions = [
+	{ value: '', label: '全部类型' },
+	...Array.from(SUGGESTION_TYPES).map((key) => ({ value: key, label: typeLabel(key) })),
+];
+
 function executionLabel(s: string): string {
 	return EXECUTION_LABELS[s] || '执行操作';
+}
+
+function businessSummary(suggestionType: string, row: any): string {
+	if (!row || typeof row !== 'object') return '';
+	const t = String(suggestionType || '');
+	const pick = (keys: string[]) => {
+		for (const key of keys) {
+			const v = row[key];
+			if (v !== undefined && v !== null && v !== '') return v;
+		}
+		return undefined;
+	};
+	const text = (v: any) => (v === undefined || v === null ? '' : valueText(v));
+	const dateText = (v: any) => (v === undefined || v === null ? '' : humanizeDateTime(valueText(v)));
+
+	if (t === 'suggest_replenishment') {
+		const fields: Array<[string[], string]> = [
+			[['sku_code', 'sku_name', '物料编码', '物料名称'], '物料'],
+			[['warehouse_code', 'warehouse_name', '仓库编码', '仓库名称'], '仓库'],
+			[['suggested_qty', '建议数量', 'qty', 'quantity'], '建议补货'],
+			[['available_qty', '可用量'], '可用量'],
+			[['forecast_window_qty', '预测窗口需求', 'threshold_min_stock', '最低库存阈值'], '预测需求/阈值'],
+			[['trigger', '触发原因'], '触发原因'],
+		];
+		const parts = fields.map(([keys, label]) => {
+			const v = pick(keys);
+			return v === undefined ? '' : `${label} ${text(v)}`;
+		}).filter(Boolean);
+		if (parts.length) return parts.join('，');
+	}
+
+	if (t === 'wms_recommend_putaway') {
+		const fields: Array<[string[], string]> = [
+			[['物料', 'sku_name', 'sku_code', '物料名称', '物料编码'], '物料'],
+			[['应收数量', 'suggested_qty', 'qty'], '数量'],
+			[['最终上架库位', 'suggested_location', 'target_location', 'location_code'], '建议库位'],
+			[['命中策略', 'strategy_code', 'strategy'], '命中策略'],
+			[['推荐理由', 'reason', 'description'], '理由'],
+		];
+		const parts = fields.map(([keys, label]) => {
+			const v = pick(keys);
+			return v === undefined ? '' : `${label} ${text(v)}`;
+		}).filter(Boolean);
+		if (parts.length) return parts.join('，');
+	}
+
+	if (t === 'predict_maintenance') {
+		const parts = [
+			pick(['device_name', 'device_code', '设备名称', '设备编码']),
+			pick(['risk_level', '风险等级']),
+			pick(['next_maintenance_window', '下次维护窗口']),
+			pick(['reason', '原因', 'description']),
+		].filter((v) => v !== undefined);
+		if (parts.length) {
+			return `设备 ${text(parts[0])}，风险 ${text(parts[1] || '未知')}${parts[2] ? `，建议 ${dateText(parts[2])} 前维护` : ''}${parts[3] ? `；${text(parts[3])}` : ''}`;
+		}
+	}
+
+	if (t === 'predict_fulfillment_risk') {
+		const order = pick(['order_no', 'doc_no', '订单号', '业务单号']);
+		const hours = pick(['delay_hours', '延迟小时数']);
+		const risk = pick(['risk_level', '风险等级']);
+		const action = pick(['escalation', '处理建议', 'reason']);
+		const parts = [order && `订单 ${text(order)}`, hours && `延误 ${text(hours)} 小时`, risk && `风险 ${text(risk)}`, action && text(action)].filter(Boolean);
+		if (parts.length) return parts.join('，');
+	}
+
+	if (t === 'detect_anomalies') {
+		const parts = [
+			pick(['type', '类型']),
+			pick(['doc_no', 'order_no', '单号']),
+			pick(['sku_code', 'sku_name', '物料编码', '物料名称']),
+			pick(['delta_qty', '差异量']),
+			pick(['clue', '线索', 'reason', 'description']),
+		].filter((v) => v !== undefined).map((v, i) => (i === 4 ? text(v) : text(v)));
+		if (parts.length) return parts.join('，');
+	}
+
+	const priorityKeys = [
+		'summary', 'reason', 'description', 'clue', 'escalation', 'trigger', '推荐理由',
+		'risk_level', 'severity', 'type', 'sku_code', 'sku_name', 'doc_no', 'order_no',
+		'device_name', 'device_code', 'warehouse_code', 'warehouse_name',
+		'物料', '物料名称', '最终上架库位', 'suggested_location', 'target_location',
+		'suggested_qty', '应收数量', 'qty', 'quantity', 'delta_qty', 'delay_hours',
+		'available_qty', 'forecast_window_qty', 'location_code', 'next_maintenance_window',
+	];
+	const parts: string[] = [];
+	for (const key of priorityKeys) {
+		if (parts.length >= 3) break;
+		const v = row[key];
+		if (v === undefined || v === null || v === '') continue;
+		const d = displayValue(v);
+		if (!d || d === '—' || d === '无') continue;
+		parts.push(`${labelOf(key)}：${d}`);
+	}
+	return parts.join('，');
 }
 
 function summaryOf(s: AiSuggestion): string {
@@ -2227,7 +2692,14 @@ function summaryOf(s: AiSuggestion): string {
 		if (parsed.reason || parsed.description) return String(parsed.reason || parsed.description).slice(0, 90);
 		if (parsed.error) return `执行异常：${parsed.error}`;
 		const arr = parsed.data ?? parsed.suggestions ?? parsed.rows;
-		if (Array.isArray(arr)) return `${typeLabel(s.suggestion_type)} · ${arr.length} 条结果`;
+		if (Array.isArray(arr)) {
+			if (arr.length) {
+				const first = arr[0];
+				const biz = first && typeof first === 'object' ? businessSummary(String(s.suggestion_type || ''), first) : '';
+				if (biz) return `${biz}${arr.length > 1 ? `，另有 ${arr.length - 1} 条` : ''}`.slice(0, 140);
+			}
+			return `${typeLabel(s.suggestion_type)} · ${arr.length} 条结果`;
+		}
 		const h = humanizeContent(parsed);
 		if (h.rows.length) return h.rows.slice(0, 2).map((r) => `${r.label}：${r.value}`).join('，').slice(0, 100);
 		return `${typeLabel(s.suggestion_type)} · 已生成建议`;
@@ -2255,11 +2727,16 @@ async function reloadDetail(id: number) {
 	}
 }
 
-async function toggleDetail(row: AiSuggestion) {
-	if (expandedId.value === row.id) {
-		expandedId.value = null;
-		return;
-	}
+function openGroup(group: { type: string; label: string; rows: AiSuggestion[] }) {
+	groupTitle.value = group.label;
+	groupRows.value = group.rows;
+	groupVisible.value = true;
+}
+
+async function openSuggestionDetail(row: AiSuggestion) {
+	groupVisible.value = false;
+	detailVisible.value = true;
+	detailRow.value = row;
 	expandedId.value = row.id;
 	detail.value = null;
 	approvalLog.value = [];
@@ -2269,6 +2746,11 @@ async function toggleDetail(row: AiSuggestion) {
 	} finally {
 		detailLoading.value = false;
 	}
+}
+
+function onDetailClosed() {
+	detailRow.value = null;
+	expandedId.value = null;
 }
 
 function isBusy(id: number): boolean {
@@ -3710,6 +4192,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 
+.action-candidate-tip {
+	padding: 8px 10px;
+	margin-bottom: 10px;
+	color: #606266;
+	font-size: 13px;
+	background: #f4f4f5;
+	border-radius: 4px;
+}
+
 .copilot {
 	--bg: #050a12;
 	--panel: rgba(10, 18, 31, 0.86);
@@ -4472,25 +4963,29 @@ onBeforeUnmount(() => {
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	padding: 12px;
+	padding: 14px 13px 18px;
 	scrollbar-width: thin;
 	scrollbar-color: rgba(97, 215, 255, 0.24) transparent;
 }
 .copilot__side-toolbar {
 	display: flex;
 	align-items: center;
-	gap: 6px;
-	margin-bottom: 10px;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-bottom: 12px;
 }
+.copilot__side-toolbar .el-select { flex: 1 1 118px; min-width: 108px; }
+.copilot__side-toolbar .el-button { order: 2; margin-left: auto; }
 .copilot__toolbar-count {
-	flex: 1;
-	font-size: 10.5px;
+	order: 3;
+	flex: 1 1 100%;
+	font-size: 11.5px;
 	color: var(--text-dim);
 }
 .copilot__empty {
 	padding: 22px 10px;
 	text-align: center;
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--text-mute);
 	line-height: 1.8;
 }
@@ -4723,6 +5218,116 @@ onBeforeUnmount(() => {
 :global(.copilot__trace-dialog .copilot__trace-line span) {
 	color: rgba(255, 255, 255, 0.72);
 }
+
+.copilot__group-card {
+	position: relative;
+	cursor: pointer;
+	background: linear-gradient(135deg, rgba(12, 24, 41, 0.88), rgba(5, 11, 21, 0.9));
+	box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18);
+	transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.copilot__group-card::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 10px;
+	bottom: 10px;
+	width: 2px;
+	border-radius: 2px;
+	background: linear-gradient(180deg, rgba(97, 215, 255, 0.9), rgba(97, 215, 255, 0.08));
+	opacity: 0.65;
+}
+.copilot__group-card:hover {
+	transform: translateY(-2px);
+	border-color: rgba(97, 215, 255, 0.42);
+	box-shadow: 0 12px 28px rgba(0, 0, 0, 0.26), 0 0 16px rgba(97, 215, 255, 0.08);
+}
+.copilot__group-card:hover::before { opacity: 1; }
+.copilot__group-card .copilot__suggestion-head { padding: 11px 12px 9px; }
+.copilot__group-card .copilot__suggestion-top { flex-wrap: wrap; row-gap: 6px; }
+.copilot__group-card .copilot__suggestion-top b {
+	flex: 1 1 calc(100% - 76px);
+	font-size: 12.5px;
+	font-weight: 600;
+	letter-spacing: 0.2px;
+}
+.copilot__group-card .copilot__status { order: 1; }
+.copilot__group-card .copilot__suggestion-sum {
+	margin: 8px 0 9px;
+	font-size: 11.5px;
+	line-height: 1.6;
+	color: rgba(218, 233, 249, 0.8);
+}
+.copilot__group-card .copilot__suggestion-meta {
+	padding-top: 8px;
+	border-top: 1px dashed rgba(122, 182, 232, 0.14);
+}
+.copilot__group-count,
+.copilot__group-pending {
+	order: 2;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 10.5px;
+	line-height: 1.4;
+	letter-spacing: 0.2px;
+}
+.copilot__group-count {
+	background: rgba(97, 215, 255, 0.12);
+	color: #61d7ff;
+	border: 1px solid rgba(97, 215, 255, 0.22);
+}
+.copilot__group-pending {
+	background: rgba(242, 178, 28, 0.12);
+	color: #f7cf80;
+	border: 1px solid rgba(242, 178, 28, 0.28);
+}
+.copilot__group-open {
+	display: inline-flex;
+	align-items: center;
+	color: #61d7ff;
+	font-weight: 600;
+	transition: gap 0.18s ease, color 0.18s ease;
+}
+.copilot__group-card:hover .copilot__group-open { color: #9cecff; gap: 4px; }
+
+:global(.copilot__group-dialog),
+:global(.copilot__detail-dialog) {
+	background: linear-gradient(180deg, rgba(12, 21, 36, 0.98), rgba(7, 13, 24, 0.98));
+	border: 1px solid rgba(97, 215, 255, 0.28);
+	box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 22px rgba(97, 215, 255, 0.1);
+}
+:global(.copilot__group-dialog .el-dialog__title),
+:global(.copilot__detail-dialog .el-dialog__title) { color: #eaf4ff; }
+:global(.copilot__group-dialog .el-dialog__body),
+:global(.copilot__detail-dialog .el-dialog__body) { color: #dce8f7; padding-top: 8px; }
+:global(.copilot__group-dialog .el-dialog__footer),
+:global(.copilot__detail-dialog .el-dialog__footer) { border-top: 1px solid rgba(122, 182, 232, 0.14); }
+:global(.copilot__group-tip) {
+	margin-bottom: 12px;
+	padding: 9px 12px;
+	border-radius: 6px;
+	background: rgba(97, 215, 255, 0.08);
+	color: rgba(220, 232, 247, 0.82);
+	font-size: 13px;
+}
+:global(.copilot__group-dialog .el-table),
+:global(.copilot__detail-dialog .el-table) { background: transparent; color: #dce8f7; }
+:global(.copilot__group-dialog .el-table th.el-table__cell),
+:global(.copilot__detail-dialog .el-table th.el-table__cell) { background: rgba(16, 29, 48, 0.9); color: #a8c4df; }
+:global(.copilot__group-dialog .el-table td.el-table__cell),
+:global(.copilot__detail-dialog .el-table td.el-table__cell) { border-bottom: 1px solid rgba(122, 182, 232, 0.1); }
+:global(.copilot__group-dialog .el-table__row:hover > td.el-table__cell),
+:global(.copilot__detail-dialog .el-table__row:hover > td.el-table__cell) { background: rgba(97, 215, 255, 0.08); }
+:global(.copilot__group-dialog .el-table__inner-wrapper::before),
+:global(.copilot__detail-dialog .el-table__inner-wrapper::before) { background: rgba(122, 182, 232, 0.1); }
+.copilot__detail-form {
+	max-height: 60vh;
+	overflow-y: auto;
+	padding-right: 4px;
+}
+.copilot__detail-form .copilot__empty,
+.copilot__detail-form .copilot__empty small { color: rgba(220, 232, 247, 0.78); }
+.copilot__detail-form .copilot__log-meta { color: rgba(220, 232, 247, 0.68); }
 
 
 :global(.copilot__chain) {
@@ -4990,14 +5595,14 @@ onBeforeUnmount(() => {
 	display: flex;
 	justify-content: space-between;
 	gap: 6px;
-	font-size: 10.5px;
+	font-size: 12px;
 	color: #cfe8ff;
 }
 .copilot__log-meta,
 .copilot__log small {
 	display: block;
 	margin-top: 3px;
-	font-size: 10px;
+	font-size: 11px;
 	color: var(--text-mute);
 }
 .copilot__tool-card {
@@ -5217,4 +5822,230 @@ onBeforeUnmount(() => {
 		display: none;
 	}
 }
+</style>
+
+<style>
+/* 建议中心弹窗 Teleport 到 body，这里用非 scoped 样式统一表格与弹窗配色 */
+.copilot__dialog-mask {
+	background: rgba(2, 7, 15, 0.72) !important;
+	backdrop-filter: blur(3px);
+}
+.copilot__group-dialog,
+.copilot__detail-dialog {
+	--el-dialog-bg-color: transparent;
+	--el-table-bg-color: transparent;
+	--el-table-tr-bg-color: transparent;
+	--el-table-header-bg-color: rgba(16, 29, 48, 0.92);
+	--el-table-text-color: #dce8f7;
+	--el-table-header-text-color: #a8c4df;
+	--el-table-border-color: rgba(122, 182, 232, 0.14);
+}
+.copilot__group-dialog .el-dialog__header,
+.copilot__detail-dialog .el-dialog__header {
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	height: auto;
+	min-height: 72px;
+	padding: 0;
+	margin-right: 0;
+	border-bottom: 1px solid rgba(122, 182, 232, 0.16);
+	background: linear-gradient(90deg, rgba(97, 215, 255, 0.1), rgba(7, 13, 24, 0) 72%);
+}
+.copilot__dialog-head {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 15px 20px;
+}
+.copilot__dialog-mark {
+	flex: 0 0 auto;
+	width: 34px;
+	height: 34px;
+	display: grid;
+	place-items: center;
+	border-radius: 9px;
+	font-size: 16px;
+	color: #8fe9ff;
+	background: linear-gradient(135deg, rgba(97, 215, 255, 0.22), rgba(97, 215, 255, 0.05));
+	border: 1px solid rgba(97, 215, 255, 0.28);
+	box-shadow: inset 0 0 12px rgba(97, 215, 255, 0.08);
+}
+.copilot__dialog-heading { min-width: 0; }
+.copilot__dialog-title {
+	font-size: 16px;
+	font-weight: 600;
+	letter-spacing: 0.3px;
+	line-height: 1.35;
+	color: #f0f7ff;
+}
+.copilot__dialog-sub {
+	margin-top: 4px;
+	font-size: 12px;
+	line-height: 1.4;
+	color: rgba(200, 220, 240, 0.66);
+}
+.copilot__group-dialog .el-dialog__headerbtn,
+.copilot__detail-dialog .el-dialog__headerbtn {
+	top: 17px;
+	right: 16px;
+	width: 28px;
+	height: 28px;
+}
+.copilot__group-dialog .el-dialog__headerbtn .el-dialog__close,
+.copilot__detail-dialog .el-dialog__headerbtn .el-dialog__close {
+	color: #9fb4cb;
+	font-size: 17px;
+}
+.copilot__group-dialog .el-dialog__body,
+.copilot__detail-dialog .el-dialog__body {
+	background: transparent;
+	padding: 16px 20px 18px;
+}
+.copilot__group-dialog .el-table,
+.copilot__detail-dialog .el-table {
+	background: transparent;
+}
+.copilot__group-dialog .el-table__row,
+.copilot__detail-dialog .el-table__row {
+	background: transparent !important;
+	cursor: pointer;
+}
+.copilot__group-dialog .el-table td.el-table__cell,
+.copilot__detail-dialog .el-table td.el-table__cell {
+	background: transparent !important;
+	font-size: 12.5px;
+}
+.copilot__group-dialog .el-table th.el-table__cell {
+	font-size: 12.5px;
+	font-weight: 600;
+}
+.copilot__group-dialog .el-table__row:hover > td.el-table__cell,
+.copilot__detail-dialog .el-table__row:hover > td.el-table__cell {
+	background: rgba(97, 215, 255, 0.08) !important;
+}
+.copilot__group-dialog .el-table .el-button--primary {
+	font-weight: 600;
+}
+.copilot__group-dialog .el-table .el-button.is-link,
+.copilot__group-dialog .el-table .el-button--primary.is-link {
+	color: #61d7ff !important;
+}
+.copilot__group-dialog .el-table .el-button.is-link:hover,
+.copilot__group-dialog .el-table .el-button--primary.is-link:hover {
+	color: #9cecff !important;
+}
+.copilot__group-dialog .el-table__inner-wrapper,
+.copilot__group-dialog .el-table__body-wrapper {
+	background: transparent !important;
+}
+.copilot__group-dialog .el-table::before,
+.copilot__group-dialog .el-table__inner-wrapper::before {
+	background: rgba(122, 182, 232, 0.14) !important;
+}
+.copilot__detail-form {
+	max-height: 62vh;
+	padding-right: 0;
+}
+.copilot__detail-section {
+	padding: 12px 13px 13px;
+	margin-bottom: 12px;
+	border-radius: 10px;
+	border: 1px solid rgba(122, 182, 232, 0.14);
+	background: linear-gradient(180deg, rgba(11, 22, 38, 0.72), rgba(5, 11, 21, 0.5));
+}
+.copilot__detail-section:last-child { margin-bottom: 0; }
+.copilot__detail-form .copilot__detail-title {
+	position: relative;
+	padding-left: 10px;
+	margin: 0 0 10px;
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.5px;
+	color: #bcd8f2;
+}
+.copilot__detail-form .copilot__detail-title::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 3px;
+	bottom: 3px;
+	width: 2px;
+	border-radius: 2px;
+	background: #61d7ff;
+}
+.copilot__detail-form .copilot__detail-title span {
+	font-size: 10.5px;
+	font-weight: 400;
+	color: rgba(180, 205, 228, 0.7);
+}
+.copilot__detail-form .copilot__human {
+	border-radius: 8px;
+}
+.copilot__detail-form .copilot__human-group {
+	padding: 7px 10px;
+	font-size: 12px;
+	font-weight: 600;
+	color: #8fe9ff;
+	background: rgba(97, 215, 255, 0.08);
+	border-bottom: 1px solid rgba(97, 215, 255, 0.18);
+}
+.copilot__detail-form .copilot__human-group:not(:first-child) {
+	border-top: 1px solid rgba(97, 215, 255, 0.18);
+}
+.copilot__detail-form .copilot__human-row {
+	display: grid;
+	grid-template-columns: 120px minmax(0, 1fr);
+	gap: 10px;
+	align-items: start;
+	padding: 8px 10px;
+	font-size: 12.5px;
+}
+.copilot__detail-form .copilot__human-label {
+	white-space: normal;
+	color: #89a4bd;
+}
+.copilot__detail-form .copilot__human-value {
+	color: #e2efff;
+	line-height: 1.65;
+}
+.copilot__timeline {
+	position: relative;
+	padding-left: 18px;
+}
+.copilot__timeline::before {
+	content: '';
+	position: absolute;
+	left: 4px;
+	top: 8px;
+	bottom: 8px;
+	width: 1px;
+	background: rgba(97, 215, 255, 0.22);
+}
+.copilot__timeline .copilot__log {
+	position: relative;
+	padding: 9px 11px;
+	margin-bottom: 8px;
+	border-radius: 8px;
+	background: rgba(97, 215, 255, 0.05);
+}
+.copilot__timeline .copilot__log:last-child { margin-bottom: 0; }
+.copilot__log-dot {
+	position: absolute;
+	left: -18px;
+	top: 13px;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: #61d7ff;
+	box-shadow: 0 0 0 3px rgba(97, 215, 255, 0.12);
+}
+.copilot__dialog-footer {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+}
+.copilot__dialog-footer .el-button + .el-button { margin-left: 0 !important; }
 </style>

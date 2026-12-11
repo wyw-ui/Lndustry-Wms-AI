@@ -42,7 +42,12 @@ def suggest_locations(
     weight = (sku.weight or Decimal("0")) * quantity
     fefo_enabled = bool(has_batch and sku.shelf_life_days and sku.shelf_life_days > 0)
     hard_reject = bool(cfg.get("hard_reject_overload", True))
+    available_statuses = {
+        str(value).upper()
+        for value in cfg.get("available_location_statuses", ["AVAILABLE", "ENABLED", "1"])
+    }
     affinity_bonus = float(cfg.get("affinity_bonus", 8.0))
+    coi_weight = float(cfg.get("coi_weight", 0.001))
     normalized_strategy = str(strategy or "AUTO").upper()
     is_coi = normalized_strategy == "COI"
 
@@ -56,7 +61,7 @@ def suggest_locations(
         matched: list[str] = []
 
         
-        if location.status and location.status.upper() not in {"AVAILABLE", "ENABLED", "1"}:
+        if location.status and str(location.status).upper() not in available_statuses:
             if hard_reject:
                 if rejected_out is not None:
                     rejected_out.append(
@@ -138,7 +143,7 @@ def suggest_locations(
             freq = frequency.get(sku.id, Decimal("0"))
             coi = volume / freq if (volume is not None and freq > 0) else volume
             
-            coi_component = float(coi or Decimal("0")) / 1000.0
+            coi_component = float(coi or Decimal("0")) * coi_weight
             score = 100.0 - min(distance, 80.0) - coi_component + affinity_bonus * len(related_here)
             matched.append("COI")
         else:

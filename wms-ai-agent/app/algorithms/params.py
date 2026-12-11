@@ -1,9 +1,12 @@
 ""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,11 +29,15 @@ _DEFAULT_PARAMS: dict[str, Any] = {
         "max_weight_kg_per_wave": 500,
     },
     "forecast": {
+        "early_floor": 1.0,
         "trend_smoothing": 1.0,
         "trend_min": -0.9,
         "trend_max": 2.0,
         "confidence_low_pct": 0.8,
         "confidence_high_pct": 1.2,
+        "seasonal_period_days": 7,
+        "min_seasonal_samples": 14,
+        "seasonal_blend": 0.4,
     },
     "labor": {
         "weight_per_order": 0.35,
@@ -38,10 +45,85 @@ _DEFAULT_PARAMS: dict[str, Any] = {
         "weight_per_pick_line": 0.05,
         "shift_hours": 8,
     },
-    "transfer": {"max_out_ratio": 0.3, "lead_time_days": 3},
-    "slotting": {"affinity_bonus": 8.0, "hard_reject_overload": True},
-    "reslot": {"heavy_weight_kg": 20, "layer_penalty": 2.0, "affinity_bonus": 3.0},
+    "replenishment": {"lead_time_days": 3},
+    "transfer": {
+        "max_out_ratio": 0.3,
+        "lead_time_days": 3,
+        "in_transit_task_statuses": [1, 2, 3],
+    },
+    "slotting": {
+        "affinity_bonus": 8.0,
+        "hard_reject_overload": True,
+        "coi_weight": 0.001,
+        "available_location_statuses": ["AVAILABLE", "ENABLED", "1"],
+        "unavailable_location_statuses": ["DISABLED", "LOCKED", "BLOCKED", "0"],
+    },
+    "reslot": {
+        "heavy_weight_kg": 20,
+        "layer_penalty": 2.0,
+        "affinity_bonus": 3.0,
+        "available_location_statuses": ["AVAILABLE", "ENABLED", "1"],
+    },
+    "pick_path": {
+        "meters_per_grid": 0,
+        "walk_speed_m_per_min": 60,
+        "pick_minutes_per_stop": 2,
+        "congestion_weight_per_task": 0,
+        "congestion_max_extra": 0.5,
+        "idle_device_delay_minutes": 0,
+    },
+    "inbound": {"in_transit_statuses": [1, 2], "default_arrival_days": 3},
+    "anomaly": {
+        "task_abnormal_statuses": [5, 6, 7, 8, 9],
+        "high_severity_statuses": [6, 7, 8, 9],
+        "in_transit_statuses": [1, 2],
+    },
+    "fulfillment": {"cancel_statuses": [7, 8], "abnormal_statuses": [5, 6]},
 }
+
+ALGORITHM_VERSION = "2026-12-11.2"
+
+
+def decision_time() -> datetime:
+    return datetime.now()
+
+
+def params_fingerprint() -> str:
+    raw = json.dumps(
+        load_algorithm_params(), sort_keys=True, ensure_ascii=False, default=str
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def algorithm_meta(**extra: Any) -> dict[str, Any]:
+    return {
+        "algorithm_version": ALGORITHM_VERSION,
+        "params_hash": params_fingerprint(),
+        **extra,
+    }
+
+
+def page_meta(total: int, returned: int, **extra: Any) -> dict[str, Any]:
+    meta = algorithm_meta(**extra)
+    meta.update(
+        {
+            "total_count": total,
+            "returned_count": returned,
+            "truncated": returned < total,
+        }
+    )
+    return meta
+
+
+def reason_code(total: int, *, no_data: bool = False, all_zero: bool = False) -> str | None:
+    if no_data:
+        return "no_data"
+    if all_zero:
+        return "all_zero"
+    if total == 0:
+        return "filtered"
+    return None
+
 
 _CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
 _LOCK = threading.Lock()

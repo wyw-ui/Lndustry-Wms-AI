@@ -527,6 +527,10 @@ forms:
           - { key: SendQty, label: 送检数量, type: number, required: true }
           - { key: PassQty, label: 合格数量, type: number, required: false }
           - { key: FailQty, label: 不合格数量, type: number, required: false }
+    create_supported: false
+    create_hint: 质检单由入库单收货时自动生成，前端不能手工新增；请在入库单执行收货。
+    update_supported: false
+    update_hint: 质检单前端不支持修改，但支持取消；请在前端质检管理页面对单据执行取消操作。
 
   putaway_task:
     title: 上架任务
@@ -542,6 +546,10 @@ forms:
       - { key: WarehouseId, label: 仓库, type: lookup, lookup: warehouse, required: true, prompt: 上架在哪个仓库进行？ }
       - { key: OperatorUserId, label: 经办人, type: text, required: false }
       - { key: Remark, label: 备注, type: text, required: false }
+    create_supported: false
+    create_hint: 上架任务由质检合格后自动生成，前端不能手工新增；请在质检单提交合格结果。
+    update_supported: false
+    update_hint: 上架任务前端不支持修改，但支持撤销；请在前端上架任务页面执行撤销操作。
 
   # ---------------- 出库链：预约 → 订单 → 波次 → 拣货 → 复核 ----------------
   outbound_reserve:
@@ -595,6 +603,8 @@ forms:
       - { key: MaxOrderCount, label: 最大订单数, type: number, required: false }
       - { key: MaxQty, label: 最大数量, type: number, required: false }
       - { key: Remark, label: 备注, type: text, required: false }
+    update_supported: false
+    update_hint: 波次前端不支持通用修改，但支持作废、结案与退回；请在前端波次管理页面执行相应操作。
 
   pick_task:
     title: 拣货任务
@@ -610,15 +620,19 @@ forms:
       - { key: WarehouseId, label: 仓库, type: lookup, lookup: warehouse, required: true, prompt: 拣货在哪个仓库进行？ }
       - { key: PickerUserId, label: 拣货员, type: text, required: false }
       - { key: Remark, label: 备注, type: text, required: false }
+    create_supported: false
+    create_hint: 拣货任务由波次执行后自动生成，前端不能手工新增；请让 AI 生成波次并下发。
+    update_supported: false
+    update_hint: 拣货任务前端不支持修改，只能在拣货作业中录入实拣数量。
 
   recheck_order:
     title: 复核包装
     intent_hints: [新建复核包装, 新增复核单, 填一个复核单, 我要复核]
     wms_api: wmsRecheckOrder.add
     create_supported: false
-    create_hint: 复核包装单只能由拣货任务完成后自动生成，AI 不能手工新增；请让 AI 生成拣货任务并提示下一步。
+    create_hint: 复核包装单只能由拣货任务完成后自动生成，AI 不能手工新增；请让 AI 生成拣货任务并提示下一步。前端支持取消复核单。
     update_supported: false
-    update_hint: 复核包装单不允许通用编辑，请使用开始复核/录入打包/确认出库等业务操作。
+    update_hint: 复核包装单不允许通用编辑，请使用开始复核/录入打包/确认出库等业务操作；前端支持取消复核单，请在复核包装页面执行。
     fields:
       - { key: OutboundOrderId, label: 出库订单ID, type: text, required: true, prompt: 复核对应哪张出库单？请提供出库单ID或单号 }
       - { key: WarehouseId, label: 仓库, type: lookup, lookup: warehouse, required: true, prompt: 复核在哪个仓库进行？ }
@@ -640,12 +654,18 @@ forms:
       - { key: Scope, label: 盘点范围, type: enum, options: { "1": 全仓盘点, "2": 指定库区, "3": 指定库位 }, default: "1", required: false }
       - { key: ZoneId, label: 库区, type: lookup, lookup: zone, required: false }
       - { key: Remark, label: 备注, type: text, required: false }
+    update_supported: false
+    update_hint: 盘点单前端不支持修改，但支持取消；请在前端盘点管理页面执行取消操作。
 
   inventory_sn:
     title: 序列号
     intent_hints: [新建序列号, 生成序列号, 补录序列号, 我要生成SN]
     wms_api: wmsInventorySn.generateCodes
+    create_supported: false
+    create_hint: 序列号在前端入库单收货时按「按序列号管理」物料自动生成，不能独立手工新增；请在入库单执行收货。前端序列号页面支持撤销（核销）。
     fields:
       - { key: WarehouseId, label: 仓库, type: lookup, lookup: warehouse, required: true, prompt: 序列号属于哪个仓库？ }
       - { key: SkuId, label: 物料, type: lookup, lookup: sku, required: true, prompt: 序列号对应哪个物料？ }
       - { key: Count, label: 生成数量, type: number, required: true, prompt: 需要生成多少个序列号？ }
+    update_supported: false
+    update_hint: 序列号前端不支持修改，但支持撤销（核销）；请在前端序列号页面执行撤销操作。

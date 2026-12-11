@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .adapters.sql_adapter import SqlAdapter
+from .algorithms.params import algorithm_meta
 from .agent.llm_client import create_llm_client
 from .agent.ollama_client import message_content
 from .agent.orchestrator import Orchestrator
@@ -72,26 +74,26 @@ async def _suggestion_sweep_loop(sweeper: StalenessSweeper) -> None:
                 )
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  
+        except Exception as exc:
             logger.warning("建议时效巡检循环异常：%s", exc)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings = get_settings()  
-    
+    settings = get_settings()
+
     app.state.health_cache = _get_health_cache()
     adapter_config = load_adapter()
     adapter = SqlAdapter(adapter_config)
     registry = register_intelligence_tools(
         register_algorithm_tools(build_inventory_tools(adapter), adapter), adapter
     )
-    
+
     registry = register_entity_tools(registry, adapter.connection_kwargs)
-    
+
     registry = wms_backend_tools.register_wms_backend_tools(registry)
-    
-    
+
+
     client = create_llm_client(settings)
     app.state.settings = settings
     app.state.adapter = adapter
@@ -99,12 +101,12 @@ async def lifespan(app: FastAPI):
     app.state.client = client
     app.state.orchestrator = Orchestrator(client, registry, settings.agent_mode)
 
-    
+
     app.state.form_sessions: dict[str, dict[str, Any]] = {}
     app.state.chat_sessions: dict[str, list[dict[str, Any]]] = {}
     app.state.chat_session_touched: dict[str, float] = {}
 
-    
+
     app.state.audit_error = None
     try:
         schema = load_audit_schema()
@@ -122,7 +124,7 @@ async def lifespan(app: FastAPI):
         app.state.audit_schema = None
         app.state.audit_error = str(exc)
 
-    
+
     sweep_config = SweepConfig.from_env()
     app.state.sweep_config = sweep_config
     app.state.staleness_sweeper = None
@@ -132,7 +134,7 @@ async def lifespan(app: FastAPI):
         try:
             sweeper = StalenessSweeper(store, adapter, sweep_config)
             app.state.staleness_sweeper = sweeper
-            
+
             startup_sweep = await asyncio.to_thread(sweeper.sweep_once)
             if startup_sweep.get("stale"):
                 logger.info(
@@ -301,6 +303,88 @@ def _audit_http_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail=str(exc))
 
 
+def _suggestion_result_count(content: Any) -> int:
+    if not isinstance(content, dict):
+        return 0
+    count = content.get("count")
+    if isinstance(count, int):
+        return count
+    data = content.get("data")
+    if isinstance(data, list):
+        return len(data)
+    if isinstance(data, dict):
+        for key in ("items", "rows", "data", "list"):
+            value = data.get(key)
+            if isinstance(value, list):
+                return len(value)
+    return 0
+
+
+def _suggestion_actionable(suggestion_type: str, content: Any) -> bool:
+    """判断工具结果是否包含真正可审批、可执行的业务内容。"""
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except Exception:
+            return False
+    if not isinstance(content, dict):
+        return False
+    data = content.get("data")
+    if not isinstance(data, list) or not data:
+        return False
+
+    qty_keys_by_type = {
+        "suggest_replenishment": ("suggested_qty", "建议数量"),
+        "suggest_transfer": ("suggested_qty", "调拨数量"),
+        "wms_recommend_putaway": ("alloc_qty", "应收数量", "qty"),
+        "suggest_locations": ("qty", "alloc_qty"),
+    }
+    qty_keys = qty_keys_by_type.get(suggestion_type, ())
+
+    for row in data:
+        if not isinstance(row, dict):
+            continue
+        if not any(value not in (None, "", [], {}) for value in row.values()):
+            continue
+        if qty_keys:
+            qty_value = next((row[key] for key in qty_keys if row.get(key) is not None), None)
+            if qty_value is not None:
+                try:
+                    if float(qty_value) <= 0:
+                        continue
+                except (TypeError, ValueError):
+                    pass
+        return True
+    return False
+
+
+def _split_suggestion_content(suggestion_type: str, content: dict[str, Any]) -> list[dict[str, Any]]:
+    """设备维护预测按设备拆成独立建议；其他类型保持原样。"""
+    if suggestion_type != "predict_maintenance":
+        return [content]
+    data = content.get("data")
+    if not isinstance(data, list) or len(data) <= 1:
+        return [content]
+    split: list[dict[str, Any]] = []
+    for row in data:
+        if not isinstance(row, dict):
+            continue
+        if not row.get("device_name") and not row.get("device_code"):
+            continue
+        item = dict(content)
+        item["data"] = [row]
+        item["count"] = 1
+        split.append(item)
+    return split or [content]
+
+
+def _suggestion_fingerprint(suggestion_type: str, content: Any) -> str:
+    return json.dumps(
+        {"type": suggestion_type, "content": content},
+        sort_keys=True, ensure_ascii=False, default=str,
+    )
+
+
 async def _record_suggestion_calls(
     result: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], str | None]:
@@ -310,6 +394,14 @@ async def _record_suggestion_calls(
     recorded: list[dict[str, Any]] = []
     if store is None:
         return recorded, audit_error
+    try:
+        history = await asyncio.to_thread(app.state.store.list, None, 200)
+    except Exception:
+        history = []
+    seen = {
+        _suggestion_fingerprint(str(row.get("suggestion_type") or ""), row.get("content"))
+        for row in history
+    }
     adapter = app.state.adapter.config.name
     agent_mode = app.state.settings.agent_mode
     execution_mode = getattr(app.state, "execution_mode", None) or "audit_only"
@@ -322,29 +414,45 @@ async def _record_suggestion_calls(
         tool_result = call.get("result")
         if not isinstance(tool_result, dict) or not tool_result.get("ok"):
             continue
-        arguments = call.get("arguments")
-        if not isinstance(arguments, dict):
-            arguments = {}
-        try:
-            row = await asyncio.to_thread(
-                store.create,
-                name,
-                adapter,
-                agent_mode,
-                execution_mode,
-                arguments,
-                tool_result,
+        # 空对象、0 补货量等没有可审批内容，不写入建议中心。
+        for content_item in _split_suggestion_content(name, tool_result):
+            if not _suggestion_actionable(name, content_item):
+                continue
+            fingerprint = _suggestion_fingerprint(name, content_item)
+            if fingerprint in seen:
+                continue
+            seen.add(fingerprint)
+            arguments = call.get("arguments")
+            if not isinstance(arguments, dict):
+                arguments = {}
+            arguments = dict(arguments)
+            arguments.update(algorithm_meta())
+            tool_meta = tool_result.get("meta") or {}
+            if isinstance(tool_meta, dict):
+                for key in ("as_of", "reason_code", "total_count", "returned_count", "truncated"):
+                    if key in tool_meta:
+                        arguments[key] = tool_meta[key]
+            try:
+                row = await asyncio.to_thread(
+                    store.create,
+                    name,
+                    adapter,
+                    agent_mode,
+                    execution_mode,
+                    arguments,
+                    content_item,
+                )
+            except Exception as exc:
+                audit_error = str(exc)
+                continue
+            recorded.append(
+                {
+                    "id": row.get("id"),
+                    "status": "pending",
+                    "suggestion_type": name,
+                }
             )
-        except Exception as exc:
-            audit_error = str(exc)
-            continue
-        recorded.append(
-            {
-                "id": row.get("id"),
-                "status": "pending",
-                "suggestion_type": name,
-            }
-        )
+        continue
     return recorded, audit_error
 
 
@@ -431,7 +539,7 @@ async def health() -> dict[str, Any]:
         "database": adapter.config.database,
         "db": {"ok": db_ok, "error": db_error},
         "llm": llm,
-        
+
         "ollama": llm_health,
         "tools": app.state.registry.names(),
         "audit": {
@@ -454,7 +562,7 @@ async def health() -> dict[str, Any]:
 @app.post("/chat")
 async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     orchestrator: Orchestrator = app.state.orchestrator
-    
+
     token = http_request.headers.get("X-WMS-Token", "")
     wms_backend_tools.wms_token_var.set(token)
     settings: Any = app.state.settings
@@ -619,7 +727,7 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
                 "session_id": sid, "form": None,
                 "answer": "我理解您想填一张表单，但没识别到是哪一张。请明确说要填什么，例如【新建入库单】。",
             }
-        
+
         mode = request.mode if request.mode in {"create", "update"} else form_filler.detect_form_mode(request.message)
         collected: dict[str, Any] = {}
         if mode == "update":
@@ -639,9 +747,9 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
 
     form_key = session["form_key"]
     mode = session.get("mode", "create")
-    
-    
-    extracted = await form_filler.extract_fields(form_key, request.message, client)
+
+
+    extracted = await form_filler.extract_fields(form_key, request.message, client, mode=mode)
     if extracted:
         session["collected"].update({k: v for k, v in extracted.items() if v not in (None, "")})
 
@@ -658,6 +766,97 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
     return state
 
 
+class ActionResolveRequest(BaseModel):
+    message: str = Field(..., min_length=1, description="用户原话")
+    action: str = Field("", description="动作 key；空则从话里自动识别")
+
+
+def _load_action_definitions() -> dict[str, Any]:
+    import yaml
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "action_definitions.yaml")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _detect_action(text: str, actions: dict[str, Any]) -> str:
+    # 必须取最长匹配：「提交质检」同时包含「质检」，若按配置顺序命中 qc_start 会执行错动作。
+    best_key = ""
+    best_len = 0
+    for key, spec in (actions.get("actions") or {}).items():
+        for kw in spec.get("keywords") or []:
+            word = str(kw)
+            if word and word in text and len(word) > best_len:
+                best_key = str(key)
+                best_len = len(word)
+    return best_key
+
+
+def _extract_action_keyword(text: str, action_key: str, actions: dict[str, Any]) -> str:
+    # 去掉动作词和常见语气词，剩下的当作单据定位线索。
+    spec = (actions.get("actions") or {}).get(action_key) or {}
+    cleaned = str(text or "")
+    for kw in sorted((str(k) for k in (spec.get("keywords") or [])), key=len, reverse=True):
+        cleaned = cleaned.replace(kw, " ")
+    cleaned = re.sub(r"[，,。；;：:！!？?、\s]+", " ", cleaned).strip()
+    cleaned = re.sub(
+        r"^(请|帮我|给我|我要|麻烦|现在|帮忙|一下|把|对|将|的|单据|这张|那张)+",
+        "", cleaned,
+    ).strip()
+    return cleaned
+
+
+_ACTION_NO_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+){1,4}$|^\d{5,}$")
+# 用户给出单号时直接按单号定位，避免「入库单 RK-xxx 收货」去掉动作词后残留「入库单」导致模糊匹配。
+_DOC_NO_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+){1,4}|\d{5,}")
+
+
+@app.post("/action/resolve")
+async def resolve_action(request: ActionResolveRequest) -> dict[str, Any]:
+    """流程作业动作定位：精确输入直接给唯一单据，模糊输入返回候选让用户选。"""
+    actions = _load_action_definitions()
+    text = str(request.message or "").strip()
+    action_key = str(request.action or "").strip() or _detect_action(text, actions)
+    spec = (actions.get("actions") or {}).get(action_key)
+    if not spec:
+        return {"ok": False, "action": action_key, "error": "未识别到可执行的作业动作"}
+
+    doc_hits = _DOC_NO_RE.findall(text)
+    doc_no = max(doc_hits, key=len) if doc_hits else ""
+    keyword = doc_no or _extract_action_keyword(text, action_key, actions)
+    adapter: Any = app.state.adapter
+    try:
+        settings = actions.get("settings") or {}
+        limit = max(1, min(int(settings.get("candidate_limit", 50)), 200))
+        result = entity_tools.lookup_record(
+            str(spec.get("entity") or ""), keyword, adapter.connection_kwargs, limit
+        )
+    except Exception as exc:
+        return {"ok": False, "action": action_key, "error": f"定位单据失败：{exc}"}
+
+    rows = result.get("rows") or []
+    exact = bool(doc_no and _ACTION_NO_RE.fullmatch(keyword) and len(rows) == 1)
+    return {
+        "ok": True,
+        "action": action_key,
+        "title": spec.get("title") or action_key,
+        "entity": spec.get("entity") or "",
+        "component": spec.get("component") or "",
+        "mode": spec.get("mode") or "dialog",
+        "api": spec.get("api") or "",
+        "keyword": keyword,
+        "match": "exact" if exact else "fuzzy",
+        "hint": spec.get("hint") or "请选择要操作的单据",
+        "columns": result.get("columns") or [],
+        "labels": result.get("labels") or {},
+        "rows": rows,
+        "count": len(rows),
+    }
+
+
 @app.get("/tools")
 async def tools() -> dict[str, Any]:
     registry = app.state.registry
@@ -669,12 +868,32 @@ async def tools() -> dict[str, Any]:
 
 
 @app.get("/suggestions")
-async def list_suggestions(status: str | None = None, limit: int = 50) -> dict[str, Any]:
+async def list_suggestions(
+    status: str | None = None,
+    suggestion_type: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
     _audit_guard()
+    fetch_limit = min(max(int(limit) * 6, 100), 500)
     try:
-        items = await asyncio.to_thread(app.state.store.list, status, limit)
+        raw = await asyncio.to_thread(app.state.store.list, status, fetch_limit)
     except Exception as exc:
         raise _audit_http_error(exc) from exc
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in raw:
+        row_type = str(row.get("suggestion_type") or "")
+        if suggestion_type and row_type != suggestion_type:
+            continue
+        if not _suggestion_actionable(row_type, row.get("content")):
+            continue
+        fingerprint = _suggestion_fingerprint(row_type, row.get("content"))
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        items.append(row)
+        if len(items) >= limit:
+            break
     return {"items": items, "count": len(items)}
 
 

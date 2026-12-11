@@ -35,6 +35,7 @@ tables:
   check_order_detail: wms_check_order_detail
   inbound_order: wms_inbound_order
   inbound_order_detail: wms_inbound_order_detail
+  inbound_reserve: wms_inbound_reserve
   putaway_task: wms_putaway_task
   pick_task: wms_pick_task
   movement_order: wms_movement_order
@@ -192,8 +193,12 @@ columns:
   inbound_order:
     id: id
     order_no: order_no
+    reserve_id: reserve_id
     warehouse_id: warehouse_id
     status: status
+  inbound_reserve:
+    id: id
+    expect_time: expect_time
   inbound_order_detail:
     id: id
     order_id: order_id
@@ -338,6 +343,11 @@ joins:
     left: inbound_order
     left_column: warehouse_id
     right: warehouse
+    right_column: id
+  inbound_order_reserve:
+    left: inbound_order
+    left_column: reserve_id
+    right: inbound_reserve
     right_column: id
 
 # 标准口径：可用量 = 账面 - 冻结 - 锁定；不同 WMS 可在此改表达式
@@ -563,10 +573,11 @@ queries:
     from: inbound_order_detail
     select:
       inbound_order_detail: [id, order_id, sku_id, expect_qty, recv_qty]
-      inbound_order: [order_no, status]
+      inbound_order: [order_no, status, reserve_id]
+      inbound_reserve: [expect_time]
       sku: [code, name]
       warehouse: [code]
-    joins: [inbound_detail_order, inbound_detail_sku, inbound_order_warehouse]
+    joins: [inbound_detail_order, inbound_detail_sku, inbound_order_warehouse, inbound_order_reserve]
     limit: {param: limit, default: 1000, max: 2000}
 
   list_fulfillment_orders:

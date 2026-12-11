@@ -350,7 +350,9 @@ entities:
       table: wms_inbound_order_detail
       fk: order_id
     search_fields:
+    - id
     - order_no
+    - merchant_name
     fields:
     - column: id
       label: 编号
@@ -396,7 +398,10 @@ entities:
       table: wms_qc_order_detail
       fk: qc_order_id
     search_fields:
+    - id
     - order_no
+    - inbound_order_no
+    - inspector_user_name
     fields:
     - column: id
       label: 编号
@@ -414,7 +419,10 @@ entities:
     table: wms_putaway_task
     id_field: id
     search_fields:
+    - id
     - order_no
+    - inbound_order_no
+    - operator_user_name
     fields:
     - column: id
       label: 编号
@@ -474,6 +482,7 @@ entities:
     table: wms_wave
     id_field: id
     search_fields:
+    - id
     - order_no
     - name
     fields:
@@ -533,6 +542,7 @@ entities:
     table: wms_check_order
     id_field: id
     search_fields:
+    - id
     - order_no
     - name
     fields:

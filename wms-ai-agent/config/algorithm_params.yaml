@@ -16,14 +16,19 @@ wave:
 
 # 需求预测
 forecast:
-  # 趋势分母平滑项，避免 early 极小导致趋势爆炸
-  trend_smoothing: 1.0
+  # 趋势分母下限：trend=(recent-early)/max(early, early_floor)
+  # 旧键 trend_smoothing 仍兼容，但语义为分母下限而非加法平滑项
+  early_floor: 1.0
   # 趋势钳制区间
   trend_min: -0.9
   trend_max: 2.0
   # 预测区间系数
   confidence_low_pct: 0.8
   confidence_high_pct: 1.2
+  # 轻量季节基线：非零出库天数达到 min_seasonal_samples 天才启用
+  seasonal_period_days: 7
+  min_seasonal_samples: 14
+  seasonal_blend: 0.4
 
 # 人力预测权重（经验值，后续可用历史工时做 OLS 校准）
 labor:
@@ -32,19 +37,31 @@ labor:
   weight_per_pick_line: 0.05
   shift_hours: 8
 
+# 动态补货
+replenishment:
+  # 补货提前期天数；工具层从这里注入，不再写死
+  lead_time_days: 3
+
 # 跨仓调拨
 transfer:
   # 源仓最多调出比例（防止一次调空）
   max_out_ratio: 0.3
   # 提前期天数（用于计算预测缺口）
   lead_time_days: 3
+  # 视为在途的未完成任务状态
+  in_transit_task_statuses: [1, 2, 3]
 
 # 库位分配
 slotting:
   # 同类聚集加分
   affinity_bonus: 8.0
-  # 超重/超容积硬否决（true=直接跳过）
+  # 超重/超容积硬否决（true=直接跳过；false=扣分但保留候选）
   hard_reject_overload: true
+  # COI 惩罚权重：coi_penalty = (volume / order_frequency) * coi_weight
+  coi_weight: 0.001
+  # 现场可配的库位状态字典
+  available_location_statuses: ["AVAILABLE", "ENABLED", "1"]
+  unavailable_location_statuses: ["DISABLED", "LOCKED", "BLOCKED", "0"]
 
 # 货位优化
 reslot:
@@ -54,3 +71,37 @@ reslot:
   layer_penalty: 2.0
   # 共现奖励
   affinity_bonus: 3.0
+  # 现场可配的可用库位状态
+  available_location_statuses: ["AVAILABLE", "ENABLED", "1"]
+
+# 拣货路径：未标定格距时保持“坐标格”相对值；现场标定后输出米与更可信分钟数
+pick_path:
+  # 每格实际米数；0=未标定，>0=启用物理米换算
+  meters_per_grid: 0
+  # 现场步行速度，米/分钟
+  walk_speed_m_per_min: 60
+  # 每个停留点固定拣选分钟数
+  pick_minutes_per_stop: 2
+  # 拥堵时间权重：0=只提示不计入；>0 时按历史任务数线性计入
+  congestion_weight_per_task: 0
+  # 拥堵额外放大上限（例如 0.5=最多 1.5 倍）
+  congestion_max_extra: 0.5
+  # 每台非运行设备额外预占/绕行缓冲分钟数：0=只提示不计入
+  idle_device_delay_minutes: 0
+
+# 在途入库：缺货预测真正扣除在途，而不是只提示“未考虑”
+inbound:
+  # 入库单状态 1=待收货、2=收货中（遗留状态）视为在途
+  in_transit_statuses: [1, 2]
+  # 预约 expect_time 缺失时的保守到货天数
+  default_arrival_days: 3
+
+# 异常检测与履约风险的结转态配置
+anomaly:
+  task_abnormal_statuses: [5, 6, 7, 8, 9]
+  high_severity_statuses: [6, 7, 8, 9]
+  in_transit_statuses: [1, 2]
+fulfillment:
+  # 出库订单 7=已取消、8=已作废，不参与履约风险
+  cancel_statuses: [7, 8]
+  abnormal_statuses: [5, 6]

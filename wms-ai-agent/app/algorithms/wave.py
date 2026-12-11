@@ -77,6 +77,31 @@ def _distance(code: str, coords: LocationCoords, anchor: tuple[float, float]) ->
     return ((point[0] - anchor[0]) ** 2 + (point[1] - anchor[1]) ** 2) ** 0.5
 
 
+def _order_centroid(
+    order: OutboundOrder, coords: LocationCoords
+) -> tuple[float, float] | None:
+    points = [
+        coords[code]
+        for code in _valid_location_codes(order)
+        if code in coords
+    ]
+    if not points:
+        return None
+    count = len(points)
+    return (
+        sum(point[0] for point in points) / count,
+        sum(point[1] for point in points) / count,
+    )
+
+
+def _order_distance(left: OutboundOrder, right: OutboundOrder, coords: LocationCoords) -> float | None:
+    left_point = _order_centroid(left, coords)
+    right_point = _order_centroid(right, coords)
+    if left_point is None or right_point is None:
+        return None
+    return ((left_point[0] - right_point[0]) ** 2 + (left_point[1] - right_point[1]) ** 2) ** 0.5
+
+
 def _metrics(order: OutboundOrder) -> Metrics:
     ""
     qty = sum((line.quantity for line in order.lines), Decimal("0"))
@@ -117,6 +142,23 @@ def _hard_metrics(orders: list[OutboundOrder]) -> tuple[bool, bool, list[str]]:
     if not has_weight:
         warnings.append("容量数据缺失：SKU 重量未维护，未做重量硬校验")
     return has_volume, has_weight, warnings
+
+
+def _self_over_capacity_reason(
+    order: OutboundOrder,
+    cap: dict[str, Any],
+    check_volume: bool,
+    check_weight: bool,
+) -> str | None:
+    qty, volume, weight, _, _ = _metrics(order)
+    issues: list[str] = []
+    if qty > cap["max_quantity"]:
+        issues.append(f"件数 {qty} 超过单波上限 {cap['max_quantity']}")
+    if check_volume and volume > cap["max_volume_cm3"]:
+        issues.append(f"体积 {volume} 超过单波上限 {cap['max_volume_cm3']}")
+    if check_weight and weight > cap["max_weight_kg"]:
+        issues.append(f"重量 {weight} 超过单波上限 {cap['max_weight_kg']}")
+    return "；".join(issues) or None
 
 
 def _similarity(seed: OutboundOrder, candidate: OutboundOrder, strategy: str) -> float:
@@ -191,13 +233,11 @@ def _order_anchor_distance(order: OutboundOrder, coords: LocationCoords) -> floa
     ""
     if not coords:
         return 0.0
+    centroid = _order_centroid(order, coords)
+    if centroid is None:
+        return 1e9
     anchor = _global_anchor(coords)
-    distances = [
-        d
-        for code in _valid_location_codes(order)
-        if (d := _distance(code, coords, anchor)) is not None
-    ]
-    return min(distances, default=1e9)
+    return ((centroid[0] - anchor[0]) ** 2 + (centroid[1] - anchor[1]) ** 2) ** 0.5
 
 
 def _savings_batches(
@@ -215,16 +255,13 @@ def _savings_batches(
     pairs: list[tuple[float, int, int]] = []
     for i, j in combinations(range(len(remaining)), 2):
         left, right = remaining[i], remaining[j]
-        merged_codes = _valid_location_codes(left) + _valid_location_codes(right)
-        union = min(
-            (
-                dd
-                for code in merged_codes
-                if (dd := _distance(code, coords, anchor)) is not None
-            ),
-            default=d[left.order_no] + d[right.order_no] if not coords else 1e9,
-        )
-        saving = d[left.order_no] + d[right.order_no] - union
+        pair_distance = _order_distance(left, right, coords)
+        if pair_distance is None:
+            # 无库位坐标时保留按优先级/计划时间的原始顺序，不伪造 Clarke-Wright 节省值。
+            saving = 0.0
+        else:
+            # Clarke-Wright: 合并前两趟往返 = 2*d(i)+2*d(j)，合并后一趟 = d(i)+d(i,j)+d(j)。
+            saving = d[left.order_no] + d[right.order_no] - pair_distance
         pairs.append((saving, i, j))
     pairs.sort(key=lambda item: (-item[0], item[1], item[2]))
 
@@ -438,13 +475,33 @@ def suggest_waves(
             else ("partial_data" if has_volume or has_weight else "no_data")
         )
 
+        eligible_orders: list[OutboundOrder] = []
+        for order in warehouse_orders:
+            over_reason = _self_over_capacity_reason(order, cap, has_volume, has_weight)
+            if over_reason:
+                if skipped_out is not None:
+                    skipped_out.append(
+                        {
+                            "order_no": order.order_no,
+                            "reason": f"订单自身超出单波容量：{over_reason}，需人工拆单",
+                        }
+                    )
+                continue
+            eligible_orders.append(order)
+        if len(eligible_orders) < len(warehouse_orders):
+            data_warnings.append(
+                f"{len(warehouse_orders) - len(eligible_orders)} 张订单超出单波容量，已排除，需人工拆单"
+            )
+        if not eligible_orders:
+            continue
+
         if normalized_strategy == "SAVINGS":
             batches = _savings_batches(
-                warehouse_orders, coords, cap, has_volume, has_weight, skipped_out
+                eligible_orders, coords, cap, has_volume, has_weight, skipped_out
             )
         elif normalized_strategy == "SEED":
             batches = _seed_batches(
-                warehouse_orders,
+                eligible_orders,
                 cap,
                 has_volume,
                 has_weight,
@@ -453,7 +510,7 @@ def suggest_waves(
             )
         else:
             batches = _greedy_batches(
-                warehouse_orders, cap, normalized_strategy, has_volume, has_weight, skipped_out
+                eligible_orders, cap, normalized_strategy, has_volume, has_weight, skipped_out
             )
 
         for wave_index, cluster in enumerate(batches, start=1):

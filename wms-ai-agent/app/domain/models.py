@@ -246,6 +246,8 @@ class InboundReceipt(BaseModel):
     id: int
     order_no: str
     warehouse_code: str | None = None
+    order_status: int | None = None
+    expect_time: datetime | None = None
     sku_id: int
     sku_code: str | None = None
     sku_name: str | None = None
