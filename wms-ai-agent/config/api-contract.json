@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.1",
-  "updatedAt": "2026-12-09T09:01:28Z",
+  "updatedAt": "2026-12-18T14:50:00Z",
   "sourceOfTruth": true,
   "description": "WMS AI 产品对外接口的唯一机器可读契约。前端生成 contract.generated.ts，后端 ExecutionConfig 解析 contract_ref。修改接口只改本文件。",
   "bases": {
@@ -202,6 +202,156 @@
             "Web/src/api/wms/ai.ts"
           ],
           "description": "SSE 阶段进度：理解问题/查询数据/整理答案，最后返回与 /chat 相同结构"
+        },
+        "simulation.scenarios": {
+          "path": "/simulation/scenarios",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "仿真场景参数：策略清单、引擎、标定时默认值"
+        },
+        "simulation.run": {
+          "path": "/simulation/run",
+          "method": "POST",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "SimPy 离散事件仿真，结果不写入 WMS；带 run_id 可回放"
+        },
+        "simulation.compare": {
+          "path": "/simulation/compare",
+          "method": "POST",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "反事实策略对比，输出 baseline/candidate 差异"
+        },
+        "simulation.history": {
+          "path": "/simulation/history",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "列出进程内仿真记录，重启清空"
+        },
+        "simulation.result": {
+          "path": "/simulation/result/{run_id}",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "按 run_id 回放完整仿真结果"
+        },
+        "twin.mapf": {
+          "path": "/twin/mapf",
+          "method": "POST",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "MAPF 时序拥堵仿真，data_source=simulation"
+        },
+        "twin.jobasrp": {
+          "path": "/twin/jobasrp",
+          "method": "POST",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "JOBASRP 联合建模启发式，data_source=simulation"
+        },
+        "twin.agv": {
+          "path": "/twin/agv",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write-simulation",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "AGV 标准调度接口；默认仿真实现只登记命令，不下发真实硬件"
+        },
+        "twin.device-signals": {
+          "path": "/twin/device-signals",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "设备实时信号，来源 real/simulation/unconnected"
+        },
+        "twin.vision": {
+          "path": "/twin/vision",
+          "method": "POST",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "视觉识别标准接口，当前 sample 样例验证，非现场摄像头"
+        },
+        "ocr.status": {
+          "path": "/ocr/status",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "OCR 引擎状态"
+        },
+        "ocr.reconcile": {
+          "path": "/ocr/reconcile",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write-audit-only",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "三单交叉校验，差异只入审计建议，不写 WMS 业务表"
+        },
+        "analytics.roi": {
+          "path": "/analytics/roi",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "ROI 看板，真实审计库；无成对基线时收益明确为空"
+        },
+        "analytics.roi-baselines": {
+          "path": "/analytics/roi/baselines",
+          "method": "GET",
+          "auth": "none",
+          "risk": "read",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "列出执行前后成对基线"
+        },
+        "analytics.roi-baseline-add": {
+          "path": "/analytics/roi/baselines",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ],
+          "description": "登记一条成对基线，标明 source"
         }
       }
     },

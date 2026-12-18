@@ -1,7 +1,7 @@
 // ============================================================================
 // 本文件由 wms-ai-agent/scripts/generate_contract_clients.py 自动生成，请勿手改。
 // 唯一真源：wms-ai-agent/config/api-contract.json
-// 契约版本：1.0.1 / 更新于 2026-12-09T09:01:28Z
+// 契约版本：1.0.1 / 更新于 2026-12-18T14:50:00Z
 // 改接口只改 api-contract.json，然后执行 pnpm run sync-api-contract。
 // ============================================================================
 
@@ -27,6 +27,21 @@ export const AI_ENDPOINTS = {
   "suggestions.rollback": { path: "/suggestions/{suggestion_id}/rollback", method: "POST", auth: "none", risk: "write" } as const,
   "chat.reset": { path: "/chat/reset", method: "POST", auth: "none", risk: "read" } as const,
   "chat.stream": { path: "/chat/stream", method: "POST", auth: "none", risk: "read" } as const,
+  "simulation.scenarios": { path: "/simulation/scenarios", method: "GET", auth: "none", risk: "read" } as const,
+  "simulation.run": { path: "/simulation/run", method: "POST", auth: "none", risk: "read" } as const,
+  "simulation.compare": { path: "/simulation/compare", method: "POST", auth: "none", risk: "read" } as const,
+  "simulation.history": { path: "/simulation/history", method: "GET", auth: "none", risk: "read" } as const,
+  "simulation.result": { path: "/simulation/result/{run_id}", method: "GET", auth: "none", risk: "read" } as const,
+  "twin.mapf": { path: "/twin/mapf", method: "POST", auth: "none", risk: "read" } as const,
+  "twin.jobasrp": { path: "/twin/jobasrp", method: "POST", auth: "none", risk: "read" } as const,
+  "twin.agv": { path: "/twin/agv", method: "POST", auth: "none", risk: "write-simulation" } as const,
+  "twin.device-signals": { path: "/twin/device-signals", method: "GET", auth: "none", risk: "read" } as const,
+  "twin.vision": { path: "/twin/vision", method: "POST", auth: "none", risk: "read" } as const,
+  "ocr.status": { path: "/ocr/status", method: "GET", auth: "none", risk: "read" } as const,
+  "ocr.reconcile": { path: "/ocr/reconcile", method: "POST", auth: "none", risk: "write-audit-only" } as const,
+  "analytics.roi": { path: "/analytics/roi", method: "GET", auth: "none", risk: "read" } as const,
+  "analytics.roi-baselines": { path: "/analytics/roi/baselines", method: "GET", auth: "none", risk: "read" } as const,
+  "analytics.roi-baseline-add": { path: "/analytics/roi/baselines", method: "POST", auth: "none", risk: "write" } as const,
 } as const;
 
 export const WMS_ENDPOINTS = {

@@ -57,7 +57,7 @@
 				</div>
 
 				<div class="hud-panel">
-					<div class="hud-panel__title">品类分布</div>
+					<div class="hud-panel__title">库位类型分布</div>
 					<div v-for="(c, i) in categories" :key="c.code" class="category-card">
 						<span class="category-card__no">0{{ i + 1 }}</span>
 						<div class="category-card__main">
@@ -903,7 +903,7 @@ watch(ctrlOpen, async (open) => {
 .device-item__meta b { font-size: 17px; color: #fff; font-variant-numeric: tabular-nums; }
 .device-item__meta small { font-size: 10px; color: var(--c-muted); }
 
-/* ===== 品类分布 ===== */
+/* ===== 库位类型分布（真实快照 locationType，非物料品类） ===== */
 .category-card { display: flex; align-items: center; gap: 9px; padding: 8px 9px; margin-bottom: 6px; border-radius: 9px; background: rgba(79, 214, 255, .045); border: 1px solid rgba(79, 214, 255, .1); transition: border-color .2s, background .2s; }
 .category-card:last-child { margin-bottom: 0; }
 .category-card:hover { border-color: rgba(79, 214, 255, .28); background: rgba(79, 214, 255, .08); }
