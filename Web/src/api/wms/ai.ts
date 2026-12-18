@@ -219,6 +219,24 @@ const aiApi = {
 	twinDeviceSignals: (nodeIds?: string) => aiHttp.get<any>('/twin/device-signals', { params: nodeIds ? { node_ids: nodeIds } : {} }),
 	twinVision: (payload: { image_path: string; scene: string }) => aiHttp.post<any>('/twin/vision', payload),
 
+	// 单据 OCR 三单核对（样例验证 / 已识别文本，差异入审计建议供人工审批，不写 WMS 业务表）
+	ocrStatus: () => aiHttp.get<{ engine: string; available: boolean; install_hint: string; note: string }>('/ocr/status'),
+	ocrReconcile: (payload: {
+		receipt?: { text?: string; image_path?: string };
+		shipment?: { text?: string; image_path?: string };
+		invoice?: { text?: string; image_path?: string };
+		amount_tolerance_pct?: number;
+		create_suggestion?: boolean;
+	}) => aiHttp.post<any>('/ocr/reconcile', payload),
+
+	// ROI 收益看板（只认真实执行成对基线；仿真收益单独标注，不作为真实节省）
+	analyticsRoi: () => aiHttp.get<any>('/analytics/roi'),
+	roiBaselines: () => aiHttp.get<{ items: any[]; count: number }>('/analytics/roi/baselines'),
+	addRoiBaseline: (payload: {
+		metric: string; before_value: number; after_value: number;
+		source?: string; unit?: string; biz_no?: string; note?: string;
+	}) => aiHttp.post<any>('/analytics/roi/baselines', payload),
+
 	path: {
 		executionTrace: (id: number) => bindPath(AI_ENDPOINTS['suggestions.trace.create'].path, { suggestion_id: id }),
 		executionTraceRead: (id: number) => bindPath(AI_ENDPOINTS['suggestions.trace.get'].path, { suggestion_id: id }),
