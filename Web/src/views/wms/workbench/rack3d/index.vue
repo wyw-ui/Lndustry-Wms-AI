@@ -27,6 +27,7 @@
 					{{ demoMode ? '模拟执行' : '执行选中任务' }}
 				</el-button>
 				<el-button v-if="!isPublic" size="small" plain :loading="checkingConfig" @click="openConfigCheck">配置体检</el-button>
+				<el-button v-if="!isPublic" type="success" plain size="small" @click="simPanelVisible = true">仿真测试台</el-button>
 				<el-button v-if="!isPublic" type="primary" plain size="small" @click="copyPublicLink">复制外部链接</el-button>
 			</div>
 		</header>
@@ -524,6 +525,9 @@
 			</div>
 		</div>
 	</div>
+
+	<!-- 数字孪生仿真测试台：内部测试用途，Teleport 到 body 不污染 3D 场景 -->
+	<SimulationPanel v-model:visible="simPanelVisible" :warehouse-code="simWarehouseCode" />
 </template>
 
 <script setup lang="ts" name="wmsRack3d">
@@ -575,6 +579,7 @@ import aiRobotUrl from '/@/assets/ai-robot-neon.svg';
 import { RackScene } from './threeScene';
 import type { ViewMode } from './threeScene';
 import type { PalletStyle } from './instanceLayers';
+import SimulationPanel from './SimulationPanel.vue';
 import { OPT_TYPE_TEXT, TASK_STATUS_TEXT } from './types';
 import type { Board3DCell, Board3DState, Board3DTask } from './types';
 
@@ -691,6 +696,9 @@ const inboundTaskId = ref<number | null>(null);
 const containerInfoCache = new Map<string, InboundContainerInfo>();
 /** 配置体检结果与弹窗状态：只读，不写业务数据 */
 const configCheck = ref<{ warehouseName: string; issues: { level: string; title: string; detail: string }[] } | null>(null);
+/** 数字孪生仿真测试台弹窗（内部测试，仓库编码留空=全部仓库） */
+const simPanelVisible = ref(false);
+const simWarehouseCode = ref('');
 const checkingConfig = ref(false);
 const configDialog = ref(false);
 const moveTargetId = ref<number | undefined>();

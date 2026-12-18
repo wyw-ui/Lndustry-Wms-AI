@@ -29,6 +29,13 @@ from .audit.state import AuditConflict, AuditNotFound
 from .audit.staleness import StalenessSweeper, SweepConfig
 from .audit.store import AuditStore
 from .config import get_settings, load_adapter
+from .simulation.api_models import SimulationCompareRequest, SimulationRunRequest
+from .simulation.engine import (
+    ROUTING_STRATEGIES,
+    WAVE_STRATEGIES,
+    compare_scenarios,
+    run_simulation,
+)
 from .tools.algorithm_tools import register_algorithm_tools
 from .tools import entity_tools
 from .tools.entity_tools import register_entity_tools
@@ -1093,4 +1100,92 @@ async def rollback_suggestion(
             "status": row.get("status"),
             "note": payload.note,
         },
+    }
+
+
+# ============================================================================
+# 数字孪生仿真测试台（内部测试用途，不进入客户侧 AI Copilot 回答）
+# 复用真实快照：待处理出库单 / 库位 / 设备；SimPy 只做资源竞争排队。
+# ============================================================================
+def _load_simulation_snapshot(adapter: Any, warehouse_code: str) -> dict[str, Any]:
+    return {
+        "orders": adapter.pending_outbound_orders(warehouse_code=warehouse_code or None, limit=200),
+        "locations": adapter.list_locations(warehouse_code=warehouse_code or None, limit=500),
+        "devices": adapter.device_records(),
+    }
+
+
+@app.get("/simulation/scenarios")
+async def simulation_scenarios() -> dict[str, Any]:
+    return {
+        "wave_strategies": list(WAVE_STRATEGIES),
+        "routing_strategies": list(ROUTING_STRATEGIES),
+        "engine": "simpy",
+        "purpose": "内部仿真测试台：对真实快照做离散事件推演，结果不写入 WMS",
+    }
+
+
+@app.post("/simulation/run")
+async def simulation_run(payload: SimulationRunRequest, http_request: Request) -> dict[str, Any]:
+    adapter = getattr(http_request.app.state, "adapter", None)
+    if adapter is None:
+        raise HTTPException(status_code=503, detail="数据库适配器未就绪")
+    snapshot = await asyncio.to_thread(_load_simulation_snapshot, adapter, payload.warehouse_code)
+    return await asyncio.to_thread(
+        run_simulation,
+        orders=snapshot["orders"],
+        locations=snapshot["locations"],
+        devices=snapshot["devices"],
+        warehouse_code=payload.warehouse_code,
+        wave_strategy=payload.wave_strategy,
+        routing_strategy=payload.routing_strategy,
+        order_multiplier=payload.order_multiplier,
+        breakdown_device=payload.breakdown_device,
+        breakdown_at_minute=payload.breakdown_at_minute,
+        breakdown_duration_minutes=payload.breakdown_duration_minutes,
+        device_limit=payload.device_limit,
+        seed=payload.seed,
+    )
+
+
+@app.post("/simulation/compare")
+async def simulation_compare(payload: SimulationCompareRequest, http_request: Request) -> dict[str, Any]:
+    adapter = getattr(http_request.app.state, "adapter", None)
+    if adapter is None:
+        raise HTTPException(status_code=503, detail="数据库适配器未就绪")
+    snapshot = await asyncio.to_thread(_load_simulation_snapshot, adapter, payload.warehouse_code)
+    common = {
+        "orders": snapshot["orders"],
+        "locations": snapshot["locations"],
+        "devices": snapshot["devices"],
+        "warehouse_code": payload.warehouse_code,
+        "seed": payload.seed,
+    }
+    baseline = await asyncio.to_thread(
+        run_simulation,
+        **common,
+        wave_strategy=payload.baseline.wave_strategy,
+        routing_strategy=payload.baseline.routing_strategy,
+        order_multiplier=payload.baseline.order_multiplier,
+        breakdown_device=payload.baseline.breakdown_device,
+        breakdown_at_minute=payload.baseline.breakdown_at_minute,
+        breakdown_duration_minutes=payload.baseline.breakdown_duration_minutes,
+        device_limit=payload.baseline.device_limit,
+    )
+    candidate = await asyncio.to_thread(
+        run_simulation,
+        **common,
+        wave_strategy=payload.candidate.wave_strategy,
+        routing_strategy=payload.candidate.routing_strategy,
+        order_multiplier=payload.candidate.order_multiplier,
+        breakdown_device=payload.candidate.breakdown_device,
+        breakdown_at_minute=payload.candidate.breakdown_at_minute,
+        breakdown_duration_minutes=payload.candidate.breakdown_duration_minutes,
+        device_limit=payload.candidate.device_limit,
+    )
+    return {
+        "meta": algorithm_meta(comparison="simpy_scenarios"),
+        "baseline": baseline,
+        "candidate": candidate,
+        "comparison": compare_scenarios(baseline, candidate),
     }

@@ -188,6 +188,21 @@ const aiApi = {
 	rollbackSuggestion: (id: number, actor = 'AI Copilot 测评台') =>
 		aiHttp.post(bindPath(AI_ENDPOINTS['suggestions.rollback'].path, { suggestion_id: id }), { actor }),
 	
+	// 数字孪生仿真测试台（内部测试用途，结果不写入 WMS）
+	simulationScenarios: () => aiHttp.get<{
+		wave_strategies: string[]; routing_strategies: string[]; engine: string; purpose: string;
+	}>('/simulation/scenarios'),
+
+	simulationRun: (payload: {
+		warehouse_code?: string; wave_strategy?: string; routing_strategy?: string;
+		order_multiplier?: number; breakdown_at_minute?: number; breakdown_duration_minutes?: number;
+		device_limit?: number; seed?: number;
+	}) => aiHttp.post<any>('/simulation/run', payload),
+
+	simulationCompare: (payload: {
+		warehouse_code?: string; seed?: number; baseline?: Record<string, any>; candidate?: Record<string, any>;
+	}) => aiHttp.post<any>('/simulation/compare', payload),
+
 	path: {
 		executionTrace: (id: number) => bindPath(AI_ENDPOINTS['suggestions.trace.create'].path, { suggestion_id: id }),
 		executionTraceRead: (id: number) => bindPath(AI_ENDPOINTS['suggestions.trace.get'].path, { suggestion_id: id }),
