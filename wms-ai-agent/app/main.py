@@ -34,6 +34,9 @@ from .ocr.engine import ocr_available, reconcile_documents
 from .config import get_settings, load_adapter
 from .simulation.api_models import SimulationCompareRequest, SimulationRunRequest
 from .simulation.history import SimulationHistory
+from .simulation.mapf import plan_mapf
+from .simulation.jobasrp import solve_jobasrp
+from .twin.adapters import SimulatedAgvAdapter, OpcUaSignalAdapter, SampleVisionAdapter
 from .simulation.engine import (
     ROUTING_STRATEGIES,
     WAVE_STRATEGIES,
@@ -1258,6 +1261,103 @@ async def simulation_result(run_id: str, http_request: Request) -> dict[str, Any
     if record is None:
         raise HTTPException(status_code=404, detail="仿真记录不存在或已被清理")
     return record
+
+
+# ============================================================================
+# 数字孪生扩展能力（MAPF 时序拥堵 / JOBASRP 联合建模）
+# 均为软件仿真模型，data_source=simulation，不接真实硬件、不写入 WMS。
+# ============================================================================
+class TwinMapfRequest(BaseModel):
+    warehouse_code: str = Field("", description="仓库编码；空表示全部")
+    agv_count: int = Field(3, ge=1, le=30, description="注入虚拟 AGV 台数（软件假设）")
+    algorithm: str = Field("prioritized", description="MAPF 求解器：prioritized/wcbs/cbs/lacam/lns/pibt")
+
+
+class TwinJobasrpRequest(BaseModel):
+    warehouse_code: str = Field("", description="仓库编码；空表示全部")
+    max_batch_size: int = Field(4, ge=1, le=10, description="单批最多订单数")
+    switch_cost: float = Field(2.0, ge=0, le=100, description="批次切换成本假设（格）")
+    improve_iterations: int = Field(40, ge=0, le=200, description="局部交换改进轮数")
+
+
+@app.post("/twin/mapf")
+async def twin_mapf(payload: TwinMapfRequest, http_request: Request) -> dict[str, Any]:
+    """MAPF 多智能体时序拥堵仿真：真实库位建图 + 无冲突路径 + 拥堵热区。"""
+    adapter = getattr(http_request.app.state, "adapter", None)
+    if adapter is None:
+        raise HTTPException(status_code=503, detail="数据库适配器未就绪")
+    snapshot = await asyncio.to_thread(_load_simulation_snapshot, adapter, payload.warehouse_code)
+    return await asyncio.to_thread(
+        plan_mapf,
+        orders=snapshot["orders"],
+        locations=snapshot["locations"],
+        agv_count=payload.agv_count,
+        algorithm=payload.algorithm,
+    )
+
+
+@app.post("/twin/jobasrp")
+async def twin_jobasrp(payload: TwinJobasrpRequest, http_request: Request) -> dict[str, Any]:
+    """JOBASRP 联合建模：分批+分配+排序+路径的启发式仿真模型。"""
+    adapter = getattr(http_request.app.state, "adapter", None)
+    if adapter is None:
+        raise HTTPException(status_code=503, detail="数据库适配器未就绪")
+    snapshot = await asyncio.to_thread(_load_simulation_snapshot, adapter, payload.warehouse_code)
+    return await asyncio.to_thread(
+        solve_jobasrp,
+        orders=snapshot["orders"],
+        locations=snapshot["locations"],
+        max_batch_size=payload.max_batch_size,
+        switch_cost=payload.switch_cost,
+        improve_iterations=payload.improve_iterations,
+    )
+
+
+# 进程内仿真 AGV 调度器单例（不接真实硬件；重启清空）
+_simulated_agv_dispatch = SimulatedAgvAdapter()
+
+
+class TwinAgvCommand(BaseModel):
+    command: str = Field(..., description="assign / status / cancel")
+    agv_id: str = Field("", description="AGV 编号，如 AGV-1")
+    target: str = Field("", description="目标库位编码")
+    task_no: str = Field("", description="任务号")
+
+
+@app.post("/twin/agv")
+async def twin_agv(payload: TwinAgvCommand) -> dict[str, Any]:
+    """AGV 调度标准接口的仿真实现：只登记命令、回显状态，不向真实硬件下发。"""
+    if payload.command == "assign":
+        if not payload.agv_id or not payload.target or not payload.task_no:
+            raise HTTPException(status_code=400, detail="assign 需要 agv_id、target、task_no")
+        return _simulated_agv_dispatch.assign(payload.agv_id, payload.target, payload.task_no)
+    if payload.command == "status":
+        return _simulated_agv_dispatch.status(payload.agv_id)
+    if payload.command == "cancel":
+        if not payload.task_no:
+            raise HTTPException(status_code=400, detail="cancel 需要 task_no")
+        return _simulated_agv_dispatch.cancel(payload.task_no)
+    raise HTTPException(status_code=400, detail="未知 command，可用 assign/status/cancel")
+
+
+@app.get("/twin/device-signals")
+async def twin_device_signals(node_ids: str = "") -> dict[str, Any]:
+    """设备实时信号：复用 OPC UA 只读通道；明确标注真实/仿真/未连接。"""
+    ids = [item.strip() for item in node_ids.split(",") if item.strip()] or None
+    return await asyncio.to_thread(OpcUaSignalAdapter().read_status, ids)
+
+
+class TwinVisionInput(BaseModel):
+    image_path: str = Field(..., description="图片路径")
+    scene: str = Field("picking", description="picking拣选 / palletizing码垛 / inventory盘点")
+
+
+@app.post("/twin/vision")
+async def twin_vision(payload: TwinVisionInput) -> dict[str, Any]:
+    """视觉识别标准接口的样例验证实现：图片→结构化结果，明确标注非现场摄像头。"""
+    return await asyncio.to_thread(
+        SampleVisionAdapter().recognize, payload.image_path, payload.scene
+    )
 
 
 # ============================================================================

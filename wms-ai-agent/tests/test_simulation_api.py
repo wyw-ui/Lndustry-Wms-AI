@@ -107,3 +107,57 @@ def test_run_endpoint_without_adapter_returns_503():
         assert exc.status_code == 503
     else:
         raise AssertionError("期望 503，但未抛出")
+
+
+def test_twin_mapf_endpoint_uses_real_snapshot_and_labels_simulation():
+    from app.main import twin_mapf, TwinMapfRequest
+
+    payload = TwinMapfRequest(warehouse_code="ck1", agv_count=3)
+    data = asyncio.run(twin_mapf(payload, _fake_request(_adapter())))
+    assert data["data_source"] == "simulation"
+    assert data["ok"] is True
+    assert data["agent_count"] == 3
+    assert data["valid"] is True
+    assert len(data["paths"]) == 3
+
+
+def test_twin_jobasrp_endpoint_uses_real_snapshot_and_labels_simulation():
+    from app.main import twin_jobasrp, TwinJobasrpRequest
+
+    payload = TwinJobasrpRequest(warehouse_code="ck1", max_batch_size=2)
+    data = asyncio.run(twin_jobasrp(payload, _fake_request(_adapter())))
+    assert data["data_source"] == "simulation"
+    assert data["ok"] is True
+    assert data["order_count"] == 4
+    assert data["batch_count"] >= 1
+
+
+def test_twin_agv_endpoint_assign_status_cancel():
+    from app.main import twin_agv, TwinAgvCommand
+
+    assigned = asyncio.run(twin_agv(TwinAgvCommand(
+        command="assign", agv_id="AGV-9", target="1-2-4-1", task_no="TWIN-TASK-9")))
+    assert assigned["ok"] is True
+    assert assigned["source"] == "simulation"
+    status = asyncio.run(twin_agv(TwinAgvCommand(command="status", agv_id="AGV-9")))
+    assert status["count"] == 1
+    cancelled = asyncio.run(twin_agv(TwinAgvCommand(command="cancel", task_no="TWIN-TASK-9")))
+    assert cancelled["ok"] is True
+
+
+def test_twin_agv_endpoint_rejects_incomplete_assign():
+    import asyncio as _asyncio
+    from app.main import twin_agv, TwinAgvCommand
+    from fastapi import HTTPException
+    try:
+        _asyncio.run(twin_agv(TwinAgvCommand(command="assign", agv_id="AGV-1")))
+    except HTTPException:
+        return
+    raise AssertionError("assign 缺参数应返回 400")
+
+
+def test_twin_vision_endpoint_rejects_unknown_scene():
+    from app.main import twin_vision, TwinVisionInput
+
+    data = asyncio.run(twin_vision(TwinVisionInput(image_path="x.png", scene="bogus")))
+    assert data["ok"] is False

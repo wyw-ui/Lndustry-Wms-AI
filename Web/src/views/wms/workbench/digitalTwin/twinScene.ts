@@ -20,6 +20,28 @@ export interface TwinScheduleItem {
 	pick_codes: string[];
 }
 
+/** MAPF 仿真结果（软件模型，data_source=simulation） */
+export interface TwinMapfResult {
+	ok: boolean;
+	data_source: string;
+	agent_count: number;
+	makespan: number;
+	wait_steps_total: number;
+	congested_cells: number;
+	grid_size?: [number, number];
+	congestion_hotspots: Array<{ grid: [number, number]; location_codes: string[]; pass_count: number }>;
+	paths: Record<string, [number, number][]>;
+	goals: Array<{ agv_id: string; location_code: string; grid: [number, number] }>;
+}
+
+/** 把 MAPF 平面网格坐标映射到场景世界坐标（与库位 X/Z 布局同尺度） */
+export function mapfGridToWorld(grid: [number, number], gridSize: [number, number]): [number, number] {
+	const [row, col] = grid;
+	const x = -26 + col * CELL_W;
+	const z = -((row - (gridSize[0] - 1) / 2) * (AISLE_HALF * 2 + 3));
+	return [x, z];
+}
+
 const COLOR = {
 	idle: 0x2f6f8f,
 	queued: 0xf2b21c,
@@ -44,6 +66,8 @@ export class TwinScene {
 	private readonly agvMeshes = new Map<string, THREE.Mesh>();
 	private readonly taskLines: Array<{ line: THREE.Line; item: TwinScheduleItem }> = [];
 	private schedule: TwinScheduleItem[] = [];
+	private mapf: TwinMapfResult | null = null;
+	private readonly mapfGroup = new THREE.Group();
 	private readonly resizeObserver: ResizeObserver;
 
 	constructor(private readonly container: HTMLElement) {
@@ -112,6 +136,9 @@ export class TwinScene {
 
 	setState(state: Board3DState, schedule: TwinScheduleItem[]): void {
 		this.clearGroup(this.root);
+		// clearGroup 会移除并释放 mapfGroup 子对象；这里重建一个干净图层并重绘已保存的 MAPF 结果
+		this.mapfGroup.clear();
+		this.root.add(this.mapfGroup);
 		this.buildBuilding();
 		this.cellMeshes.clear();
 		this.cellPositions.clear();
@@ -199,6 +226,58 @@ export class TwinScene {
 			);
 			this.root.add(line);
 			this.taskLines.push({ line, item });
+		}
+		this.renderMapf();
+	}
+
+	/** 设置 MAPF 仿真结果并重绘拥堵热区（软件仿真图层） */
+	setMapf(mapf: TwinMapfResult | null): void {
+		this.mapf = mapf;
+		this.renderMapf();
+	}
+
+	/** 用 MAPF 平面路径与拥堵热区在场景里叠加一层可视化 */
+	private renderMapf(): void {
+		this.mapfGroup.clear();
+		const mapf = this.mapf;
+		if (!mapf || !mapf.ok || !mapf.grid_size) return;
+		const gridSize: [number, number] = [mapf.grid_size[0], mapf.grid_size[1]];
+
+		// 每台 AGV 的避碰路径：细线，颜色随编号变化
+		const palette = [0x61d7ff, 0x4ade80, 0xf2b21c, 0xe879f9, 0xfb7185, 0x38bdf8];
+		Object.entries(mapf.paths || {}).forEach(([name, path], index) => {
+			if (!path || path.length < 2) return;
+			const points = path
+				.map((cell) => {
+					const [x, z] = mapfGridToWorld([cell[0], cell[1]], gridSize);
+					return new THREE.Vector3(x, 0.35 + index * 0.03, z);
+				});
+			const line = new THREE.Line(
+				new THREE.BufferGeometry().setFromPoints(points),
+				new THREE.LineBasicMaterial({ color: palette[index % palette.length], transparent: true, opacity: 0.9 })
+			);
+			line.name = `mapf-path-${name}`;
+			this.mapfGroup.add(line);
+		});
+
+		// 拥堵热区：被多 AGV 经过的平面格，按 pass_count 加高亮柱
+		for (const spot of mapf.congestion_hotspots || []) {
+			const [x, z] = mapfGridToWorld(spot.grid, gridSize);
+			const intensity = Math.min(1, spot.pass_count / Math.max(2, mapf.agent_count));
+			const height = 0.4 + intensity * 2.2;
+			const pillar = new THREE.Mesh(
+				new THREE.BoxGeometry(CELL_W * 0.7, height, DEPTH_GAP * 0.7),
+				new THREE.MeshStandardMaterial({
+					color: 0xff4d4d,
+					emissive: 0xff2222,
+					emissiveIntensity: intensity,
+					transparent: true,
+					opacity: 0.35 + intensity * 0.4,
+				})
+			);
+			pillar.position.set(x, height / 2, z);
+			pillar.name = `mapf-hotspot-${spot.grid.join('-')}`;
+			this.mapfGroup.add(pillar);
 		}
 	}
 

@@ -1,0 +1,253 @@
+"""数字孪生硬件接入适配层：标准命令接口 + simulator 适配器。
+
+设计目的（用户原话）："就算没有硬件也要做出来，在数字孪生平台上做成模型用来测试，
+这样真正接入的时候会好做。" 因此这里定义稳定的接口契约，默认实现是仿真适配器，
+真实硬件到位时只需替换 adapter，不改上层孪生页与调用方。
+
+三类适配器：
+1. AgvDispatchAdapter —— AGV 调度命令（assign/move/status/cancel）
+2. DeviceSignalAdapter —— 设备实时信号（复用 OPC UA 只读通道，标注真实/仿真）
+3. VisionAdapter —— 视觉识别（image→识别结果，样例验证，标注非现场摄像头）
+
+边界：所有默认适配器都在返回里写 source=simulation / sample，绝不冒充真实硬件。
+不写任何 WMS 业务表，不发真实硬件控制命令（send_command 在 simulator 下只回显不执行）。
+"""
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from abc import ABC, abstractmethod
+from typing import Any
+
+from ..tools.wms_backend_tools import wms_base_var, wms_token_var
+
+
+# ---------------------------------------------------------------------------
+# 1. AGV 调度适配层
+# ---------------------------------------------------------------------------
+class AgvDispatchAdapter(ABC):
+    """AGV 调度标准接口。真实 AGV 厂商实现此接口即可替换 simulator。"""
+
+    kind = "base"
+
+    @abstractmethod
+    def assign(self, agv_id: str, target: str, task_no: str) -> dict[str, Any]:
+        ...
+
+    @abstractmethod
+    def status(self, agv_id: str = "") -> dict[str, Any]:
+        ...
+
+    @abstractmethod
+    def cancel(self, task_no: str) -> dict[str, Any]:
+        ...
+
+
+class SimulatedAgvAdapter(AgvDispatchAdapter):
+    """仿真 AGV 适配器：只登记命令与回显状态，不接任何硬件。"""
+
+    kind = "simulation"
+
+    def __init__(self) -> None:
+        self._tasks: dict[str, dict[str, Any]] = {}
+        self._agvs: dict[str, dict[str, Any]] = {}
+
+    def assign(self, agv_id: str, target: str, task_no: str) -> dict[str, Any]:
+        record = {
+            "task_no": task_no,
+            "agv_id": agv_id,
+            "target": target,
+            "status": "assigned",
+            "assigned_at": round(time.time(), 3),
+        }
+        self._tasks[task_no] = record
+        self._agvs[agv_id] = {"agv_id": agv_id, "state": "前往目标", "task_no": task_no, "target": target}
+        return {"ok": True, "source": self.kind, "command": "assign", **record,
+                "note": "仿真调度，未向真实 AGV 下发任何命令"}
+
+    def status(self, agv_id: str = "") -> dict[str, Any]:
+        rows = [dict(v) for k, v in self._agvs.items() if not agv_id or k == agv_id]
+        return {"ok": True, "source": self.kind, "agvs": rows, "count": len(rows),
+                "note": "仿真 AGV 状态，非真实遥测"}
+
+    def cancel(self, task_no: str) -> dict[str, Any]:
+        task = self._tasks.pop(task_no, None)
+        if not task:
+            return {"ok": False, "source": self.kind, "error": "仿真任务不存在"}
+        for agv in self._agvs.values():
+            if agv.get("task_no") == task_no:
+                agv.update(state="待命", task_no="", target="")
+        return {"ok": True, "source": self.kind, "command": "cancel", "task_no": task_no,
+                "note": "仅取消仿真任务，未向真实 AGV 下发命令"}
+
+
+class HttpAgvAdapter(AgvDispatchAdapter):
+    """真实 AGV HTTP 协议适配器骨架：拿到厂商接口后填入 path 即可切换。
+
+    默认不启用；仅当 base_url 与命令路径配置齐全时才发真实 HTTP 命令。
+    """
+
+    kind = "real_http"
+
+    def __init__(self, base_url: str, paths: dict[str, str] | None = None, token: str = "") -> None:
+        if not base_url:
+            raise ValueError("真实 AGV 适配器需要 base_url")
+        self.base_url = base_url.rstrip("/")
+        self.paths = paths or {
+            "assign": "/agv/assign",
+            "status": "/agv/status",
+            "cancel": "/agv/cancel",
+        }
+        self.token = token
+
+    def _post(self, command: str, body: dict[str, Any]) -> dict[str, Any]:
+        path = self.paths.get(command)
+        if not path:
+            return {"ok": False, "source": self.kind, "error": f"未配置 {command} 命令路径"}
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=json.dumps(body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, ValueError) as exc:
+            return {"ok": False, "source": self.kind, "error": f"AGV 接口调用失败: {exc}"}
+        return {"ok": True, "source": self.kind, "command": command, "data": payload}
+
+    def assign(self, agv_id: str, target: str, task_no: str) -> dict[str, Any]:
+        return self._post("assign", {"agvId": agv_id, "target": target, "taskNo": task_no})
+
+    def status(self, agv_id: str = "") -> dict[str, Any]:
+        return self._post("status", {"agvId": agv_id})
+
+    def cancel(self, task_no: str) -> dict[str, Any]:
+        return self._post("cancel", {"taskNo": task_no})
+
+
+# ---------------------------------------------------------------------------
+# 2. 设备信号适配层（复用现有 OPC UA 只读通道）
+# ---------------------------------------------------------------------------
+class DeviceSignalAdapter(ABC):
+    """设备实时信号标准接口。真实/仿真由 OPC UA 后台地址决定。"""
+
+    @abstractmethod
+    def read_status(self, node_ids: list[str] | None = None) -> dict[str, Any]:
+        ...
+
+
+class OpcUaSignalAdapter(DeviceSignalAdapter):
+    """复用 Admin.NET 后台 OPC UA 只读接口；数据来源由后台返回的连接决定。"""
+
+    def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        base = wms_base_var.get().rstrip("/")
+        token = wms_token_var.get().strip()
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(
+            f"{base}{path}",
+            data=json.dumps(body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"OPC UA 后台调用失败: {exc}"}
+        if str(payload.get("code")) != "200":
+            return {"ok": False, "error": f"后台业务错误: {payload.get('message') or payload.get('code')}"}
+        return {"ok": True, "data": payload.get("result")}
+
+    def read_status(self, node_ids: list[str] | None = None) -> dict[str, Any]:
+        probe = self._post("/api/opcUa/testConnection", {})
+        result = probe.get("data") or {}
+        connected = bool(result.get("connected")) if isinstance(result, dict) else False
+        # 端点含 localhost/127.0.0.1/simulation 视为仿真服务器，明确标注
+        endpoint = str(result.get("endpoint") or result.get("serverUrl") or "") if isinstance(result, dict) else ""
+        is_sim = any(k in endpoint.lower() for k in ("localhost", "127.0.0.1", "simulation", "53530"))
+        source = "unconnected" if not connected else ("simulation" if is_sim else "real")
+        payload: dict[str, Any] = {
+            "ok": True,
+            "source": source,
+            "connected": connected,
+            "endpoint": endpoint,
+            "note": {
+                "unconnected": "后台未接 OPC UA 服务器，无设备实时信号",
+                "simulation": "后台连接的是仿真/本地 OPC UA 服务器，非真实设备信号",
+                "real": "后台连接真实 OPC UA 服务器；节点语义仍需现场标定",
+            }[source],
+        }
+        if connected and node_ids:
+            read = self._post("/api/opcUa/read", {"nodeIds": node_ids[:200]})
+            payload["nodes"] = read.get("data") if read.get("ok") else []
+            payload["read_ok"] = read.get("ok")
+        return payload
+
+
+# ---------------------------------------------------------------------------
+# 3. 视觉识别适配层（样例验证，非现场摄像头）
+# ---------------------------------------------------------------------------
+class VisionAdapter(ABC):
+    """视觉识别标准接口：图片 → 识别结果。真实摄像头到位只换实现。"""
+
+    @abstractmethod
+    def recognize(self, image_path: str, scene: str) -> dict[str, Any]:
+        ...
+
+
+class SampleVisionAdapter(VisionAdapter):
+    """样例视觉适配器：用 OCR/规则对图片做链路验证，明确标注非现场摄像头。
+
+    scene: picking（拣选）/ palletizing（码垛）/ inventory（盘点）
+    当前只验证"图片→结构化结果→业务字段"链路能跑通，不承诺现场识别率。
+    """
+
+    VALID_SCENES = ("picking", "palletizing", "inventory")
+
+    def recognize(self, image_path: str, scene: str) -> dict[str, Any]:
+        if scene not in self.VALID_SCENES:
+            return {"ok": False, "error": f"未知视觉场景: {scene}"}
+        from ..ocr.engine import image_to_text, ocr_available
+
+        base: dict[str, Any] = {
+            "ok": True,
+            "source": "sample",
+            "scene": scene,
+            "image_path": image_path,
+            "note": "样例验证：非现场摄像头，不代表真实场景识别准确率",
+        }
+        if not ocr_available():
+            base.update(recognized=False, reason="OCR 引擎不可用，未做识别；链路已验证到接口层")
+            return base
+        extracted = image_to_text(image_path)
+        base.update(
+            recognized=bool(extracted.get("ok")),
+            ocr=extracted,
+            scene_fields=self._scene_fields(scene, extracted),
+        )
+        return base
+
+    @staticmethod
+    def _scene_fields(scene: str, extracted: dict[str, Any]) -> dict[str, Any]:
+        text = str(extracted.get("text") or "")
+        fields: dict[str, Any] = {"raw_text_length": len(text)}
+        if scene == "picking":
+            # 拣选场景关注库位码/物料码/数量；用简单规则抽取，样例口径
+            import re
+
+            fields["location_codes"] = re.findall(r"\b\d-\d-\d-\d\b", text)[:10]
+            fields["quantity_tokens"] = re.findall(r"\b\d{1,4}\b", text)[:10]
+        elif scene == "palletizing":
+            fields["layer_keywords"] = [w for w in ("层", "托", "码垛", "料箱") if w in text]
+        else:
+            fields["count_keywords"] = [w for w in ("盘点", "实盘", "数量", "差异") if w in text]
+        return fields

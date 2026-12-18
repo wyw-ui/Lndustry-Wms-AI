@@ -209,6 +209,16 @@ const aiApi = {
 
 	simulationResult: (runId: string) => aiHttp.get<any>(`/simulation/result/${runId}`),
 
+	// 数字孪生扩展能力（软件仿真模型，结果带 data_source 标注，不写入 WMS）
+	twinMapf: (payload: { warehouse_code?: string; agv_count?: number; algorithm?: string }) =>
+		aiHttp.post<any>('/twin/mapf', payload),
+	twinJobasrp: (payload: { warehouse_code?: string; max_batch_size?: number; switch_cost?: number; improve_iterations?: number }) =>
+		aiHttp.post<any>('/twin/jobasrp', payload),
+	twinAgv: (payload: { command: string; agv_id?: string; target?: string; task_no?: string }) =>
+		aiHttp.post<any>('/twin/agv', payload),
+	twinDeviceSignals: (nodeIds?: string) => aiHttp.get<any>('/twin/device-signals', { params: nodeIds ? { node_ids: nodeIds } : {} }),
+	twinVision: (payload: { image_path: string; scene: string }) => aiHttp.post<any>('/twin/vision', payload),
+
 	path: {
 		executionTrace: (id: number) => bindPath(AI_ENDPOINTS['suggestions.trace.create'].path, { suggestion_id: id }),
 		executionTraceRead: (id: number) => bindPath(AI_ENDPOINTS['suggestions.trace.get'].path, { suggestion_id: id }),
