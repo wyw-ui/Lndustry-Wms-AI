@@ -203,6 +203,10 @@ const aiApi = {
 		warehouse_code?: string; seed?: number; baseline?: Record<string, any>; candidate?: Record<string, any>;
 	}) => aiHttp.post<any>('/simulation/compare', payload),
 
+	simulationHistory: () => aiHttp.get<{ items: Array<{ run_id: string; kind: string; scenario: any }>; count: number }>('/simulation/history'),
+
+	simulationResult: (runId: string) => aiHttp.get<any>(`/simulation/result/${runId}`),
+
 	path: {
 		executionTrace: (id: number) => bindPath(AI_ENDPOINTS['suggestions.trace.create'].path, { suggestion_id: id }),
 		executionTraceRead: (id: number) => bindPath(AI_ENDPOINTS['suggestions.trace.get'].path, { suggestion_id: id }),

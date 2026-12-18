@@ -16,8 +16,11 @@ from app.simulation.api_models import (
 )
 
 
-def _fake_request(adapter: object) -> SimpleNamespace:
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(adapter=adapter)))
+def _fake_request(adapter: object, history=None) -> SimpleNamespace:
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        adapter=adapter,
+        simulation_history=history,
+    )))
 
 
 def _adapter() -> object:
@@ -59,8 +62,22 @@ def test_scenarios_endpoint_lists_strategies():
 
 
 def test_run_endpoint_uses_adapter_snapshot():
+    from app.main import simulation_history, simulation_result
+    from app.simulation.history import SimulationHistory
+
     payload = SimulationRunRequest(warehouse_code="ck1", wave_strategy="SKU", routing_strategy="RETURN")
-    data = asyncio.run(simulation_run(payload, _fake_request(_adapter())))
+    history = SimulationHistory()
+    data = asyncio.run(simulation_run(payload, _fake_request(_adapter(), history)))
+    assert data.get("run_id")  # 结果带回放 id
+
+    # 用 run_id 能取回同一份结果
+    replay = asyncio.run(simulation_result(data["run_id"], _fake_request(_adapter(), history)))
+    assert replay["payload"]["scenario"]["wave_strategy"] == "SKU"
+
+    # history 列表可见
+    listed = asyncio.run(simulation_history(_fake_request(_adapter(), history)))
+    assert listed["count"] == 1
+    assert listed["items"][0]["run_id"] == data["run_id"]
     assert data["data_source"]["orders"] == "real_snapshot"
     assert data["input_summary"]["real_order_count"] == 4
     assert data["scenario"]["wave_strategy"] == "SKU"

@@ -44,10 +44,19 @@
 						<button class="sim-panel__run" type="button" :disabled="running" @click="run">
 							{{ running ? '仿真中…' : '▶ 运行仿真' }}
 						</button>
-						<button class="sim-panel__compare" type="button" :disabled="running" @click="runCompare">
-							⇄ 策略对比（当前 vs 基线）
-						</button>
-					</aside>
+					<button class="sim-panel__compare" type="button" :disabled="running" @click="runCompare">
+						⇄ 策略对比（当前 vs 基线）
+					</button>
+
+					<div class="sim-panel__section-title sim-panel__section-title--sub">历史回放</div>
+					<select v-model="selectedRunId" class="sim-panel__select" @change="replay">
+						<option value="">选择历史仿真…</option>
+						<option v-for="h in history" :key="h.run_id" :value="h.run_id">
+							{{ h.run_id }} · {{ h.kind === 'compare' ? '策略对比' : '单场景' }}
+						</option>
+					</select>
+					<div class="sim-panel__hint">{{ history.length ? '进程内记录，重启服务后清空' : '暂无历史，运行一次仿真后自动生成' }}</div>
+				</aside>
 
 					<!-- 右侧：结果 -->
 					<section class="sim-panel__result">
@@ -142,13 +151,17 @@ const running = ref(false);
 const result = ref<any>(null);
 const comparison = ref<any>(null);
 const error = ref('');
+const history = ref<Array<{ run_id: string; kind: string; scenario: any }>>([]);
+const selectedRunId = ref('');
 
 watch(() => props.visible, (v) => {
 	if (v) {
 		result.value = null;
 		comparison.value = null;
 		error.value = '';
+		selectedRunId.value = '';
 		void loadScenarios();
+		void loadHistory();
 	}
 });
 
@@ -160,6 +173,36 @@ async function loadScenarios(): Promise<void> {
 		if (data?.routing_strategies?.length) routingStrategies.value = data.routing_strategies;
 	} catch {
 		// 端点不可用时用内置策略清单，不影响面板可用性
+	}
+}
+
+async function loadHistory(): Promise<void> {
+	try {
+		const res: any = await aiApi.simulationHistory();
+		const data = res?.data ?? res;
+		history.value = data?.items ?? [];
+	} catch {
+		history.value = [];
+	}
+}
+
+async function replay(): Promise<void> {
+	const id = selectedRunId.value;
+	if (!id) return;
+	error.value = '';
+	try {
+		const res: any = await aiApi.simulationResult(id);
+		const record = res?.data ?? res;
+		const payload = record.payload ?? record;
+		if (record.kind === 'compare' || payload.comparison) {
+			comparison.value = payload.comparison;
+			result.value = payload.candidate;
+		} else {
+			comparison.value = null;
+			result.value = payload;
+		}
+	} catch (e: any) {
+		error.value = `回放失败：${e?.response?.data?.detail || e?.message || e}`;
 	}
 }
 
@@ -188,12 +231,16 @@ async function run(): Promise<void> {
 		error.value = `仿真失败：${e?.response?.data?.detail || e?.message || e}`;
 	} finally {
 		running.value = false;
+		void loadHistory();
+		const runId = (result.value as any)?.run_id;
+		if (runId) selectedRunId.value = runId;
 	}
 }
 
 async function runCompare(): Promise<void> {
 	running.value = true;
 	error.value = '';
+	let newRunId = '';
 	try {
 		const res: any = await aiApi.simulationCompare({
 			warehouse_code: props.warehouseCode || '',
@@ -207,10 +254,13 @@ async function runCompare(): Promise<void> {
 		const data = res?.data ?? res;
 		comparison.value = data.comparison;
 		result.value = data.candidate;
+		newRunId = data?.run_id || '';
 	} catch (e: any) {
 		error.value = `对比失败：${e?.response?.data?.detail || e?.message || e}`;
 	} finally {
 		running.value = false;
+		void loadHistory();
+		if (newRunId) selectedRunId.value = newRunId;
 	}
 }
 

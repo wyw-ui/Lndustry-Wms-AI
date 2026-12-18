@@ -28,8 +28,11 @@ from .audit.identity import identity_hash as _suggestion_identity_hash
 from .audit.state import AuditConflict, AuditNotFound
 from .audit.staleness import StalenessSweeper, SweepConfig
 from .audit.store import AuditStore
+from .analytics.roi import compute_roi
+from .ocr.engine import ocr_available, reconcile_documents
 from .config import get_settings, load_adapter
 from .simulation.api_models import SimulationCompareRequest, SimulationRunRequest
+from .simulation.history import SimulationHistory
 from .simulation.engine import (
     ROUTING_STRATEGIES,
     WAVE_STRATEGIES,
@@ -41,6 +44,7 @@ from .tools import entity_tools
 from .tools.entity_tools import register_entity_tools
 from .tools.intelligence_tools import register_intelligence_tools
 from .tools.inventory_tools import build_inventory_tools
+from .tools.opcua_tools import register_opcua_tools
 from .tools.registry import WRITE_TOOL_STUBS
 from .tools import wms_backend_tools
 
@@ -100,11 +104,13 @@ async def lifespan(app: FastAPI):
     registry = register_entity_tools(registry, adapter.connection_kwargs)
 
     registry = wms_backend_tools.register_wms_backend_tools(registry)
+    registry = register_opcua_tools(registry)
 
 
     client = create_llm_client(settings)
     app.state.settings = settings
     app.state.adapter = adapter
+    app.state.simulation_history = SimulationHistory()
     app.state.registry = registry
     app.state.client = client
     app.state.orchestrator = Orchestrator(client, registry, settings.agent_mode)
@@ -1131,7 +1137,7 @@ async def simulation_run(payload: SimulationRunRequest, http_request: Request) -
     if adapter is None:
         raise HTTPException(status_code=503, detail="数据库适配器未就绪")
     snapshot = await asyncio.to_thread(_load_simulation_snapshot, adapter, payload.warehouse_code)
-    return await asyncio.to_thread(
+    result = await asyncio.to_thread(
         run_simulation,
         orders=snapshot["orders"],
         locations=snapshot["locations"],
@@ -1146,6 +1152,11 @@ async def simulation_run(payload: SimulationRunRequest, http_request: Request) -
         device_limit=payload.device_limit,
         seed=payload.seed,
     )
+    history: SimulationHistory | None = getattr(http_request.app.state, "simulation_history", None)
+    if history is not None:
+        run_id = history.save("run", result, result.get("scenario", {}))
+        result = {**result, "run_id": run_id}
+    return result
 
 
 @app.post("/simulation/compare")
@@ -1183,9 +1194,105 @@ async def simulation_compare(payload: SimulationCompareRequest, http_request: Re
         breakdown_duration_minutes=payload.candidate.breakdown_duration_minutes,
         device_limit=payload.candidate.device_limit,
     )
-    return {
+    result = {
         "meta": algorithm_meta(comparison="simpy_scenarios"),
         "baseline": baseline,
         "candidate": candidate,
         "comparison": compare_scenarios(baseline, candidate),
     }
+    history: SimulationHistory | None = getattr(http_request.app.state, "simulation_history", None)
+    if history is not None:
+        scenario = {
+            "baseline": baseline.get("scenario", {}),
+            "candidate": candidate.get("scenario", {}),
+        }
+        run_id = history.save("compare", result, scenario)
+        result = {**result, "run_id": run_id}
+    return result
+
+
+@app.get("/simulation/history")
+async def simulation_history(http_request: Request) -> dict[str, Any]:
+    """列出可回放的仿真记录（进程内，重启清空）。"""
+    history: SimulationHistory | None = getattr(http_request.app.state, "simulation_history", None)
+    if history is None:
+        raise HTTPException(status_code=503, detail="仿真历史未就绪")
+    items = history.list()
+    return {"items": items, "count": len(items), "note": "进程内存储，重启后清空；长期留档需另行导出"}
+
+
+@app.get("/simulation/result/{run_id}")
+async def simulation_result(run_id: str, http_request: Request) -> dict[str, Any]:
+    """按 run_id 回放一次仿真（单场景或对比）的完整结果。"""
+    history: SimulationHistory | None = getattr(http_request.app.state, "simulation_history", None)
+    if history is None:
+        raise HTTPException(status_code=503, detail="仿真历史未就绪")
+    record = history.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="仿真记录不存在或已被清理")
+    return record
+
+
+# ============================================================================
+# 单据 OCR 核对（三单交叉校验 + 差异拦截审批，不自动写 WMS 业务表）
+# ============================================================================
+class OcrDocumentInput(BaseModel):
+    text: str = Field("", description="已识别的单据文本；与 image_path 二选一")
+    image_path: str = Field("", description="单据图片路径；需安装 RapidOCR")
+
+
+class OcrReconcileRequest(BaseModel):
+    receipt: OcrDocumentInput = Field(default_factory=OcrDocumentInput, description="收货单")
+    shipment: OcrDocumentInput = Field(default_factory=OcrDocumentInput, description="发货单")
+    invoice: OcrDocumentInput = Field(default_factory=OcrDocumentInput, description="发票")
+    amount_tolerance_pct: float = Field(1.0, ge=0, le=100, description="金额差异容忍百分比")
+    create_suggestion: bool = Field(False, description="是否把 blocking 差异写入审计建议供人工审批")
+
+
+@app.get("/ocr/status")
+async def ocr_status() -> dict[str, Any]:
+    available = ocr_available()
+    return {
+        "engine": "RapidOCR" if available else "未安装",
+        "available": available,
+        "install_hint": "" if available else "pip install rapidocr onnxruntime",
+        "note": "未安装时仍可用 text 字段传入已识别文本做三单校验",
+    }
+
+
+@app.post("/ocr/reconcile")
+async def ocr_reconcile(payload: OcrReconcileRequest, http_request: Request) -> dict[str, Any]:
+    result = await asyncio.to_thread(
+        reconcile_documents,
+        payload.receipt.model_dump(),
+        payload.shipment.model_dump(),
+        payload.invoice.model_dump(),
+        payload.amount_tolerance_pct,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "核对失败"))
+
+    created = None
+    if payload.create_suggestion and result["summary"]["blocking_count"] > 0:
+        store = getattr(http_request.app.state, "store", None)
+        if store is None:
+            raise HTTPException(status_code=503, detail="审计库未就绪，无法登记差异")
+        created = await asyncio.to_thread(
+            store.create,
+            "ocr_three_way_mismatch",
+            getattr(http_request.app.state.adapter.config, "name", "admin_net_wms"),
+            getattr(http_request.app.state.settings, "agent_mode", "native"),
+            getattr(http_request.app.state, "execution_mode", None) or "audit_only",
+            {"amount_tolerance_pct": payload.amount_tolerance_pct},
+            result,
+        )
+    return {**result, "suggestion": created}
+
+
+@app.get("/analytics/roi")
+async def analytics_roi(http_request: Request) -> dict[str, Any]:
+    """ROI 指标看板：基于真实审计数据；无执行前后基线时收益类指标明确为空。"""
+    store = getattr(http_request.app.state, "store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="审计库未就绪")
+    return await asyncio.to_thread(compute_roi, store)
