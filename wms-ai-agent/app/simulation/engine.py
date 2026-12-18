@@ -262,7 +262,11 @@ def run_simulation(
 
     env = simpy.Environment()
     machines = simpy.Resource(env, capacity=effective_capacity)
-    agv_resource = simpy.Resource(env, capacity=agv_count) if agv_count else None
+    # 用 Store 管理具体 AGV 编号，保证同一编号不会被两个任务同时占用
+    agv_store = simpy.Store(env, capacity=agv_count) if agv_count else None
+    if agv_store is not None:
+        for index in range(agv_count):
+            agv_store.put(f"AGV-{index + 1}")
     device_busy = {item.code: False for item in active_devices}
     down_devices: set[str] = {breakdown_target} if breakdown_target else set()
     timeline: list[dict[str, Any]] = []
@@ -295,28 +299,31 @@ def run_simulation(
                     f"停留 {len(spec['pick_codes'])} 个库位"
                 ),
             })
-            stacker_minutes = spec["duration_minutes"] * (0.6 if agv_resource else 1.0)
+            stacker_minutes = spec["duration_minutes"] * (0.6 if agv_store else 1.0)
             yield env.timeout(stacker_minutes)
+            stacker_finish = env.now
             device_busy[selected] = False
             agv_wait = 0.0
-            if agv_resource is not None:
+            agv_id = ""
+            if agv_store is not None:
                 arrive_agv = env.now
-                with agv_resource.request() as agv_request:
-                    yield agv_request
-                    agv_wait = env.now - arrive_agv
-                    timeline.append({
-                        "minute": round(env.now, 2),
-                        "event": "AGV搬运开始",
-                        "object": spec["wave_no"],
-                        "detail": f"虚拟 AGV 排队 {round(agv_wait, 2)} 分钟",
-                    })
-                    yield env.timeout(spec["duration_minutes"] * 0.4)
-                    timeline.append({
-                        "minute": round(env.now, 2),
-                        "event": "AGV搬运完成",
-                        "object": spec["wave_no"],
-                        "detail": "虚拟 AGV 释放，搬运完成",
-                    })
+                agv_id = yield agv_store.get()
+                agv_id = str(agv_id)
+                agv_wait = env.now - arrive_agv
+                timeline.append({
+                    "minute": round(env.now, 2),
+                    "event": "AGV搬运开始",
+                    "object": spec["wave_no"],
+                    "detail": f"{agv_id} 排队 {round(agv_wait, 2)} 分钟",
+                })
+                yield env.timeout(spec["duration_minutes"] * 0.4)
+                yield agv_store.put(agv_id)
+                timeline.append({
+                    "minute": round(env.now, 2),
+                    "event": "AGV搬运完成",
+                    "object": spec["wave_no"],
+                    "detail": f"{agv_id} 释放，搬运完成",
+                })
             finish = env.now
             timeline.append({
                 "minute": round(finish, 2),
@@ -327,12 +334,16 @@ def run_simulation(
             task_stats.append({
                 "wave_no": spec["wave_no"],
                 "device_code": selected,
+                "agv_id": agv_id,
                 "arrive": arrive,
                 "start": start,
+                "stacker_finish": stacker_finish,
                 "finish": finish,
                 "wait": start - arrive,
                 "agv_wait": agv_wait,
                 "duration": spec["duration_minutes"],
+                "order_numbers": list(spec["order_numbers"]),
+                "pick_codes": list(spec["pick_codes"]),
             })
 
     def breakdown() -> Any:
@@ -436,6 +447,24 @@ def run_simulation(
             for spec in task_specs
         ],
         "timeline": timeline,
+        # 调度明细：供独立数字孪生页按时间轴回放每个波次占用的设备/AGV与库位路径
+        "schedule": [
+            {
+                "wave_no": stats["wave_no"],
+                "order_numbers": stats["order_numbers"],
+                "device_code": stats["device_code"],
+                "agv_id": stats["agv_id"],
+                "arrive_minute": round(stats["arrive"], 2),
+                "start_minute": round(stats["start"], 2),
+                "stacker_finish_minute": round(stats["stacker_finish"], 2),
+                "finish_minute": round(stats["finish"], 2),
+                "wait_stacker_minutes": round(stats["wait"], 2),
+                "wait_agv_minutes": round(stats["agv_wait"], 2),
+                "duration_minutes": round(stats["duration"], 2),
+                "pick_codes": stats["pick_codes"],
+            }
+            for stats in sorted(task_stats, key=lambda item: item["start"])
+        ],
     }
 
 

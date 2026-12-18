@@ -158,6 +158,23 @@ def test_virtual_agv_count_changes_transport_queueing():
     assert run_simulation(**common)["metrics"]["total_agv_wait_minutes"] == 0
 
 
+def test_schedule_exposes_device_and_agv_assignments_for_twin_replay():
+    orders = [_order(str(i + 1), [f"L{i + 1}"]) for i in range(6)]
+    result = run_simulation(
+        orders=orders, locations=_locations(), devices=_devices(count=6), virtual_agv_count=2
+    )
+    schedule = result["schedule"]
+    assert len(schedule) == result["metrics"]["task_count"]
+    assert all(item["device_code"] for item in schedule)
+    assert all(item["pick_codes"] for item in schedule)
+    agv_ids = {item["agv_id"] for item in schedule if item["agv_id"]}
+    assert agv_ids and agv_ids <= {"AGV-1", "AGV-2"}
+    assert all(
+        item["arrive_minute"] <= item["start_minute"] <= item["stacker_finish_minute"] <= item["finish_minute"]
+        for item in schedule
+    )
+
+
 def test_compare_reports_counterfactual_delta():
     orders = [_order(str(i + 1), [f"L{i + 1}"]) for i in range(6)]
     baseline = run_simulation(orders=orders, locations=_locations(), devices=_devices(), routing_strategy="NEAREST")

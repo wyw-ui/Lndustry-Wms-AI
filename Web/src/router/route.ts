@@ -139,6 +139,26 @@ export const staticRoutes: Array<RouteRecordRaw> = [
 		},
 	},
 	{
+		// 数字孪生调度台：用 Layout 包裹，显示在系统框架内；真实布局 + 软件仿真调度回放，不写入 WMS。
+		path: '/wms/digitalTwin',
+		component: () => import('/@/layout/index.vue'),
+		meta: {
+			title: '数字孪生调度台',
+			isHide: true,
+		},
+		children: [
+			{
+				path: '',
+				name: 'wmsDigitalTwin',
+				component: () => import('/@/views/wms/workbench/digitalTwin/index.vue'),
+				meta: {
+					title: '数字孪生调度台',
+					icon: 'ele-Monitor',
+				},
+			},
+		],
+	},
+	{
 		// AI Copilot：用 Layout 包裹，进入后显示在系统框架内（顶栏 + 侧边栏），不再全屏独占。
 		// 子路由保留 name='wmsAiCopilot'，顶栏机器人入口 router.push({name}) 照常可用。
 		path: '/wms/aiCopilot',

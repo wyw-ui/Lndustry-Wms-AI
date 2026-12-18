@@ -7,6 +7,7 @@
 				<WmsRefSelect v-model="warehouseId" :api="wmsWarehouseApi" placeholder="全部仓库" width="220px" />
 				<el-button type="primary" icon="ele-Refresh" @click="reload" v-auth="'wmsWorkbench:page'">刷新</el-button>
 				<el-button type="success" plain icon="ele-DataLine" @click="go('/wms/workbench/rack3d')">立体库 3D 演示</el-button>
+				<el-button type="warning" plain icon="ele-Monitor" @click="go('/wms/digitalTwin')">数字孪生调度台</el-button>
 			</div>
 		</el-card>
 

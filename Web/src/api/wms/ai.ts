@@ -195,8 +195,10 @@ const aiApi = {
 
 	simulationRun: (payload: {
 		warehouse_code?: string; wave_strategy?: string; routing_strategy?: string;
-		order_multiplier?: number; breakdown_at_minute?: number; breakdown_duration_minutes?: number;
-		device_limit?: number; seed?: number;
+		order_multiplier?: number; breakdown_device?: string; breakdown_at_minute?: number;
+		breakdown_duration_minutes?: number; device_limit?: number; seed?: number;
+		meters_per_grid?: number; walk_speed_m_per_min?: number; pick_minutes_per_stop?: number;
+		virtual_agv_count?: number;
 	}) => aiHttp.post<any>('/simulation/run', payload),
 
 	simulationCompare: (payload: {
