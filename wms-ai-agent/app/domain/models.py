@@ -95,7 +95,9 @@ class OutboundOrderLine(BaseModel):
     category_id: int | None = None
     quantity: Decimal = Decimal("0")
     location_code: str | None = None
-    
+    # 库位来源：pick_task_detail=拣货任务明细，container_content=真实库存占用，unavailable=无真实库位
+    location_source: str | None = None
+
     volume_cm3: Decimal = Decimal("0")
     weight_kg: Decimal = Decimal("0")
 

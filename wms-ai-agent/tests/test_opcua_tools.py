@@ -66,6 +66,37 @@ def test_device_status_reads_nodes_when_provided(monkeypatch):
     assert result["data"][0]["value"] == "RUNNING"  # 逐字来自接口
 
 
+def test_device_status_auto_discovers_nodes_when_connected(monkeypatch):
+    import app.tools.opcua_tools as mod
+
+    calls: list[str] = []
+
+    def fake_post(path: str, body: dict):
+        calls.append(path)
+        if path == "/api/opcUa/testConnection":
+            return {"ok": True, "data": {"connected": True}}
+        if path == "/api/opcUa/browse":
+            node = body["nodeId"]
+            if node == "i=85":
+                return {"ok": True, "data": [{"nodeId": "ns=2;s=WMS", "browseName": "WMS", "nodeClass": "Object"}]}
+            if node == "ns=2;s=WMS":
+                return {"ok": True, "data": [{"nodeId": "ns=2;s=Stacker01", "browseName": "Stacker01", "nodeClass": "Object"}]}
+            return {"ok": True, "data": [{"nodeId": "ns=2;s=Stacker01.State", "browseName": "State", "nodeClass": "Variable"}]}
+        if path == "/api/opcUa/read":
+            assert body["nodeIds"] == ["ns=2;s=Stacker01.State"]
+            return {"ok": True, "data": [{"nodeId": "ns=2;s=Stacker01.State", "value": "1", "isGood": True}]}
+        return {"ok": False, "error": "unexpected path"}
+
+    monkeypatch.setattr(mod, "_post", fake_post)
+    registry = register_opcua_tools(_registry())
+    result = asyncio.run(registry.call("opcua_device_status", {}))  # type: ignore
+
+    assert result["ok"] is True
+    assert result["data"][0]["value"] == "1"
+    assert result["meta"]["auto_discovered_nodes"] == ["ns=2;s=Stacker01.State"]
+    assert "/api/opcUa/read" in calls
+
+
 def test_browse_nodes_passthrough(monkeypatch):
     import app.tools.opcua_tools as mod
 

@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .adapters.sql_adapter import SqlAdapter
-from .algorithms.params import algorithm_meta
+from .algorithms.params import algorithm_meta, load_algorithm_params
 from .agent.llm_client import create_llm_client
 from .agent.ollama_client import message_content
 from .agent.orchestrator import Orchestrator
@@ -28,6 +28,7 @@ from .audit.identity import identity_hash as _suggestion_identity_hash
 from .audit.state import AuditConflict, AuditNotFound
 from .audit.staleness import StalenessSweeper, SweepConfig
 from .audit.store import AuditStore
+from .analytics.baseline import BaselineStore
 from .analytics.roi import compute_roi
 from .ocr.engine import ocr_available, reconcile_documents
 from .config import get_settings, load_adapter
@@ -111,6 +112,13 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.adapter = adapter
     app.state.simulation_history = SimulationHistory()
+    try:
+        baseline_store = BaselineStore()
+        baseline_store.initialize()
+        app.state.baseline_store = baseline_store
+    except Exception as exc:  # noqa: BLE001
+        app.state.baseline_store = None
+        logger.warning("ROI 基线库初始化失败：%s", exc)
     app.state.registry = registry
     app.state.client = client
     app.state.orchestrator = Orchestrator(client, registry, settings.agent_mode)
@@ -1113,6 +1121,15 @@ async def rollback_suggestion(
 # 数字孪生仿真测试台（内部测试用途，不进入客户侧 AI Copilot 回答）
 # 复用真实快照：待处理出库单 / 库位 / 设备；SimPy 只做资源竞争排队。
 # ============================================================================
+def _simulation_calibration(payload: SimulationScenario) -> dict[str, float]:
+    """把请求中的现场标定参数透传给仿真引擎；0 表示沿用配置文件。"""
+    return {
+        "meters_per_grid": payload.meters_per_grid,
+        "walk_speed_m_per_min": payload.walk_speed_m_per_min,
+        "pick_minutes_per_stop": payload.pick_minutes_per_stop,
+    }
+
+
 def _load_simulation_snapshot(adapter: Any, warehouse_code: str) -> dict[str, Any]:
     return {
         "orders": adapter.pending_outbound_orders(warehouse_code=warehouse_code or None, limit=200),
@@ -1128,6 +1145,10 @@ async def simulation_scenarios() -> dict[str, Any]:
         "routing_strategies": list(ROUTING_STRATEGIES),
         "engine": "simpy",
         "purpose": "内部仿真测试台：对真实快照做离散事件推演，结果不写入 WMS",
+        "calibration_defaults": {
+            key: float((load_algorithm_params().get("pick_path") or {}).get(key, 0) or 0)
+            for key in ("meters_per_grid", "walk_speed_m_per_min", "pick_minutes_per_stop")
+        },
     }
 
 
@@ -1151,6 +1172,8 @@ async def simulation_run(payload: SimulationRunRequest, http_request: Request) -
         breakdown_duration_minutes=payload.breakdown_duration_minutes,
         device_limit=payload.device_limit,
         seed=payload.seed,
+        calibration=_simulation_calibration(payload),
+        virtual_agv_count=payload.virtual_agv_count,
     )
     history: SimulationHistory | None = getattr(http_request.app.state, "simulation_history", None)
     if history is not None:
@@ -1182,6 +1205,8 @@ async def simulation_compare(payload: SimulationCompareRequest, http_request: Re
         breakdown_at_minute=payload.baseline.breakdown_at_minute,
         breakdown_duration_minutes=payload.baseline.breakdown_duration_minutes,
         device_limit=payload.baseline.device_limit,
+        calibration=_simulation_calibration(payload.baseline),
+        virtual_agv_count=payload.baseline.virtual_agv_count,
     )
     candidate = await asyncio.to_thread(
         run_simulation,
@@ -1193,6 +1218,8 @@ async def simulation_compare(payload: SimulationCompareRequest, http_request: Re
         breakdown_at_minute=payload.candidate.breakdown_at_minute,
         breakdown_duration_minutes=payload.candidate.breakdown_duration_minutes,
         device_limit=payload.candidate.device_limit,
+        calibration=_simulation_calibration(payload.candidate),
+        virtual_agv_count=payload.candidate.virtual_agv_count,
     )
     result = {
         "meta": algorithm_meta(comparison="simpy_scenarios"),
@@ -1295,4 +1322,42 @@ async def analytics_roi(http_request: Request) -> dict[str, Any]:
     store = getattr(http_request.app.state, "store", None)
     if store is None:
         raise HTTPException(status_code=503, detail="审计库未就绪")
-    return await asyncio.to_thread(compute_roi, store)
+    baseline_store = getattr(http_request.app.state, "baseline_store", None)
+    return await asyncio.to_thread(compute_roi, store, baseline_store)
+
+
+class BaselineInput(BaseModel):
+    metric: str = Field(..., description="pick_path_distance / wave_distance / slotting_turnover")
+    before_value: float = Field(..., gt=0, description="执行前基线，必须大于 0")
+    after_value: float = Field(..., ge=0, description="执行后实测值")
+    source: str = Field("real_execution", description="real_execution / simulation / manual")
+    unit: str = Field("", description="单位：米 / 分钟 / 次等")
+    biz_no: str = Field("", description="关联单号或仿真 run_id")
+    note: str = Field("", description="口径说明")
+
+
+@app.get("/analytics/roi/baselines")
+async def analytics_roi_baselines(http_request: Request) -> dict[str, Any]:
+    """列出执行前后成对基线；每条都标明 source，仿真数据不得冒充真实收益。"""
+    baseline_store = getattr(http_request.app.state, "baseline_store", None)
+    if baseline_store is None:
+        raise HTTPException(status_code=503, detail="ROI 基线库未就绪")
+    items = await asyncio.to_thread(baseline_store.list, 500)
+    return {"items": items, "count": len(items)}
+
+
+@app.post("/analytics/roi/baselines")
+async def analytics_roi_baseline_add(payload: BaselineInput, http_request: Request) -> dict[str, Any]:
+    """登记一条执行前后成对基线；真实执行请填 source=real_execution。"""
+    baseline_store = getattr(http_request.app.state, "baseline_store", None)
+    if baseline_store is None:
+        raise HTTPException(status_code=503, detail="ROI 基线库未就绪")
+    try:
+        record_id = await asyncio.to_thread(
+            baseline_store.add,
+            payload.metric, payload.before_value, payload.after_value,
+            payload.source, payload.unit, payload.biz_no, payload.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"id": record_id, "source": payload.source}

@@ -391,6 +391,20 @@ class SqlAdapter(WmsAdapter):
         }
         return sorted(codes)
 
+    def sku_stock_location(self, sku_id: int, warehouse_id: int | None = None) -> str | None:
+        """按物料+仓库取真实库存所在库位，只取有可用量且有坐标的记录。"""
+        if "sku_stock_locations" not in self.config.queries:
+            return None
+        rows = self._fetchall(
+            "sku_stock_locations",
+            {"sku_id": sku_id, "warehouse_id": warehouse_id, "limit": 5},
+        )
+        for row in rows:
+            code = _text(row.get("location__code")).strip()
+            if code and code != "0":
+                return code
+        return None
+
     def pending_outbound_orders(
         self, warehouse_code: str | None = None, limit: int = 200
     ) -> list[OutboundOrder]:
@@ -400,6 +414,8 @@ class SqlAdapter(WmsAdapter):
         )
         orders: dict[int, OutboundOrder] = {}
         seen_lines: dict[int, set[tuple[Any, ...]]] = {}
+        # 未成波订单没有拣货任务，库位从真实库存占用表补位；按物料+仓库缓存避免逐行查库。
+        stock_location_cache: dict[tuple[int, int | None], str | None] = {}
         for row in rows:
             order_id = int(row["outbound_order__id"])
             if order_id not in orders:
@@ -420,6 +436,15 @@ class SqlAdapter(WmsAdapter):
             location_code = _text(row.get("pick_task_detail__location_code")) or None
             if location_code in {"0", ""}:
                 location_code = None
+            location_source = "pick_task_detail" if location_code else None
+            if not location_code:
+                cache_key = (int(sku_id), orders[order_id].warehouse_id)
+                if cache_key not in stock_location_cache:
+                    stock_location_cache[cache_key] = self.sku_stock_location(
+                        int(sku_id), orders[order_id].warehouse_id
+                    )
+                location_code = stock_location_cache[cache_key]
+                location_source = "container_content" if location_code else "unavailable"
             key = (
                 int(sku_id),
                 str(row.get("outbound_order_detail__expect_qty")),
@@ -429,8 +454,7 @@ class SqlAdapter(WmsAdapter):
                 continue
             seen_lines[order_id].add(key)
             qty = _dec(row.get("outbound_order_detail__expect_qty"))
-            
-            
+
             length = _dec_or_none(row.get("sku__length"))
             width = _dec_or_none(row.get("sku__width"))
             height = _dec_or_none(row.get("sku__height"))
@@ -447,6 +471,7 @@ class SqlAdapter(WmsAdapter):
                     category_id=row.get("sku__category_id"),
                     quantity=qty,
                     location_code=location_code,
+                    location_source=location_source,
                     volume_cm3=volume,
                     weight_kg=weight,
                 )

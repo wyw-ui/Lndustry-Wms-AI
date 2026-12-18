@@ -35,11 +35,27 @@
 						<input v-model.number="cfg.device_limit" class="sim-panel__range" type="range" min="0" max="8" step="1" />
 						<div class="sim-panel__hint">0 = 用真实设备数；调小可测试拥堵</div>
 
+						<label class="sim-panel__label">虚拟 AGV：{{ cfg.virtual_agv_count || '不注入' }}</label>
+						<input v-model.number="cfg.virtual_agv_count" class="sim-panel__range" type="range" min="0" max="10" step="1" />
+						<div class="sim-panel__hint">真实设备库无 AGV；此处仅做软件仿真，不接真实硬件</div>
+
 						<label class="sim-panel__label">停机注入（分钟）</label>
 						<div class="sim-panel__row">
 							<input v-model.number="cfg.breakdown_at_minute" class="sim-panel__input" type="number" min="0" placeholder="时刻" />
 							<input v-model.number="cfg.breakdown_duration_minutes" class="sim-panel__input" type="number" min="0" placeholder="时长" />
 						</div>
+						<label class="sim-panel__label">停机设备编码</label>
+						<input v-model="cfg.breakdown_device" class="sim-panel__input" type="text" placeholder="如 STACKER-2，留空=首台" />
+						<div class="sim-panel__hint">按设备编码停机：该设备期间不分配新任务，其他设备照常作业</div>
+
+						<div class="sim-panel__section-title sim-panel__section-title--sub">现场标定（物理口径）</div>
+						<label class="sim-panel__label">每格米数：{{ cfg.meters_per_grid || '未标定' }}</label>
+						<input v-model.number="cfg.meters_per_grid" class="sim-panel__input" type="number" min="0" step="0.1" placeholder="0 = 相对值" />
+						<label class="sim-panel__label">行走速度（米/分钟）</label>
+						<input v-model.number="cfg.walk_speed_m_per_min" class="sim-panel__input" type="number" min="0" step="1" placeholder="0 = 用配置值" />
+						<label class="sim-panel__label">每点拣选（分钟）</label>
+						<input v-model.number="cfg.pick_minutes_per_stop" class="sim-panel__input" type="number" min="0" step="0.5" placeholder="0 = 用配置值" />
+						<div class="sim-panel__hint">填好格距后，米数与完工时间才对应现场物理口径；不写入配置文件，仅本次运行生效</div>
 
 						<button class="sim-panel__run" type="button" :disabled="running" @click="run">
 							{{ running ? '仿真中…' : '▶ 运行仿真' }}
@@ -74,6 +90,10 @@
 								<div class="sim-panel__metric"><i>{{ (result.metrics.device_utilization * 100).toFixed(1) }}%</i><span>设备利用率</span></div>
 								<div class="sim-panel__metric"><i>{{ result.metrics.device_capacity }}</i><span>启用设备</span></div>
 								<div class="sim-panel__metric"><i>{{ fmtDistance(result.metrics.total_distance_grids) }}</i><span>总距离(坐标格)</span></div>
+								<div class="sim-panel__metric"><i>{{ fmtDistance(result.metrics.total_distance_meters) }}</i><span>总距离(米)</span></div>
+								<div class="sim-panel__metric"><i>{{ result.metrics.time_basis || '相对估算' }}</i><span>时间口径</span></div>
+								<div class="sim-panel__metric"><i>{{ result.metrics.virtual_agv_count || 0 }}</i><span>虚拟AGV</span></div>
+								<div class="sim-panel__metric"><i>{{ result.metrics.total_agv_wait_minutes ?? 0 }}</i><span>AGV排队(分钟)</span></div>
 							</div>
 
 							<div v-if="result.warnings.length" class="sim-panel__warnings">
@@ -94,6 +114,12 @@
 							<div class="sim-panel__source">
 								数据来源：订单 {{ result.data_source.orders }} · 库位 {{ result.data_source.locations }} ·
 								设备 {{ result.data_source.devices }} · 距离可信 {{ result.data_source.distance_reliable ? '是' : '否' }}
+								<br />库位来源：拣货任务 {{ result.data_source.location_source_counts?.pick_task_detail ?? 0 }} 条 ·
+								真实库存补位 {{ result.data_source.location_source_counts?.container_content ?? 0 }} 条 ·
+								标定 {{ result.data_source.calibration?.calibrated ? '已标定（物理口径）' : '未标定（相对口径）' }}
+								<br />启用设备 {{ (result.data_source.active_device_codes || []).join('、') || '无' }} ·
+								停机设备 {{ result.data_source.breakdown_device_resolved || '未注入' }} ·
+								AGV {{ result.data_source.agv_is_virtual ? '虚拟仿真（不接硬件）' : '未注入' }}
 							</div>
 						</template>
 
@@ -144,8 +170,13 @@ const cfg = ref({
 	routing_strategy: 'NEAREST',
 	order_multiplier: 1,
 	device_limit: 0,
+	virtual_agv_count: 0,
 	breakdown_at_minute: 0,
 	breakdown_duration_minutes: 0,
+	breakdown_device: '',
+	meters_per_grid: 0,
+	walk_speed_m_per_min: 0,
+	pick_minutes_per_stop: 0,
 });
 const running = ref(false);
 const result = ref<any>(null);
@@ -171,6 +202,12 @@ async function loadScenarios(): Promise<void> {
 		const data = res?.data ?? res;
 		if (data?.wave_strategies?.length) waveStrategies.value = data.wave_strategies;
 		if (data?.routing_strategies?.length) routingStrategies.value = data.routing_strategies;
+		const defaults = data?.calibration_defaults;
+		if (defaults) {
+			for (const key of ['meters_per_grid', 'walk_speed_m_per_min', 'pick_minutes_per_stop'] as const) {
+				if (!cfg.value[key] && Number(defaults[key]) > 0) cfg.value[key] = Number(defaults[key]);
+			}
+		}
 	} catch {
 		// 端点不可用时用内置策略清单，不影响面板可用性
 	}
@@ -211,8 +248,13 @@ function payload(extra: Record<string, any> = {}) {
 		warehouse_code: props.warehouseCode || '',
 		order_multiplier: cfg.value.order_multiplier,
 		device_limit: cfg.value.device_limit,
+		virtual_agv_count: cfg.value.virtual_agv_count,
 		breakdown_at_minute: cfg.value.breakdown_at_minute,
 		breakdown_duration_minutes: cfg.value.breakdown_duration_minutes,
+		breakdown_device: cfg.value.breakdown_device,
+		meters_per_grid: cfg.value.meters_per_grid,
+		walk_speed_m_per_min: cfg.value.walk_speed_m_per_min,
+		pick_minutes_per_stop: cfg.value.pick_minutes_per_stop,
 		...extra,
 	};
 }
@@ -242,13 +284,23 @@ async function runCompare(): Promise<void> {
 	error.value = '';
 	let newRunId = '';
 	try {
+		const calibration = {
+			meters_per_grid: cfg.value.meters_per_grid,
+			walk_speed_m_per_min: cfg.value.walk_speed_m_per_min,
+			pick_minutes_per_stop: cfg.value.pick_minutes_per_stop,
+		};
 		const res: any = await aiApi.simulationCompare({
 			warehouse_code: props.warehouseCode || '',
-			baseline: { wave_strategy: 'AUTO', routing_strategy: 'NEAREST' },
+			baseline: { wave_strategy: 'AUTO', routing_strategy: 'NEAREST', virtual_agv_count: cfg.value.virtual_agv_count, ...calibration },
 			candidate: {
 				wave_strategy: cfg.value.wave_strategy,
 				routing_strategy: cfg.value.routing_strategy,
 				device_limit: cfg.value.device_limit,
+				virtual_agv_count: cfg.value.virtual_agv_count,
+				breakdown_device: cfg.value.breakdown_device,
+				breakdown_at_minute: cfg.value.breakdown_at_minute,
+				breakdown_duration_minutes: cfg.value.breakdown_duration_minutes,
+				...calibration,
 			},
 		});
 		const data = res?.data ?? res;

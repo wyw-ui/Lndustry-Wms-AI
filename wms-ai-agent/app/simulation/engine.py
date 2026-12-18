@@ -74,9 +74,25 @@ def run_simulation(
     breakdown_duration_minutes: float = 0.0,
     device_limit: int = 0,
     seed: int = 42,
+    calibration: dict[str, Any] | None = None,
+    virtual_agv_count: int = 0,
 ) -> dict[str, Any]:
     """跑一个仿真场景。orders/locations/devices 必须是真实快照，不能由本函数生成。"""
     params = load_algorithm_params()
+    # 现场标定运行时覆盖：0/未提供表示沿用 algorithm_params.yaml，不写回配置文件。
+    pick_params = dict(params.get("pick_path") or {})
+    applied_calibration: dict[str, float] = {}
+    for key in ("meters_per_grid", "walk_speed_m_per_min", "pick_minutes_per_stop"):
+        raw = (calibration or {}).get(key)
+        if raw is None:
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            pick_params[key] = value
+            applied_calibration[key] = value
     assumptions: list[str] = [
         "任务在仿真 0 分钟同时到达（真实订单缺少到达时间字段）",
         "设备服务时间取 suggest_pick_path 的估算分钟数，需现场标定格距和速度后才有物理意义",
@@ -87,6 +103,12 @@ def run_simulation(
     effective_orders = _scale_orders(orders, order_multiplier, seed)
     if order_multiplier > 1.0:
         assumptions.append(f"订单量已按 {order_multiplier:g} 倍注入（复制真实订单并改号，非真实新增订单）")
+    agv_count = max(0, min(int(virtual_agv_count or 0), 20))
+    if agv_count:
+        assumptions.append(
+            f"注入 {agv_count} 台虚拟 AGV（真实设备库无 AGV 设备）；"
+            "搬运占作业时长 40% 为仿真假设，不代表真实 AGV 调度能力"
+        )
 
     running_devices = [
         device for device in devices
@@ -104,8 +126,20 @@ def run_simulation(
         "devices": "real_snapshot" if devices else "empty",
         "warehouse_code": warehouse_code or "全部仓库",
         "assumptions": assumptions,
+        "calibration": {
+            "meters_per_grid": float(pick_params.get("meters_per_grid", 0) or 0),
+            "walk_speed_m_per_min": float(pick_params.get("walk_speed_m_per_min", 60) or 60),
+            "pick_minutes_per_stop": float(pick_params.get("pick_minutes_per_stop", 2) or 2),
+            "source": "runtime_override" if applied_calibration else "algorithm_params.yaml",
+            "calibrated": float(pick_params.get("meters_per_grid", 0) or 0) > 0,
+        },
     }
     warnings: list[str] = []
+    if not data_source["calibration"]["calibrated"]:
+        warnings.append(
+            "现场格距未标定，米数与完工分钟仅为相对估算；"
+            "在仿真面板填入每格米数、行走速度和每点拣选分钟后重跑即可得到物理口径"
+        )
     if not orders:
         warnings.append("真实库无待处理出库单，仿真不会造数；请先在 WMS 建单后再测")
     if not coords:
@@ -114,33 +148,77 @@ def run_simulation(
     # 数据质量关口：订单必须带真实拣货库位，否则 suggest_pick_path 会 fallback 到
     # 编码最前的库位（坐标可能重合），算出看似正常但失真的距离。此处显式拦截。
     located_order_count = sum(1 for order in effective_orders if _pick_codes(order, coords))
+    source_counts = {"pick_task_detail": 0, "container_content": 0, "unavailable": 0, "unknown": 0}
+    for order in effective_orders:
+        for line in order.lines:
+            code = (line.location_code or "").strip()
+            if not code or code not in coords:
+                continue
+            source = line.location_source or "unknown"
+            if source in source_counts:
+                source_counts[source] += 1
+    missing_order_count = len(effective_orders) - located_order_count
     if effective_orders and located_order_count == 0:
         warnings.append(
-            "真实出库单均未绑定拣货库位（拣货任务未生成或未分配库位），"
-            "路径距离不可用；请先在 WMS 生成拣货任务后再测，当前距离指标标记为不可信"
+            "真实出库单及对应物料都没有可追溯库位（无拣货任务、无库存占用），"
+            "路径距离不可用；请先在 WMS 建库存或生成拣货任务后再测"
         )
-    elif located_order_count < len(effective_orders):
+    elif missing_order_count:
         warnings.append(
-            f"{len(effective_orders) - located_order_count}/{len(effective_orders)} 张订单未绑定拣货库位，"
-            "这些订单的路径距离不可用"
+            f"{missing_order_count}/{len(effective_orders)} 张订单没有可追溯库位，"
+            "这些订单的路径距离不参与汇总"
+        )
+    if source_counts["container_content"]:
+        warnings.append(
+            f"{source_counts['container_content']} 条订单明细用真实库存占用库位补位"
+            "（尚未生成拣货任务）；来源可追溯，但不是拣货任务实际指定库位"
         )
     data_source["orders_with_pick_location"] = located_order_count
+    data_source["location_source_counts"] = source_counts
     data_source["distance_reliable"] = located_order_count == len(effective_orders) and bool(coords)
 
     if not running_devices:
         warnings.append("真实库无运行中设备，按 1 台虚拟堆垛机推演（这是仿真假设，不是真实设备）")
         data_source["devices"] = "assumed_1_virtual"
+        running_devices = [
+            Device(id=0, code="VIRTUAL-STACKER-1", name="虚拟堆垛机1", device_type=1, status=1)
+        ]
 
-    # 反事实注入：限制启用设备数，用于测试“少开设备会不会堵”
+    # 反事实注入：限制启用设备数时，真实切分设备列表，而不是只改资源槽数量。
     limit = max(0, int(device_limit or 0))
+    active_devices = running_devices[:limit] if limit > 0 else list(running_devices)
+    if not active_devices:
+        active_devices = [running_devices[0]]
+    capacity = len(active_devices)
     if limit > 0:
-        capacity = min(limit, max(1, len(running_devices)))
         assumptions.append(
             f"反事实注入：仿真只启用 {capacity} 台堆垛机（真实运行中 {len(running_devices)} 台）；"
             "这是假设场景，不代表真实排班"
         )
-    else:
-        capacity = max(1, len(running_devices))
+
+    # 停机按具体设备编码生效：该设备停机期间不分配新任务，其余设备照常。
+    breakdown_duration = max(0.0, float(breakdown_duration_minutes or 0.0))
+    breakdown_target = ""
+    if breakdown_duration > 0 and capacity > 1:
+        requested = str(breakdown_device or "").strip()
+        matched = next((item for item in active_devices if item.code == requested), None)
+        if requested and matched is None:
+            warnings.append(
+                f"停机设备编码 {requested} 不在本次启用的真实设备中；"
+                f"已改按 {active_devices[0].code} 注入，请核对设备编码"
+            )
+        breakdown_target = matched.code if matched else active_devices[0].code
+    elif breakdown_duration > 0:
+        warnings.append("本次只有 1 台堆垛机，停机后无设备可用，仿真不注入停机（避免全部任务无限等待）")
+    effective_capacity = max(1, capacity - (1 if breakdown_target else 0))
+    data_source["active_device_codes"] = [item.code for item in active_devices]
+    data_source["breakdown_device_resolved"] = breakdown_target or None
+    device_type_counts: dict[str, int] = {}
+    for item in active_devices:
+        key = str(item.device_type)
+        device_type_counts[key] = device_type_counts.get(key, 0) + 1
+    data_source["active_device_types"] = device_type_counts
+    data_source["agv_is_virtual"] = agv_count > 0
 
     skipped_out: list[dict[str, Any]] = []
     waves = suggest_waves(
@@ -167,7 +245,7 @@ def run_simulation(
             tasks=[],
             devices=running_devices,
             routing_strategy=routing_strategy,
-            params=params.get("pick_path"),
+            params=pick_params,
         )
         # 无真实拣货库位时，suggest_pick_path 会 fallback 到编码最前的库位，
         # 其距离是假的。标记该波次距离不可用，不把 fallback 结果当成真实指标。
@@ -183,7 +261,10 @@ def run_simulation(
         })
 
     env = simpy.Environment()
-    machines = simpy.Resource(env, capacity=capacity)
+    machines = simpy.Resource(env, capacity=effective_capacity)
+    agv_resource = simpy.Resource(env, capacity=agv_count) if agv_count else None
+    device_busy = {item.code: False for item in active_devices}
+    down_devices: set[str] = {breakdown_target} if breakdown_target else set()
     timeline: list[dict[str, Any]] = []
     task_stats: list[dict[str, Any]] = []
 
@@ -191,47 +272,86 @@ def run_simulation(
         arrive = env.now
         with machines.request() as request:
             yield request
+            # 请求到资源后，再落到一台具体设备编码上；停机设备不参与分配。
+            selected = ""
+            while not selected:
+                selected = next(
+                    (
+                        item.code for item in active_devices
+                        if not device_busy.get(item.code) and item.code not in down_devices
+                    ),
+                    "",
+                )
+                if not selected:
+                    yield env.timeout(0.1)
+            device_busy[selected] = True
             start = env.now
             timeline.append({
                 "minute": round(start, 2),
                 "event": "开始",
                 "object": spec["wave_no"],
-                "detail": f"占用堆垛机，等待 {round(start - arrive, 2)} 分钟，停留 {len(spec['pick_codes'])} 个库位",
+                "detail": (
+                    f"占用 {selected}，等待 {round(start - arrive, 2)} 分钟，"
+                    f"停留 {len(spec['pick_codes'])} 个库位"
+                ),
             })
-            yield env.timeout(spec["duration_minutes"])
+            stacker_minutes = spec["duration_minutes"] * (0.6 if agv_resource else 1.0)
+            yield env.timeout(stacker_minutes)
+            device_busy[selected] = False
+            agv_wait = 0.0
+            if agv_resource is not None:
+                arrive_agv = env.now
+                with agv_resource.request() as agv_request:
+                    yield agv_request
+                    agv_wait = env.now - arrive_agv
+                    timeline.append({
+                        "minute": round(env.now, 2),
+                        "event": "AGV搬运开始",
+                        "object": spec["wave_no"],
+                        "detail": f"虚拟 AGV 排队 {round(agv_wait, 2)} 分钟",
+                    })
+                    yield env.timeout(spec["duration_minutes"] * 0.4)
+                    timeline.append({
+                        "minute": round(env.now, 2),
+                        "event": "AGV搬运完成",
+                        "object": spec["wave_no"],
+                        "detail": "虚拟 AGV 释放，搬运完成",
+                    })
             finish = env.now
             timeline.append({
                 "minute": round(finish, 2),
                 "event": "完成",
                 "object": spec["wave_no"],
-                "detail": f"作业耗时 {round(spec['duration_minutes'], 2)} 分钟",
+                "detail": f"{selected} 作业耗时 {round(spec['duration_minutes'], 2)} 分钟",
             })
             task_stats.append({
                 "wave_no": spec["wave_no"],
+                "device_code": selected,
                 "arrive": arrive,
                 "start": start,
                 "finish": finish,
                 "wait": start - arrive,
+                "agv_wait": agv_wait,
                 "duration": spec["duration_minutes"],
             })
 
     def breakdown() -> Any:
         yield env.timeout(max(0.0, float(breakdown_at_minute or 0.0)))
-        with machines.request() as request:
-            yield request
-            timeline.append({
-                "minute": round(env.now, 2),
-                "event": "设备停机",
-                "object": breakdown_device or "堆垛机",
-                "detail": f"注入停机 {float(breakdown_duration_minutes or 0):g} 分钟",
-            })
-            yield env.timeout(max(0.0, float(breakdown_duration_minutes or 0.0)))
-            timeline.append({
-                "minute": round(env.now, 2),
-                "event": "设备恢复",
-                "object": breakdown_device or "堆垛机",
-                "detail": "停机结束，资源释放",
-            })
+        down_devices.add(breakdown_target)
+        timeline.append({
+            "minute": round(env.now, 2),
+            "event": "设备停机",
+            "object": breakdown_target,
+            "detail": f"注入停机 {breakdown_duration:g} 分钟；期间不分配新任务",
+        })
+        yield env.timeout(breakdown_duration)
+        down_devices.discard(breakdown_target)
+        timeline.append({
+            "minute": round(env.now, 2),
+            "event": "设备恢复",
+            "object": breakdown_target,
+            "detail": "停机结束，恢复任务分配",
+        })
 
     for spec in task_specs:
         env.process(pick_task(spec))
@@ -241,10 +361,16 @@ def run_simulation(
 
     makespan = max((stats["finish"] for stats in task_stats), default=0.0)
     total_wait = sum(stats["wait"] for stats in task_stats)
+    total_agv_wait = sum(stats["agv_wait"] for stats in task_stats)
     total_busy = sum(stats["duration"] for stats in task_stats)
     reliable_distances = [s["distance_grids"] for s in task_specs if s["distance_grids"] is not None]
     total_distance = sum(reliable_distances) if reliable_distances else None
-    meters_per_grid = float(params.get("pick_path", {}).get("meters_per_grid", 0) or 0)
+    meters_per_grid = float(pick_params.get("meters_per_grid", 0) or 0)
+    if total_distance == 0 and all(len(spec["pick_codes"]) <= 1 for spec in task_specs):
+        warnings.append(
+            "本次每个波次都只落在一个真实库位，路径距离为 0 是真实结果（不是算法失效）；"
+            "换用单波次跨多个库位的订单后可观察路径差异"
+        )
 
     metrics = {
         "wave_count": len(waves),
@@ -253,14 +379,20 @@ def run_simulation(
         "total_wait_minutes": round(total_wait, 2),
         "avg_wait_minutes": round(total_wait / len(task_stats), 2) if task_stats else 0.0,
         "max_wait_minutes": round(max((s["wait"] for s in task_stats), default=0.0), 2),
-        "device_utilization": round(total_busy / (capacity * makespan), 4) if makespan > 0 else 0.0,
+        "device_utilization": round(total_busy / (effective_capacity * makespan), 4) if makespan > 0 else 0.0,
         "total_distance_grids": round(total_distance, 2) if total_distance is not None else None,
         "total_distance_meters": (
             round(total_distance * meters_per_grid, 2)
             if total_distance is not None and meters_per_grid > 0 else None
         ),
         "device_capacity": capacity,
+        "effective_device_capacity": effective_capacity,
+        "virtual_agv_count": agv_count,
+        "total_agv_wait_minutes": round(total_agv_wait, 2),
+        "avg_agv_wait_minutes": round(total_agv_wait / len(task_stats), 2) if task_stats else 0.0,
+        "breakdown_device": breakdown_target or None,
         "skipped_orders": len(skipped_out),
+        "time_basis": "现场标定（物理分钟）" if meters_per_grid > 0 else "相对估算（未标定格距）",
     }
     timeline.sort(key=lambda item: (item["minute"], item["event"]))
     return {
@@ -278,6 +410,7 @@ def run_simulation(
             "location_count": len(locations),
             "device_count": len(devices),
             "running_device_count": len(running_devices),
+            "active_device_count": len(active_devices),
         },
         "scenario": {
             "wave_strategy": wave_strategy,
@@ -287,7 +420,9 @@ def run_simulation(
             "breakdown_at_minute": breakdown_at_minute,
             "breakdown_duration_minutes": breakdown_duration_minutes,
             "device_limit": limit,
+            "virtual_agv_count": agv_count,
             "seed": seed,
+            "calibration": applied_calibration or None,
         },
         "metrics": metrics,
         "waves": [

@@ -12,6 +12,7 @@ from typing import Any
 
 from ..algorithms.params import algorithm_meta
 from ..audit.store import AuditStore
+from .baseline import BaselineStore
 
 
 # 需要成对基线（执行前后）才能算收益的指标——当前审计库不具备，明确为空。
@@ -40,7 +41,25 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
-def compute_roi(store: AuditStore) -> dict[str, Any]:
+# 基线指标 -> ROI 看板指标；simulation 来源只作仿真口径，不冒充真实执行收益
+_BASELINE_METRIC_MAP = {
+    "pick_path_distance": "pick_path_saving_pct",
+    "pick_path_minutes": "pick_path_saving_pct",
+    "wave_distance": "wave_distance_saving_pct",
+    "wave_minutes": "wave_distance_saving_pct",
+    "slotting_turnover": "slotting_gain",
+}
+# 这些指标越大越好（其余为耗时/距离，越小越好）
+_HIGHER_IS_BETTER = {"slotting_turnover"}
+
+
+def _saving_pct(metric: str, before: float, after: float) -> float:
+    if metric in _HIGHER_IS_BETTER:
+        return round((after - before) / before * 100, 2)
+    return round((before - after) / before * 100, 2)
+
+
+def compute_roi(store: AuditStore, baseline_store: BaselineStore | None = None) -> dict[str, Any]:
     rows = store.list(None, 100_000)
     total = len(rows)
     statuses = Counter(str(row.get("status") or "unknown") for row in rows)
@@ -80,9 +99,33 @@ def compute_roi(store: AuditStore) -> dict[str, Any]:
         if row.get("status") == "executed" and row.get("execution_result")
     )
 
+    pairs = baseline_store.pairs() if baseline_store is not None else []
+    savings: dict[str, dict[str, list[float]]] = {}
+    for row in pairs:
+        metric = str(row.get("metric") or "")
+        key = _BASELINE_METRIC_MAP.get(metric)
+        if not key:
+            continue
+        source = str(row.get("source") or "manual")
+        try:
+            before = float(row["before_value"])
+            after = float(row["after_value"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if before <= 0:
+            continue
+        savings.setdefault(source, {}).setdefault(key, []).append(
+            _saving_pct(metric, before, after)
+        )
+    avg_savings = {
+        source: {key: round(sum(values) / len(values), 2) for key, values in metrics.items()}
+        for source, metrics in savings.items()
+    }
+    real_savings = avg_savings.get("real_execution", {})
     unavailable = [
         {"metric": key, "value": None, "reason": reason}
         for key, reason in _BASELINE_DEPENDENT.items()
+        if key not in real_savings
     ]
 
     return {
@@ -95,7 +138,9 @@ def compute_roi(store: AuditStore) -> dict[str, Any]:
             "audit_table": "ai_suggestion",
             "total_rows": total,
             "execution_result_rows": executed_with_result,
-            "has_baseline_pairs": False,
+            "has_baseline_pairs": bool(pairs),
+            "baseline_pair_count": len(pairs),
+            "baseline_sources": sorted(avg_savings),
         },
         "available": {
             "total_suggestions": total,
@@ -110,12 +155,16 @@ def compute_roi(store: AuditStore) -> dict[str, Any]:
             "high_risk_stockout_skus": len(high_risk_skus),
             "stockout_risk_level_distribution": dict(risk_levels),
             "actionable_suggestions": executed + approved,
+            "baseline_saving_pct_by_source": avg_savings,
+            "real_execution_saving_pct": real_savings or None,
+            "simulation_saving_pct": avg_savings.get("simulation") or None,
+            **real_savings,
         },
         "unavailable": unavailable,
         "notes": [
             "执行率=已执行/已结论；驳回代表人工判定不建议执行，不等于失败。",
             "缺货风险物料数来自 predict_stockout 建议的真实 content，不代表已拦截的损失金额。",
-            "收益类指标需要执行前后成对数据；当前审计库无此基线，故明确为空，不做估算。",
+            "收益类指标只认 real_execution 成对基线；simulation 基线单独标注仿真口径，不作为真实节省。",
             "看板数据 100% 来自真实审计库，任何数字都可回溯到具体建议 ID。",
         ],
     }

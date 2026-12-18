@@ -29,6 +29,17 @@ default:
   warnings: 警告
   suggestions: 建议
 
+  # OPC UA 设备实时节点
+  nodeId: 节点编号
+  value: 数值
+  statusCode: 读数质量码
+  isGood: 读数正常
+  browseName: 节点名称
+  displayName: 显示名称
+  nodeClass: 节点类型
+  readable_nodes: 可读节点数
+  total_nodes: 节点总数
+
   # 物料/单据/仓库
   sku_code: 物料编码
   sku_name: 物料名称

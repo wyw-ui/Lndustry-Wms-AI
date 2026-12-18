@@ -1,0 +1,654 @@
+{
+  "source": "真实 MySQL 出入库单字段 + 派生金额/发票号",
+  "sample_type": "打印体渲染图片（不是现场拍照/手写单据）",
+  "boundary": "字段准确率只验证 OCR+抽取规则链路；现场拍照识别率需用真实单据另行标定",
+  "engine": "RapidOCR 3.x",
+  "fields_total": 32,
+  "fields_hit": 32,
+  "field_accuracy_pct": 100.0,
+  "cases": [
+    {
+      "name": "一致场景（同一真实入库单数据）",
+      "documents": {
+        "receipt": {
+          "image": "case1_receipt.png",
+          "ocr": {
+            "ok": true,
+            "text": "收货单\n单号：RK-20261210-0001\n日期：2026-12-11\n物料编码：AI-MOTOR-01\n物料名称：AI模拟电机\n实收数量：50",
+            "line_count": 6
+          },
+          "extracted": {
+            "doc_type": "receipt",
+            "fields": {
+              "doc_no": {
+                "value": "RK-20261210-0001",
+                "confidence": "high",
+                "source_line": "单号：RK-20261210-0001"
+              },
+              "date": {
+                "value": "2026-12-11",
+                "confidence": "high",
+                "source_line": "日期：2026-12-11"
+              },
+              "sku_code": {
+                "value": "AI-MOTOR-01",
+                "confidence": "high",
+                "source_line": "物料编码：AI-MOTOR-01"
+              },
+              "sku_name": {
+                "value": "AI模拟电机",
+                "confidence": "high",
+                "source_line": "物料名称：AI模拟电机"
+              },
+              "quantity": {
+                "value": "50",
+                "confidence": "high",
+                "source_line": "实收数量：50"
+              }
+            },
+            "raw_lines": [
+              "收货单",
+              "单号：RK-20261210-0001",
+              "日期：2026-12-11",
+              "物料编码：AI-MOTOR-01",
+              "物料名称：AI模拟电机",
+              "实收数量：50"
+            ]
+          }
+        },
+        "shipment": {
+          "image": "case1_shipment.png",
+          "ocr": {
+            "ok": true,
+            "text": "发货单\n单号：RK-20261210-0001\n日期：2026-12-11\n物料编码：AI-MOTOR-01\n物料名称：AI模拟电机\n发货数量：50\n含税金额：625.00",
+            "line_count": 7
+          },
+          "extracted": {
+            "doc_type": "shipment",
+            "fields": {
+              "doc_no": {
+                "value": "RK-20261210-0001",
+                "confidence": "high",
+                "source_line": "单号：RK-20261210-0001"
+              },
+              "date": {
+                "value": "2026-12-11",
+                "confidence": "high",
+                "source_line": "日期：2026-12-11"
+              },
+              "sku_code": {
+                "value": "AI-MOTOR-01",
+                "confidence": "high",
+                "source_line": "物料编码：AI-MOTOR-01"
+              },
+              "sku_name": {
+                "value": "AI模拟电机",
+                "confidence": "high",
+                "source_line": "物料名称：AI模拟电机"
+              },
+              "quantity": {
+                "value": "50",
+                "confidence": "high",
+                "source_line": "发货数量：50"
+              },
+              "amount": {
+                "value": "625.00",
+                "confidence": "high",
+                "source_line": "含税金额：625.00"
+              }
+            },
+            "raw_lines": [
+              "发货单",
+              "单号：RK-20261210-0001",
+              "日期：2026-12-11",
+              "物料编码：AI-MOTOR-01",
+              "物料名称：AI模拟电机",
+              "发货数量：50",
+              "含税金额：625.00"
+            ]
+          }
+        },
+        "invoice": {
+          "image": "case1_invoice.png",
+          "ocr": {
+            "ok": true,
+            "text": "发票\n发票号码：FP-RK-20261210-0001\n开票日期：2026-12-11\n物料编码：AI-MOTOR-01\n品名：AI模拟电机\n含税金额：625.00",
+            "line_count": 6
+          },
+          "extracted": {
+            "doc_type": "invoice",
+            "fields": {
+              "doc_no": {
+                "value": "FP-RK-20261210-0001",
+                "confidence": "high",
+                "source_line": "发票号码：FP-RK-20261210-0001"
+              },
+              "date": {
+                "value": "2026-12-11",
+                "confidence": "high",
+                "source_line": "开票日期：2026-12-11"
+              },
+              "sku_code": {
+                "value": "AI-MOTOR-01",
+                "confidence": "high",
+                "source_line": "物料编码：AI-MOTOR-01"
+              },
+              "sku_name": {
+                "value": "AI模拟电机",
+                "confidence": "high",
+                "source_line": "品名：AI模拟电机"
+              },
+              "amount": {
+                "value": "625.00",
+                "confidence": "high",
+                "source_line": "含税金额：625.00"
+              }
+            },
+            "raw_lines": [
+              "发票",
+              "发票号码：FP-RK-20261210-0001",
+              "开票日期：2026-12-11",
+              "物料编码：AI-MOTOR-01",
+              "品名：AI模拟电机",
+              "含税金额：625.00"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "receipt": {
+          "doc_no": "RK-20261210-0001",
+          "date": "2026-12-11",
+          "sku_code": "AI-MOTOR-01",
+          "sku_name": "AI模拟电机",
+          "quantity": "50"
+        },
+        "shipment": {
+          "doc_no": "RK-20261210-0001",
+          "date": "2026-12-11",
+          "sku_code": "AI-MOTOR-01",
+          "sku_name": "AI模拟电机",
+          "quantity": "50",
+          "amount": "625.00"
+        },
+        "invoice": {
+          "doc_no": "FP-RK-20261210-0001",
+          "date": "2026-12-11",
+          "sku_code": "AI-MOTOR-01",
+          "sku_name": "AI模拟电机",
+          "amount": "625.00"
+        }
+      },
+      "expected_amount_note": "金额与发票号为派生测试值（真实库无金额字段）",
+      "reconcile": {
+        "meta": {
+          "algorithm_version": "2026-12-11.8",
+          "params_hash": "9c637f92fd5a2846",
+          "rule": "three_way_match",
+          "amount_tolerance_pct": 1.0,
+          "decision": "pass"
+        },
+        "documents": {
+          "收货单": {
+            "doc_type": "receipt",
+            "fields": {
+              "doc_no": {
+                "value": "RK-20261210-0001",
+                "confidence": "high",
+                "source_line": "单号：RK-20261210-0001"
+              },
+              "date": {
+                "value": "2026-12-11",
+                "confidence": "high",
+                "source_line": "日期：2026-12-11"
+              },
+              "sku_code": {
+                "value": "AI-MOTOR-01",
+                "confidence": "high",
+                "source_line": "物料编码：AI-MOTOR-01"
+              },
+              "sku_name": {
+                "value": "AI模拟电机",
+                "confidence": "high",
+                "source_line": "物料名称：AI模拟电机"
+              },
+              "quantity": {
+                "value": "50",
+                "confidence": "high",
+                "source_line": "实收数量：50"
+              }
+            },
+            "raw_lines": [
+              "收货单",
+              "单号：RK-20261210-0001",
+              "日期：2026-12-11",
+              "物料编码：AI-MOTOR-01",
+              "物料名称：AI模拟电机",
+              "实收数量：50"
+            ]
+          },
+          "发货单": {
+            "doc_type": "shipment",
+            "fields": {
+              "doc_no": {
+                "value": "RK-20261210-0001",
+                "confidence": "high",
+                "source_line": "单号：RK-20261210-0001"
+              },
+              "date": {
+                "value": "2026-12-11",
+                "confidence": "high",
+                "source_line": "日期：2026-12-11"
+              },
+              "sku_code": {
+                "value": "AI-MOTOR-01",
+                "confidence": "high",
+                "source_line": "物料编码：AI-MOTOR-01"
+              },
+              "sku_name": {
+                "value": "AI模拟电机",
+                "confidence": "high",
+                "source_line": "物料名称：AI模拟电机"
+              },
+              "quantity": {
+                "value": "50",
+                "confidence": "high",
+                "source_line": "发货数量：50"
+              },
+              "amount": {
+                "value": "625.00",
+                "confidence": "high",
+                "source_line": "含税金额：625.00"
+              }
+            },
+            "raw_lines": [
+              "发货单",
+              "单号：RK-20261210-0001",
+              "日期：2026-12-11",
+              "物料编码：AI-MOTOR-01",
+              "物料名称：AI模拟电机",
+              "发货数量：50",
+              "含税金额：625.00"
+            ]
+          },
+          "发票": {
+            "doc_type": "invoice",
+            "fields": {
+              "doc_no": {
+                "value": "FP-RK-20261210-0001",
+                "confidence": "high",
+                "source_line": "发票号码：FP-RK-20261210-0001"
+              },
+              "date": {
+                "value": "2026-12-11",
+                "confidence": "high",
+                "source_line": "开票日期：2026-12-11"
+              },
+              "sku_code": {
+                "value": "AI-MOTOR-01",
+                "confidence": "high",
+                "source_line": "物料编码：AI-MOTOR-01"
+              },
+              "sku_name": {
+                "value": "AI模拟电机",
+                "confidence": "high",
+                "source_line": "品名：AI模拟电机"
+              },
+              "amount": {
+                "value": "625.00",
+                "confidence": "high",
+                "source_line": "含税金额：625.00"
+              }
+            },
+            "raw_lines": [
+              "发票",
+              "发票号码：FP-RK-20261210-0001",
+              "开票日期：2026-12-11",
+              "物料编码：AI-MOTOR-01",
+              "品名：AI模拟电机",
+              "含税金额：625.00"
+            ]
+          }
+        },
+        "issues": [],
+        "summary": {
+          "blocking_count": 0,
+          "warning_count": 0,
+          "passed": true,
+          "decision": "pass"
+        }
+      }
+    },
+    {
+      "name": "差异拦截场景（收货单与真实出库单混用）",
+      "documents": {
+        "receipt": {
+          "image": "case2_receipt.png",
+          "ocr": {
+            "ok": true,
+            "text": "收货单\n单号：RK-20261210-0001\n日期：2026-12-11\n物料编码：AI-MOTOR-01\n物料名称：AI模拟电机\n实收数量：50",
+            "line_count": 6
+          },
+          "extracted": {
+            "doc_type": "receipt",
+            "fields": {
+              "doc_no": {
+                "value": "RK-20261210-0001",
+                "confidence": "high",
+                "source_line": "单号：RK-20261210-0001"
+              },
+              "date": {
+                "value": "2026-12-11",
+                "confidence": "high",
+                "source_line": "日期：2026-12-11"
+              },
+              "sku_code": {
+                "value": "AI-MOTOR-01",
+                "confidence": "high",
+                "source_line": "物料编码：AI-MOTOR-01"
+              },
+              "sku_name": {
+                "value": "AI模拟电机",
+                "confidence": "high",
+                "source_line": "物料名称：AI模拟电机"
+              },
+              "quantity": {
+                "value": "50",
+                "confidence": "high",
+                "source_line": "实收数量：50"
+              }
+            },
+            "raw_lines": [
+              "收货单",
+              "单号：RK-20261210-0001",
+              "日期：2026-12-11",
+              "物料编码：AI-MOTOR-01",
+              "物料名称：AI模拟电机",
+              "实收数量：50"
+            ]
+          }
+        },
+        "shipment": {
+          "image": "case2_shipment.png",
+          "ocr": {
+            "ok": true,
+            "text": "发货单\n单号：CK-20261201-0001\n日期：2026-12-01\n物料编码：sku1\n物料名称：电机\n发货数量：10\n含税金额：99.00",
+            "line_count": 7
+          },
+          "extracted": {
+            "doc_type": "shipment",
+            "fields": {
+              "doc_no": {
+                "value": "CK-20261201-0001",
+                "confidence": "high",
+                "source_line": "单号：CK-20261201-0001"
+              },
+              "date": {
+                "value": "2026-12-01",
+                "confidence": "high",
+                "source_line": "日期：2026-12-01"
+              },
+              "sku_code": {
+                "value": "sku1",
+                "confidence": "high",
+                "source_line": "物料编码：sku1"
+              },
+              "sku_name": {
+                "value": "电机",
+                "confidence": "high",
+                "source_line": "物料名称：电机"
+              },
+              "quantity": {
+                "value": "10",
+                "confidence": "high",
+                "source_line": "发货数量：10"
+              },
+              "amount": {
+                "value": "99.00",
+                "confidence": "high",
+                "source_line": "含税金额：99.00"
+              }
+            },
+            "raw_lines": [
+              "发货单",
+              "单号：CK-20261201-0001",
+              "日期：2026-12-01",
+              "物料编码：sku1",
+              "物料名称：电机",
+              "发货数量：10",
+              "含税金额：99.00"
+            ]
+          }
+        },
+        "invoice": {
+          "image": "case2_invoice.png",
+          "ocr": {
+            "ok": true,
+            "text": "发票\n发票号码：FP-CK-20261201-0001\n开票日期：2026-12-01\n物料编码：sku1\n品名：电机\n含税金额：99.00",
+            "line_count": 6
+          },
+          "extracted": {
+            "doc_type": "invoice",
+            "fields": {
+              "doc_no": {
+                "value": "FP-CK-20261201-0001",
+                "confidence": "high",
+                "source_line": "发票号码：FP-CK-20261201-0001"
+              },
+              "date": {
+                "value": "2026-12-01",
+                "confidence": "high",
+                "source_line": "开票日期：2026-12-01"
+              },
+              "sku_code": {
+                "value": "sku1",
+                "confidence": "high",
+                "source_line": "物料编码：sku1"
+              },
+              "sku_name": {
+                "value": "电机",
+                "confidence": "high",
+                "source_line": "品名：电机"
+              },
+              "amount": {
+                "value": "99.00",
+                "confidence": "high",
+                "source_line": "含税金额：99.00"
+              }
+            },
+            "raw_lines": [
+              "发票",
+              "发票号码：FP-CK-20261201-0001",
+              "开票日期：2026-12-01",
+              "物料编码：sku1",
+              "品名：电机",
+              "含税金额：99.00"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "receipt": {
+          "doc_no": "RK-20261210-0001",
+          "date": "2026-12-11",
+          "sku_code": "AI-MOTOR-01",
+          "sku_name": "AI模拟电机",
+          "quantity": "50"
+        },
+        "shipment": {
+          "doc_no": "CK-20261201-0001",
+          "date": "2026-12-01",
+          "sku_code": "sku1",
+          "sku_name": "电机",
+          "quantity": "10",
+          "amount": "99.00"
+        },
+        "invoice": {
+          "doc_no": "FP-CK-20261201-0001",
+          "date": "2026-12-01",
+          "sku_code": "sku1",
+          "sku_name": "电机",
+          "amount": "99.00"
+        }
+      },
+      "expected_amount_note": "金额与发票号为派生测试值（真实库无金额字段）",
+      "reconcile": {
+        "meta": {
+          "algorithm_version": "2026-12-11.8",
+          "params_hash": "9c637f92fd5a2846",
+          "rule": "three_way_match",
+          "amount_tolerance_pct": 1.0,
+          "decision": "block"
+        },
+        "documents": {
+          "收货单": {
+            "doc_type": "receipt",
+            "fields": {
+              "doc_no": {
+                "value": "RK-20261210-0001",
+                "confidence": "high",
+                "source_line": "单号：RK-20261210-0001"
+              },
+              "date": {
+                "value": "2026-12-11",
+                "confidence": "high",
+                "source_line": "日期：2026-12-11"
+              },
+              "sku_code": {
+                "value": "AI-MOTOR-01",
+                "confidence": "high",
+                "source_line": "物料编码：AI-MOTOR-01"
+              },
+              "sku_name": {
+                "value": "AI模拟电机",
+                "confidence": "high",
+                "source_line": "物料名称：AI模拟电机"
+              },
+              "quantity": {
+                "value": "50",
+                "confidence": "high",
+                "source_line": "实收数量：50"
+              }
+            },
+            "raw_lines": [
+              "收货单",
+              "单号：RK-20261210-0001",
+              "日期：2026-12-11",
+              "物料编码：AI-MOTOR-01",
+              "物料名称：AI模拟电机",
+              "实收数量：50"
+            ]
+          },
+          "发货单": {
+            "doc_type": "shipment",
+            "fields": {
+              "doc_no": {
+                "value": "CK-20261201-0001",
+                "confidence": "high",
+                "source_line": "单号：CK-20261201-0001"
+              },
+              "date": {
+                "value": "2026-12-01",
+                "confidence": "high",
+                "source_line": "日期：2026-12-01"
+              },
+              "sku_code": {
+                "value": "sku1",
+                "confidence": "high",
+                "source_line": "物料编码：sku1"
+              },
+              "sku_name": {
+                "value": "电机",
+                "confidence": "high",
+                "source_line": "物料名称：电机"
+              },
+              "quantity": {
+                "value": "10",
+                "confidence": "high",
+                "source_line": "发货数量：10"
+              },
+              "amount": {
+                "value": "99.00",
+                "confidence": "high",
+                "source_line": "含税金额：99.00"
+              }
+            },
+            "raw_lines": [
+              "发货单",
+              "单号：CK-20261201-0001",
+              "日期：2026-12-01",
+              "物料编码：sku1",
+              "物料名称：电机",
+              "发货数量：10",
+              "含税金额：99.00"
+            ]
+          },
+          "发票": {
+            "doc_type": "invoice",
+            "fields": {
+              "doc_no": {
+                "value": "FP-CK-20261201-0001",
+                "confidence": "high",
+                "source_line": "发票号码：FP-CK-20261201-0001"
+              },
+              "date": {
+                "value": "2026-12-01",
+                "confidence": "high",
+                "source_line": "开票日期：2026-12-01"
+              },
+              "sku_code": {
+                "value": "sku1",
+                "confidence": "high",
+                "source_line": "物料编码：sku1"
+              },
+              "sku_name": {
+                "value": "电机",
+                "confidence": "high",
+                "source_line": "品名：电机"
+              },
+              "amount": {
+                "value": "99.00",
+                "confidence": "high",
+                "source_line": "含税金额：99.00"
+              }
+            },
+            "raw_lines": [
+              "发票",
+              "发票号码：FP-CK-20261201-0001",
+              "开票日期：2026-12-01",
+              "物料编码：sku1",
+              "品名：电机",
+              "含税金额：99.00"
+            ]
+          }
+        },
+        "issues": [
+          {
+            "level": "blocking",
+            "field": "sku_code",
+            "reason": "收货单与发货单物料编码不一致",
+            "values": {
+              "收货单": "AI-MOTOR-01",
+              "发货单": "sku1"
+            }
+          },
+          {
+            "level": "blocking",
+            "field": "quantity",
+            "reason": "收货数量大于发货数量（超收）",
+            "values": {
+              "收货数量": "50",
+              "发货数量": "10"
+            }
+          }
+        ],
+        "summary": {
+          "blocking_count": 2,
+          "warning_count": 0,
+          "passed": false,
+          "decision": "block"
+        }
+      }
+    }
+  ]
+}

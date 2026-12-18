@@ -455,6 +455,27 @@ queries:
         direction: ASC
     limit: {param: limit, default: 500, max: 2000}
 
+  # 仿真距离补位：按物料查真实库存所在库位（只取有可用量且有坐标的），用于尚未生成拣货任务的订单
+  sku_stock_locations:
+    from: container_content
+    select:
+      container_content: [location_id, sku_id, quantity, locked_quantity]
+      location: [code, row_no, col_no]
+    joins: [content_location]
+    where:
+      - template: "{container_content.sku_id} = %s"
+        params: [sku_id]
+        required: [sku_id]
+      - template: "{location.warehouse_id} = %s"
+        params: [warehouse_id]
+        required: [warehouse_id]
+      - template: "({container_content.quantity} - COALESCE({container_content.locked_quantity}, 0)) > 0"
+      - template: "{location.row_no} IS NOT NULL AND {location.col_no} IS NOT NULL"
+    order_by:
+      - field: "{container_content.quantity}"
+        direction: DESC
+    limit: {param: limit, default: 5, max: 50}
+
   list_skus:
     select:
       sku: [id, code, name, category_id, unit, weight, length, width, height, shelf_life_days]
