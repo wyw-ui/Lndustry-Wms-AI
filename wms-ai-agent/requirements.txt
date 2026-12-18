@@ -10,3 +10,4 @@ rapidocr>=3.0
 onnxruntime>=1.18
 asyncua>=2.0
 pillow>=10.0
+pymapf==0.10.0
