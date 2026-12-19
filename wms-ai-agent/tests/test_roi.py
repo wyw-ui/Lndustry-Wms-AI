@@ -29,7 +29,7 @@ def test_execution_rate_excludes_pending_from_denominator():
     data = compute_roi(FakeStore(rows))  # type: ignore
     assert data["available"]["total_suggestions"] == 4
     assert data["available"]["execution_rate"] == 0.5  # 1 执行 / 2 已结论
-    assert "不计入分母" in data["available"]["execution_rate_basis"]
+    assert "不计入真实执行数" in data["available"]["execution_rate_basis"]
 
 
 def test_no_decided_suggestions_yields_null_rate():

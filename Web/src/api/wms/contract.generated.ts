@@ -1,7 +1,7 @@
 // ============================================================================
 // 本文件由 wms-ai-agent/scripts/generate_contract_clients.py 自动生成，请勿手改。
 // 唯一真源：wms-ai-agent/config/api-contract.json
-// 契约版本：1.0.1 / 更新于 2026-12-18T14:50:00Z
+// 契约版本：1.0.3 / 更新于 2026-12-19T03:05:00Z
 // 改接口只改 api-contract.json，然后执行 pnpm run sync-api-contract。
 // ============================================================================
 
@@ -25,6 +25,8 @@ export const AI_ENDPOINTS = {
   "suggestions.approve": { path: "/suggestions/{suggestion_id}/approve", method: "POST", auth: "none", risk: "write" } as const,
   "suggestions.reject": { path: "/suggestions/{suggestion_id}/reject", method: "POST", auth: "none", risk: "write" } as const,
   "suggestions.rollback": { path: "/suggestions/{suggestion_id}/rollback", method: "POST", auth: "none", risk: "write" } as const,
+  "suggestions.cancel": { path: "/suggestions/{suggestion_id}/cancel", method: "POST", auth: "none", risk: "write" } as const,
+  "suggestions.retry": { path: "/suggestions/{suggestion_id}/retry", method: "POST", auth: "none", risk: "write" } as const,
   "chat.reset": { path: "/chat/reset", method: "POST", auth: "none", risk: "read" } as const,
   "chat.stream": { path: "/chat/stream", method: "POST", auth: "none", risk: "read" } as const,
   "simulation.scenarios": { path: "/simulation/scenarios", method: "GET", auth: "none", risk: "read" } as const,
@@ -358,7 +360,7 @@ export const WMS_CRUD_GROUPS = {
   "wmsZone": { page: WMS_ENDPOINTS["wmsZone.page"], detail: WMS_ENDPOINTS["wmsZone.detail"], list: WMS_ENDPOINTS["wmsZone.list"], add: WMS_ENDPOINTS["wmsZone.add"], update: WMS_ENDPOINTS["wmsZone.update"], delete: WMS_ENDPOINTS["wmsZone.delete"] } as const,
 } as const;
 
-export const API_CONTRACT_VERSION = "1.0.1";
+export const API_CONTRACT_VERSION = "1.0.3";
 
 /** 把 /suggestions/{suggestion_id} 这类路径模板替换为真实值 */
 export function bindPath(

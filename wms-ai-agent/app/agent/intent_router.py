@@ -165,7 +165,14 @@ async def resolve_intent(
                 break
     tool, guardrail = _apply_guardrails(question, tool, config, available_tools)
     if tool is None:
-        return {"tool": None, "raw": raw, "method": "llm-classification", "irrelevant": True}
+        if raw.lower() in {"none", "null", "无", "无关"}:
+            return {"tool": None, "raw": raw, "method": "llm-classification", "irrelevant": True}
+        _logger.warning(
+            "意图分类结果无法匹配工具，保留模型原工具调用：question=%s, raw=%r",
+            str(question)[:200],
+            raw[:200],
+        )
+        return None
 
     return {
         "tool": tool,

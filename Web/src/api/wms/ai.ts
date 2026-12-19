@@ -187,6 +187,12 @@ const aiApi = {
 	
 	rollbackSuggestion: (id: number, actor = 'AI Copilot 测评台') =>
 		aiHttp.post(bindPath(AI_ENDPOINTS['suggestions.rollback'].path, { suggestion_id: id }), { actor }),
+
+	cancelSuggestion: (id: number, actor = 'AI Copilot 测评台', note = '') =>
+		aiHttp.post(bindPath(AI_ENDPOINTS['suggestions.cancel'].path, { suggestion_id: id }), { actor, note }),
+
+	retrySuggestion: (id: number, actor = 'AI Copilot 测评台', note = '') =>
+		aiHttp.post(bindPath(AI_ENDPOINTS['suggestions.retry'].path, { suggestion_id: id }), { actor, note }),
 	
 	// 数字孪生仿真测试台（内部测试用途，结果不写入 WMS）
 	simulationScenarios: () => aiHttp.get<{
@@ -226,6 +232,7 @@ const aiApi = {
 		shipment?: { text?: string; image_path?: string };
 		invoice?: { text?: string; image_path?: string };
 		amount_tolerance_pct?: number;
+		amount_tolerance_abs?: number;
 		create_suggestion?: boolean;
 	}) => aiHttp.post<any>('/ocr/reconcile', payload),
 
@@ -243,6 +250,8 @@ const aiApi = {
 		approve: (id: number) => bindPath(AI_ENDPOINTS['suggestions.approve'].path, { suggestion_id: id }),
 		reject: (id: number) => bindPath(AI_ENDPOINTS['suggestions.reject'].path, { suggestion_id: id }),
 		rollback: (id: number) => bindPath(AI_ENDPOINTS['suggestions.rollback'].path, { suggestion_id: id }),
+		cancel: (id: number) => bindPath(AI_ENDPOINTS['suggestions.cancel'].path, { suggestion_id: id }),
+		retry: (id: number) => bindPath(AI_ENDPOINTS['suggestions.retry'].path, { suggestion_id: id }),
 	},
 };
 

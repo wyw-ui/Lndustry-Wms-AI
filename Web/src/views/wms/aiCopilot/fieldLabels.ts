@@ -124,7 +124,7 @@ const VALUE_LABELS: Record<string, string> = {
 	predict_fulfillment_risk: '履约风险', predict_maintenance: '设备维护预测',
 	suggest_pick_path: '拣货路径建议',
 	pending: '待审批', approved: '已批准', executed: '已执行',
-	failed: '执行失败', rejected: '已驳回', rolled_back: '已回滚',
+	failed: '执行失败', rejected: '已驳回', cancelled: '已撤销审批', rolled_back: '执行后回滚',
 	no_data: '无可用数据', all_zero: '结果均为0', filtered: '全部被规则过滤',
 	AUTO: '自动', MANUAL: '手动',
 	true: '是', false: '否',

@@ -65,7 +65,19 @@ def _tool_call(name: str, arguments: dict | None = None) -> dict:
 def _registry(name: str, result: dict) -> ToolRegistry:
     registry = ToolRegistry()
     registry.register(
-        ToolDefinition(name=name, description="测试工具"),
+        ToolDefinition(
+            name=name,
+            description="测试工具",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "description": "行数"},
+                    "days": {"type": "integer", "description": "天数"},
+                    "keyword": {"type": "string", "description": "关键词"},
+                },
+                "required": [],
+            },
+        ),
         lambda **_: result,
     )
     return registry
@@ -83,9 +95,9 @@ def _execute_result(name: str, result: dict, arguments: dict | None = None) -> l
 
 
 def test_query_inventory_numbers_are_verbatim_and_no_follow_up():
+    # 主模型调用合法时不再跑独立分类器，查询类走确定性渲染。
     client = FakeClient([
         {"message": {"tool_calls": [_tool_call("query_inventory", {"limit": 100})]}},
-        {"message": {"content": "query_inventory"}},  
     ])
     orchestrator = Orchestrator(client, _registry("query_inventory", INVENTORY_RESULT))
     answer = asyncio.run(orchestrator.answer("查一下当前库存数量是多少"))["answer"]
@@ -96,7 +108,7 @@ def test_query_inventory_numbers_are_verbatim_and_no_follow_up():
         json.dumps([INVENTORY_RESULT], ensure_ascii=False)
     )
     
-    assert len(client.calls) == 2
+    assert len(client.calls) == 1
 
 
 def test_query_inventory_render_every_row_and_truncation_hint():
@@ -160,7 +172,6 @@ def test_suggestion_tool_still_uses_llm_summarization():
     client = FakeClient(
         [
             {"message": {"tool_calls": [_tool_call("suggest_waves")]}},
-            {"message": {"content": "suggest_waves"}},  
             {"message": {"content": summary}},
         ]
     )
@@ -168,7 +179,7 @@ def test_suggestion_tool_still_uses_llm_summarization():
     result = asyncio.run(Orchestrator(client, registry).answer("生成波次组合建议"))
 
     
-    assert len(client.calls) == 3
+    assert len(client.calls) == 2
     assert message_content({"message": {"content": result["answer"]}}) == summary
     assert result["tool_calls"][0]["name"] == "suggest_waves"
     assert result["mode"] == "native"

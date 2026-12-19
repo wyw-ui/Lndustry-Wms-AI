@@ -52,6 +52,7 @@ def generate_markdown(data: dict[str, Any]) -> str:
         f"- 更新时间：{data.get('updatedAt', '')}",
         "- AI 服务默认端口：8100（可由 `VITE_AI_API_URL` 覆盖）",
         "- WMS 后端：开发态通过 `/api` 代理到 `VITE_API_URL`，生产同源部署",
+        "- `/ocr/reconcile` 的 `ok` 与 `business_ok` 均表示三单业务核对通过，不表示 OCR 引擎调用成功；引擎状态请读 `/ocr/status`。",
         "",
         "## 一、接口修改规则",
         "",

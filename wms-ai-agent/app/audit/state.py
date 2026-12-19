@@ -6,13 +6,20 @@ APPROVED = "approved"
 REJECTED = "rejected"
 EXECUTED = "executed"
 FAILED = "failed"
+ROLLED_BACK = "rolled_back"
+CANCELLED = "cancelled"
 
+# cancelled = 审批后未执行，撤销审批；rolled_back = 已执行后按快照回滚。
+# 两者业务含义不同，不能共用一个终态。
 ALLOWED_TRANSITIONS: dict[str, dict[str, str]] = {
-    PENDING: {"approve": APPROVED, "reject": REJECTED},
-    APPROVED: {"execute": EXECUTED, "fail": FAILED},
+    PENDING: {"approve": APPROVED, "reject": REJECTED, "cancel": CANCELLED},
+    APPROVED: {"execute": EXECUTED, "fail": FAILED, "cancel": CANCELLED},
     REJECTED: {},
-    EXECUTED: {},
-    FAILED: {},
+    EXECUTED: {"rollback": ROLLED_BACK},
+    # 失败后必须重新人工审批，第一次批准不能永久有效。
+    FAILED: {"retry": PENDING, "rollback": ROLLED_BACK},
+    ROLLED_BACK: {},
+    CANCELLED: {},
 }
 
 

@@ -312,7 +312,31 @@ class ApiExecutor(BaseExecutor):
             )
         suggestion_type = str(suggestion.get("suggestion_type") or "")
         endpoint = self.config.api_endpoint_config(suggestion_type)
-        path = str(endpoint.get("path") or endpoint.get("endpoint") or "/")
+        path = str(endpoint.get("path") or endpoint.get("endpoint") or "").strip()
+        if not path or path == "/":
+            return ExecutionOutcome(
+                status="failed",
+                message=f"{suggestion_type or '该类型'}未配置执行端点，请联系管理员",
+                detail={
+                    "business_write": False,
+                    "mode": self.config.mode,
+                    "reason": "业务 API 路径为空或为根路径，禁止发起真实写库请求",
+                    "suggestion_type": suggestion_type or None,
+                },
+            )
+        token = os.environ.get("WMS_API_TOKEN") or ""
+        require_token = bool((self.config.raw.get("api") or {}).get("require_token", False))
+        if require_token and not token:
+            return ExecutionOutcome(
+                status="failed",
+                message="未配置 WMS API 令牌，已跳过真实写库，请联系管理员",
+                detail={
+                    "business_write": False,
+                    "mode": self.config.mode,
+                    "reason": "api.require_token=true 但 WMS_API_TOKEN 为空",
+                    "auth_header_present": False,
+                },
+            )
         url = f"{base_url}/{path.lstrip('/')}"
         method = str(endpoint.get("http_method") or "POST").upper()
         params = _resolve_template(endpoint.get("query_params") or {}, suggestion)
@@ -322,7 +346,6 @@ class ApiExecutor(BaseExecutor):
         body = _resolve_template(template, suggestion) if template is not None else None
 
         headers: dict[str, str] = {}
-        token = os.environ.get("WMS_API_TOKEN") or ""
         if token:
             headers["Authorization"] = f"Bearer {token}"
         request_url = str(httpx.URL(url, params=params))

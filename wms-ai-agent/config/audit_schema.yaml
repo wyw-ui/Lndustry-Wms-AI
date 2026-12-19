@@ -93,4 +93,4 @@ ddl:
       KEY idx_table (table_name)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 
-statuses: [pending, approved, rejected, executed, failed, rolled_back]
+statuses: [pending, approved, rejected, executed, failed, rolled_back, cancelled]

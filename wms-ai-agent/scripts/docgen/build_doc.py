@@ -32,7 +32,7 @@ add("""# WMS AI 全能力总览：功能、算法、关键代码与技术栈
 > 本文档是**总览索引**：列出 AI 全部功能与算法，每项附真实源码关键片段与行号，配整体流程图与技术栈。
 > 代码片段 100% 从源码自动抽取（`wms-ai-agent/scripts/docgen/extract_code.py`），未手工改写。
 > 说明：部分函数体首行显示成对双引号（源码中的空 docstring 残留，Python 合法但不规范），系原样引用，见 9.4 节披露。
-> 详细公式与推导见《算法清单与实现说明.md》；接口逐条定义见《接口总览.md》；架构细节见《技术方案与实现说明.md》；孪生接入边界见《数字孪生能力接入审计.md》。
+> 算法实现以本文档第 5 章的真实源码片段为准；接口逐条定义见《接口总览.md》；架构细节见《技术方案与实现说明.md》；审查修复记录见《审查意见逐条核对结论.md》。
 
 ---
 
@@ -121,7 +121,7 @@ flowchart LR
 
 | 项目 | 选型 | 说明 |
 |---|---|---|
-| 生产模型 | `qwen2.5:14b`（本地/局域网） | 默认 `http://192.168.3.23:11435`，数据不出内网 |
+| 生产模型 | `qwen2.5:14b`（本地/局域网） | 由 `.env` 的 `LLM_BASE_URL` 注入（联调示例 `http://192.168.3.23:11435`，不是代码默认值），数据不出内网 |
 | 后端切换 | Ollama / vLLM 双后端 | `LLM_BACKEND` 配置；vLLM 需 `--enable-auto-tool-choice --tool-call-parser hermes` |
 | 调用方式 | Native Function Calling | 工具定义由 `ToolRegistry.ollama_tools()` 生成，Ollama/vLLM 统一协议 |
 | 离线回退 | `qwen2.5:3b` | `OLLAMA_*` 仅离线演示，生产用 `LLM_*` |
@@ -141,7 +141,7 @@ flowchart LR
 | asyncua | OPC UA 只读通道（复用后台） |
 | PyYAML | 15 份配置热加载（算法参数/意图/表单/字段/审计等） |
 | httpx | 调用 WMS 后端 API（后台融合推荐） |
-| pytest | 全量测试（287 passed） |
+| pytest | 全量测试（332 passed） |
 
 ### 2.3 前端与数字孪生
 
@@ -227,9 +227,9 @@ flowchart LR
 
 | 功能 | 端点 | 实现位置 |
 |---|---|---|
-| 建议列表/详情/创建 | `/suggestions` | `app/audit/api.py` |
-| 批准/驳回/回滚 | `/suggestions/{id}/approve|reject|rollback` | `app/audit/service.py` `app/audit/state.py` |
-| 执行留痕 | `/execution-traces` `/suggestions/{id}/execution-trace` | `app/audit/store.py` |
+| 建议列表/详情/创建 | `GET/POST /suggestions`、`GET /suggestions/{id}` | `app/main.py` `app/audit/service.py` |
+| 批准/驳回/回滚/撤销审批/失败重试 | `/suggestions/{id}/approve|reject|rollback|cancel|retry` | `app/main.py` `app/audit/store.py` `app/audit/state.py` |
+| 执行留痕 | `/execution-traces` `/suggestions/{id}/execution-trace` | `app/main.py` `app/audit/store.py` |
 | 过期巡检 | `POST /suggestions/sweep` | `app/audit/staleness.py` |
 | 业务身份去重 | 内部 | `app/audit/identity.py` |
 
@@ -247,7 +247,7 @@ flowchart LR
 
 ## 5. 全部算法清单 + 关键代码
 
-> 共 12 个业务算法 + 3 个仿真算法。每个算法附**真实源码关键片段**；公式细节见《算法清单与实现说明.md》第 4 章。
+> 共 12 个业务算法 + 3 个仿真算法。每个算法附**真实源码关键片段**；公式与边界以这些片段及源码注释为准。
 
 ### 5.1 仓储优化类
 
@@ -271,7 +271,7 @@ flowchart LR
 ### 5.2 预测 / 风险 / 异常类
 
 #### 5.2.1 需求预测 `forecast_demand`
-功能：近8周出库流水预测未来 N 天需求量、趋势与置信区间；含完整日期补零与单日样本除零修复。
+功能：近8周出库流水预测未来 N 天需求量、趋势与预估区间（固定比例，不是统计置信区间）；含完整日期补零与单日样本除零修复。
 """ + code('app/algorithms/intelligence.py', 'forecast_demand', '时间序列预测主函数') + """
 
 #### 5.2.2 缺货预测 `predict_stockout`
@@ -288,6 +288,7 @@ flowchart LR
 
 #### 5.2.5 人力预测 `forecast_labor`
 功能：按历史订单/任务/拣选行预测未来 N 天人力需求（人时/人数 KPI），权重配置化。
+> 分母口径：`history_days` 是订单与任务日期的并集跨度，只用于展示整体历史覆盖范围；日均分别用 `order_history_days` / `task_history_days` 作分母。两个日均值分母不同是刻意设计，前端并排展示时应带上各自跨度字段，避免误读。
 """ + code('app/algorithms/intelligence.py', 'forecast_labor') + """
 
 #### 5.2.6 异常检测 `detect_anomalies`
@@ -300,6 +301,7 @@ flowchart LR
 
 #### 5.2.8 设备维护 `predict_maintenance`
 功能：基于维护记录间隔、耗时与成本预测下次维护窗口与故障风险。
+> 风险口径：没有任何上报时间时 `risk_level="未知"`，不因 `elapsed=0` 误报“低”；有效记录少于 2 次时，`reason` 明确写“不是真实平均间隔”。
 """ + code('app/algorithms/intelligence.py', 'predict_maintenance') + """
 
 ### 5.3 后台最终推荐类（平台融合）
@@ -346,7 +348,9 @@ flowchart LR
 """ + code('app/agent/render.py', 'has_hallucinated_number', '数字白名单兜底：回答出现工具不存在的数字则拦截') + """
 
 ### 6.4 审批状态机与执行器
-状态流转（pending → approved → executed/rejected → rolled_back）：
+状态流转（pending → approved → executed/failed/cancelled；executed/failed → rolled_back；failed → retry → pending（重新审批））：
+完整状态表（可直接核对，不再只展示 transition 函数）：
+""" + code('app/audit/state.py', 'ALLOWED_TRANSITIONS') + """
 """ + code('app/audit/state.py', 'transition') + """
 仅审计模式（AI 不直接写业务）：
 """ + code('app/audit/executor.py', 'AuditOnlyExecutor') + """
@@ -385,10 +389,10 @@ AGV 真实 HTTP 适配器（接硬件时启用）：
 - 工业级 3D 场景：`twinScene.ts` + 6 个建模模块（hall/racks/equipment/flow/materials/layout/textures）+ HDR 环境贴图。
 - 7 个业务 tab：仿真对比 / MAPF / 联合建模 / 硬件接口 / 视觉核验 / 单据核对 / ROI 看板。
 - 全局 AI Copilot 可在此页调全部 20 工具与审批/表单。
-- 数据来源四分法标注：真实 / 软件仿真 / 样例验证 / 未连接；详见《数字孪生能力接入审计.md》。
+- 数据来源四分法标注：真实 / 软件仿真 / 样例验证 / 未连接；详见本文档 7.2 节与《接口总览.md》。
 
 ### 7.3 接口总数
-AI 服务 34 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contract.json` 生成）、WMS 后端 279 个端点，前端统一从 `contract.generated.ts` 取 path。
+AI 服务 __AI_ENDPOINT_COUNT__ 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contract.json` 生成）、WMS 后端 __WMS_ENDPOINT_COUNT__ 个端点，前端统一从 `contract.generated.ts` 取 path。
 
 ---
 
@@ -429,11 +433,14 @@ AI 服务 34 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contra
 - 预测外部因子（天气/市场）：用户选择暂不做。
 
 ### 9.3 验证结果
-- 全量 pytest `287 passed`；`vite build` 通过；14 个算法真实环境全量实测 `14/14 PASS`；全菜单问答 `29/29 PASS`；建议去重 2800 次压测通过。
+- 全量 pytest `332 passed`；`vite build` 通过；历史算法工具实测批次 `14/14 PASS`（该数字不等于第 5 章能力清单项数，清单为 12 个业务算法 + 3 个仿真算法，后台融合推荐 2 项单列）；全菜单问答 `29/29 PASS`；建议去重 2800 次压测通过。
 - 数字孪生页浏览器实测 7 个 tab 全部通过，来源标注正确。
 
-### 9.4 源码瑕疵披露（本次抽取代码时发现，未擅自修改）
-- `app/agent/render.py:735` 等处存在空 docstring 残留（`""` 单独一行）：Python 合法但不规范，不影响功能，建议后续清理。
+### 9.4 源码瑕疵披露
+- 本轮三轮代码审查意见的逐条核对、修复与未修项，见 `docs/审查意见逐条核对结论.md`。
+- `app/agent/render.py:735` 等处仍有空 docstring 残留（`""` 单独一行）：Python 合法但不规范，不影响功能，暂未清理以免扩大改动面。
+- 已知但未修的设计取舍：`AuditOnlyExecutor` 在审计状态机中仍记为 `executed`，但 ROI 已按 `business_write=false` 排除，不作为真实执行；统一的 `warnings` 收集与前端集中展示尚未实现，当前由各算法/适配器在结果里就地披露。
+- 并发容量说明：`asyncio.to_thread` 使用运行时默认线程池，未给 OCR/OPC UA/孪生接口单独配置 executor；高并发大屏场景可能排队，但不会造成数据错写。
 
 ---
 
@@ -441,15 +448,27 @@ AI 服务 34 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contra
 
 | 想查什么 | 去哪里 |
 |---|---|
-| 算法公式与修复记录 | `docs/算法清单与实现说明.md` |
+| 算法公式与实现 | 本文档第 5 章（真实源码片段） |
 | 架构与模块细节 | `wms-ai-agent/技术方案与实现说明.md` |
 | 接口逐条定义 | `docs/接口总览.md`（契约真源 `config/api-contract.json`） |
-| 数字孪生接入与硬件替换点 | `docs/数字孪生能力接入审计.md` |
-| 仿真测试台说明 | `docs/数字孪生仿真测试台说明.md` |
-| 能力边界 | `docs/能力边界审计.md` |
+| 数字孪生接入与硬件替换点 | 本文档 7.2 节 + `app/twin/adapters.py` |
+| 仿真测试台 | 本文档 5.4 节 + `app/simulation/` |
+| 能力边界 | 本文档第 9 章 |
+| 审查修复记录 | `docs/审查意见逐条核对结论.md` |
 | 本文档代码片段来源 | `scripts/docgen/` 下两个脚本自动抽取。源码更新后重生成：`python extract_code.py '<spec>' > code_snippets.json` 再 `python build_doc.py`（中间 json 不入库） |
 """)
 
+_contract_data = json.loads(
+    (AGENT_ROOT / "config" / "api-contract.json").read_text(encoding="utf-8")
+)
+content = '\n'.join(parts)
+content = content.replace(
+    '__AI_ENDPOINT_COUNT__',
+    str(len(_contract_data["services"]["ai"]["endpoints"])),
+).replace(
+    '__WMS_ENDPOINT_COUNT__',
+    str(len(_contract_data["services"]["wms"]["endpoints"])),
+)
 out = Path('docs/WMS-AI全能力总览.md')
-out.write_text('\n'.join(parts), encoding='utf-8')
+out.write_text(content, encoding='utf-8')
 print(f'文档生成: {out}  行数={len(out.read_text(encoding="utf-8").splitlines())}')

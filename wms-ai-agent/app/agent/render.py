@@ -23,14 +23,16 @@ DEFAULT_QUERY_LIMIT = 50
 
 
 
-_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])-?\d+(?:\.\d+)?(?![A-Za-z0-9_])")
+_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])-?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])-?\d+(?:\.\d+)?(?![A-Za-z0-9_])")
+_ORDINAL_RE = re.compile(r"(?:第\s*)?\d+\s*(?:步|项|阶段|条|点)(?![A-Za-z0-9_])|方案\s*\d+")
 
 
 def extract_numbers(text: Any) -> set[str]:
     ""
     if text is None:
         return set()
-    return {match.group(0) for match in _NUMBER_RE.finditer(str(text))}
+    cleaned = _ORDINAL_RE.sub(" ", str(text))
+    return {match.group(0).replace(",", "") for match in _NUMBER_RE.finditer(cleaned)}
 
 
 def _tool_numbers(executed: list[dict[str, Any]]) -> set[str]:

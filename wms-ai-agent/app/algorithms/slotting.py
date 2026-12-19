@@ -20,6 +20,8 @@ def _risk_penalty(risks: list[str]) -> float:
     penalty = 12.0 * len([risk for risk in risks if risk.startswith("超")])
     if any("库位状态" in risk for risk in risks):
         penalty += 20.0
+    if any("重量缺失" in risk or "承重上限缺失" in risk or "尺寸缺失" in risk for risk in risks):
+        penalty += 6.0
     return penalty
 
 
@@ -47,7 +49,7 @@ def suggest_locations(
     frequency = order_frequency or {}
     quantity = max(1, int(quantity or 1))
     volume = _sku_volume(sku, quantity)
-    weight = (sku.weight or Decimal("0")) * quantity
+    weight = sku.weight * quantity if sku.weight is not None else None
     fefo_enabled = bool(has_batch and sku.shelf_life_days and sku.shelf_life_days > 0)
     hard_reject = bool(cfg.get("hard_reject_overload", True))
     available_statuses = {
@@ -79,7 +81,10 @@ def suggest_locations(
             risks.append(f"库位状态 {location.status} 非可用")
 
         
-        if location.max_weight is not None and weight > location.max_weight:
+        if weight is None:
+            # 不能把缺失重量当成 0kg 并标成承重合格；至少必须留下风险提示。
+            risks.append("物料重量缺失，未做承重校验")
+        elif location.max_weight is not None and weight > location.max_weight:
             if hard_reject:
                 if rejected_out is not None:
                     rejected_out.append(

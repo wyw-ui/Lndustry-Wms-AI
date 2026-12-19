@@ -77,16 +77,83 @@ _DEFAULT_PARAMS: dict[str, Any] = {
     "anomaly": {
         "task_abnormal_statuses": [5, 6, 7, 8, 9],
         "high_severity_statuses": [6, 7, 8, 9],
+        "known_inbound_statuses": [0, 1, 2, 3, 4, 9],
+        "cancelled_inbound_statuses": [0],
         "in_transit_statuses": [1, 2],
+        "severity_abs_threshold": 10,
+        "severity_ratio_threshold": 0.05,
+        "severity_ratio_min_abs": 2,
     },
-    "fulfillment": {"cancel_statuses": [7, 8], "abnormal_statuses": [5, 6]},
+    "fulfillment": {
+        # 真实 WmsOutboundOrderStatusEnum：0=已作废，9=已出库（正常终态）
+        "cancel_statuses": [0],
+        "abnormal_statuses": [5, 6, 9],
+        "high_delay_hours": 24,
+    },
+    "maintenance": {
+        "high_risk_interval_ratio": 1.2,
+        "medium_risk_cycle_ratio": 0.8,
+    },
 }
 
 ALGORITHM_VERSION = "2026-12-11.8"
 
 
 def decision_time() -> datetime:
-    return datetime.now()
+    """统一决策时刻：算法侧历史回放的唯一时间入口。
+
+    默认返回本机时区的朴素 datetime（与既有 date 运算契约一致）。设置
+    WMS_DECISION_TIMEZONE（如 Asia/Shanghai）后，按该时区取当前时间并去掉
+    tzinfo，仍返回朴素 datetime，避免 aware/naive 混用导致算法比较崩溃。
+    这样跨时区部署时"今天/日切"口径固定为配置时区，而不是随服务器时区漂移。
+    """
+    now = datetime.now()
+    tz_name = os.environ.get("WMS_DECISION_TIMEZONE", "").strip()
+    if not tz_name:
+        return now
+    try:
+        from zoneinfo import ZoneInfo
+
+        return now.astimezone(ZoneInfo(tz_name)).replace(tzinfo=None)
+    except Exception as exc:  # noqa: BLE001
+        _logger.warning("决策时区 %s 无效，沿用本机时区: %s", tz_name, exc)
+        return now
+
+
+def validate_algorithm_config(data: dict[str, Any]) -> list[str]:
+    """配置自洽校验：返回告警列表，不阻断加载（历史配置仍可读）。"""
+    warnings: list[str] = []
+    forecast = data.get("forecast")
+    if isinstance(forecast, dict):
+        legacy = forecast.get("trend_smoothing")
+        current = forecast.get("early_floor")
+        if legacy is not None and current is not None and str(legacy) != str(current):
+            warnings.append(
+                f"forecast.early_floor={current} 与旧键 trend_smoothing={legacy} 同时存在且不同；"
+                "当前实现优先 early_floor，请删除旧键避免歧义"
+            )
+    anomaly = data.get("anomaly")
+    if isinstance(anomaly, dict):
+        known = set(anomaly.get("known_inbound_statuses") or [])
+        for key in ("cancelled_inbound_statuses", "in_transit_statuses"):
+            subset = set(anomaly.get(key) or [])
+            stray = subset - known
+            if stray:
+                warnings.append(
+                    f"anomaly.{key}={sorted(subset)} 含未列入 known_inbound_statuses 的状态 {sorted(stray)}；"
+                    "这些状态仍会被跳过，但建议补齐全集避免口径不一致"
+                )
+    fulfillment = data.get("fulfillment")
+    if isinstance(fulfillment, dict):
+        cancel = set(fulfillment.get("cancel_statuses") or [])
+        abnormal = set(fulfillment.get("abnormal_statuses") or [])
+        overlap = cancel & abnormal
+        if overlap:
+            warnings.append(
+                f"fulfillment.cancel_statuses 与 abnormal_statuses 重叠 {sorted(overlap)}；"
+                "作废单据应只算取消，不应同时算异常"
+            )
+    return warnings
 
 
 def params_fingerprint() -> str:
@@ -174,6 +241,8 @@ def load_algorithm_params(path: Path | None = None) -> dict[str, Any]:
     if not isinstance(data, dict):
         return {k: dict(v) if isinstance(v, dict) else v for k, v in _DEFAULT_PARAMS.items()}
     merged = _deep_merge(_DEFAULT_PARAMS, data)
+    for warning in validate_algorithm_config(data):
+        _logger.warning("算法参数配置告警: %s", warning)
     with _LOCK:
         _CACHE[key] = (stamp, merged)
     return merged

@@ -76,7 +76,7 @@ def test_reconcile_documents_uses_text_without_ocr_engine():
     )
     assert result["ok"] is True
     assert result["summary"]["passed"] is True
-    assert "未提供" in result["ocr"]["source_label"] or "测试文本" in result["ocr"]["source_label"]
+    assert result["ocr"]["source_label"] == "已识别文本输入"
 
 
 def test_missing_document_is_rejected():

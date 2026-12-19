@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 from collections import Counter
 from typing import Any
 
@@ -30,6 +31,28 @@ def _content_data(row: dict[str, Any]) -> Any:
     if not isinstance(content, dict):
         return None
     return content.get("data")
+
+
+def _has_business_write(row: dict[str, Any]) -> bool:
+    """Audit-only 'executed' rows must not inflate the real execution rate.
+
+    Legacy rows without execution_result are kept as real executions to avoid
+    rewriting historical semantics; new audit_only rows explicitly carry
+    detail.business_write=False.
+    """
+    raw = row.get("execution_result")
+    if not raw:
+        return True
+    try:
+        payload = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return True
+    if not isinstance(payload, dict):
+        return True
+    detail = payload.get("detail")
+    if not isinstance(detail, dict):
+        detail = payload
+    return detail.get("business_write") is not False
 
 
 def _as_int(value: Any) -> int | None:
@@ -60,17 +83,41 @@ def _saving_pct(metric: str, before: float, after: float) -> float:
 
 
 def compute_roi(store: AuditStore, baseline_store: BaselineStore | None = None) -> dict[str, Any]:
-    rows = store.list(None, 100_000)
+    # 分页读取，避免旧版 10 万条硬上限导致大客户看板静默少算。
+    rows: list[dict[str, Any]] = []
+    batch_size = 10_000
+    offset = 0
+    while True:
+        try:
+            batch = store.list(None, batch_size, offset)
+            paged = True
+        except TypeError:
+            # 兼容测试替身/旧适配器只实现 list(status, limit) 的情况。
+            batch = store.list(None, batch_size)
+            paged = False
+        rows.extend(batch)
+        if not paged or len(batch) < batch_size:
+            break
+        offset += batch_size
     total = len(rows)
     statuses = Counter(str(row.get("status") or "unknown") for row in rows)
     types = Counter(str(row.get("suggestion_type") or "unknown") for row in rows)
 
-    executed = statuses.get("executed", 0)
+    audit_only_executed = sum(
+        1 for row in rows
+        if row.get("status") == "executed" and not _has_business_write(row)
+    )
+    executed = sum(
+        1 for row in rows
+        if row.get("status") == "executed" and _has_business_write(row)
+    )
     rejected = statuses.get("rejected", 0)
     approved = statuses.get("approved", 0)
+    failed = statuses.get("failed", 0)
     pending = statuses.get("pending", 0)
-    # 执行率分母 = 已有结论的建议（执行+驳回+已批准），pending 不进分母
-    decided = executed + rejected + approved
+    # 执行率分母 = 已有结论的建议（执行+驳回+失败+已批准），pending 不进分母。
+    # failed 必须计入，否则失败越多执行率虚高越严重。
+    decided = executed + rejected + failed + approved
     exec_rate = round(executed / decided, 4) if decided else None
 
     # 缺货风险：从 predict_stockout 建议里数高风险物料（字段来自真实 content）
@@ -96,7 +143,9 @@ def compute_roi(store: AuditStore, baseline_store: BaselineStore | None = None) 
     # 期中：真实已执行建议的执行结果条数（不等于节省）
     executed_with_result = sum(
         1 for row in rows
-        if row.get("status") == "executed" and row.get("execution_result")
+        if row.get("status") == "executed"
+        and row.get("execution_result")
+        and _has_business_write(row)
     )
 
     pairs = baseline_store.pairs() if baseline_store is not None else []
@@ -138,6 +187,7 @@ def compute_roi(store: AuditStore, baseline_store: BaselineStore | None = None) 
             "audit_table": "ai_suggestion",
             "total_rows": total,
             "execution_result_rows": executed_with_result,
+            "audit_only_executed_rows": audit_only_executed,
             "has_baseline_pairs": bool(pairs),
             "baseline_pair_count": len(pairs),
             "baseline_sources": sorted(avg_savings),
@@ -147,7 +197,10 @@ def compute_roi(store: AuditStore, baseline_store: BaselineStore | None = None) 
             "status_distribution": dict(statuses),
             "type_distribution": dict(types.most_common()),
             "execution_rate": exec_rate,
-            "execution_rate_basis": f"已结论建议 {decided} 条（执行 {executed} / 驳回 {rejected} / 已批准 {approved}）；pending {pending} 不计入分母",
+            "execution_rate_basis": (
+                f"已结论建议 {decided} 条（真实执行 {executed} / 驳回 {rejected} / 已批准 {approved}）；"
+                f"pending {pending} 与 audit_only 假执行 {audit_only_executed} 不计入真实执行数"
+            ),
             "executed_count": executed,
             "rejected_count": rejected,
             "pending_count": pending,
@@ -162,7 +215,7 @@ def compute_roi(store: AuditStore, baseline_store: BaselineStore | None = None) 
         },
         "unavailable": unavailable,
         "notes": [
-            "执行率=已执行/已结论；驳回代表人工判定不建议执行，不等于失败。",
+            "执行率=真实执行/已结论；audit_only 只登记审计结果，business_write=false，不计入真实执行数。驳回代表人工判定不建议执行，不等于失败。",
             "缺货风险物料数来自 predict_stockout 建议的真实 content，不代表已拦截的损失金额。",
             "收益类指标只认 real_execution 成对基线；simulation 基线单独标注仿真口径，不作为真实节省。",
             "看板数据 100% 来自真实审计库，任何数字都可回溯到具体建议 ID。",

@@ -33,6 +33,7 @@ def reconcile_three_way(
     shipment: ExtractedDoc,
     invoice: ExtractedDoc,
     amount_tolerance_pct: float = 1.0,
+    amount_tolerance_abs: float = 0.0,
 ) -> dict[str, Any]:
     """三单交叉校验。输入必须是已抽取的结构化单据；不在这里调用 OCR。"""
     issues: list[dict[str, Any]] = []
@@ -71,12 +72,19 @@ def reconcile_three_way(
             })
 
     s_amt, i_amt = _decimal(_value(shipment, "amount")), _decimal(_value(invoice, "amount"))
-    if s_amt is not None and i_amt is not None and s_amt != 0:
-        diff_pct = abs(i_amt - s_amt) / abs(s_amt) * Decimal("100")
-        if diff_pct > Decimal(str(amount_tolerance_pct)):
+    if s_amt is not None and i_amt is not None:
+        diff_abs = abs(i_amt - s_amt)
+        abs_tol = Decimal(str(amount_tolerance_abs))
+        pct_tol = Decimal(str(amount_tolerance_pct))
+        # 双容差：绝对差异在阈值内，或百分比差异在阈值内，都视为一致。
+        # 小额单据按比例判定会误报，因此绝对容差兜底；发货金额为 0 时只能用绝对容差。
+        diff_pct = (diff_abs / abs(s_amt) * Decimal("100")) if s_amt != 0 else Decimal("0")
+        blocked = diff_abs > abs_tol and (s_amt == 0 or diff_pct > pct_tol)
+        if blocked:
             add("blocking", "amount", "发票金额与发货金额差异超过容忍阈值", {
                 "发货金额": str(s_amt), "发票金额": str(i_amt),
-                "差异百分比": str(round(diff_pct, 2)), "容忍阈值": str(amount_tolerance_pct),
+                "绝对差异": str(diff_abs), "差异百分比": str(round(diff_pct, 2)),
+                "百分比阈值": str(amount_tolerance_pct), "绝对阈值": str(amount_tolerance_abs),
             })
 
     blocking = [i for i in issues if i["level"] == "blocking"]

@@ -104,14 +104,29 @@ inbound:
 anomaly:
   task_abnormal_statuses: [5, 6, 7, 8, 9]
   high_severity_statuses: [6, 7, 8, 9]
+  # 入库单真实枚举（WmsInboundOrderStatusEnum）：0已取消 1待收货 2收货中 3待质检 4待上架 9已完成。
+  # 只有落在该全集里的入库状态才参与异常判断；未知状态跳过，不误判短收。
+  known_inbound_statuses: [0, 1, 2, 3, 4, 9]
+  # 已取消单不产生短收/超收告警（已作废，不再按应收数量追责）。
+  cancelled_inbound_statuses: [0]
   in_transit_statuses: [1, 2]
   # 严重度同时看绝对差异和相对比例，避免跨 SKU 量级不可比
   severity_abs_threshold: 10
   severity_ratio_threshold: 0.05
+  # 用比例判高前的最小绝对差异，避免 1/1 这种小基数误报
+  severity_ratio_min_abs: 2
 fulfillment:
-  # 出库订单 7=已取消、8=已作废，不参与履约风险
-  cancel_statuses: [7, 8]
-  abnormal_statuses: [5, 6]
+  # 真实 WmsOutboundOrderStatusEnum：0=已作废（不参与履约风险），9=已出库（正常终态）。
+  cancel_statuses: [0]
+  # 该集合同时作用于 order.status 与 task.status；9 对出库单是已出库，
+  # 目前沿用既定口径不拆，风险见 docs/审查意见逐条核对结论.md 第 6.2 节。
+  abnormal_statuses: [5, 6, 9]
+  # 延迟超过该小时数升级为高风险
+  high_delay_hours: 24
+maintenance:
+  # 设备维护风险阈值：超过平均间隔该倍数判高，超过规则周期该倍数判中
+  high_risk_interval_ratio: 1.2
+  medium_risk_cycle_ratio: 0.8
 
 # 后台候选仲裁：默认取消后台顺序先验，避免第一候选恒赢
 backend_arbitration:

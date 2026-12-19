@@ -44,17 +44,44 @@ class AgvDispatchAdapter(ABC):
     def cancel(self, task_no: str) -> dict[str, Any]:
         ...
 
+    def complete(self, task_no: str) -> dict[str, Any]:
+        """任务正常完成；默认无操作，仿真适配器覆盖为状态迁移。"""
+        return {"ok": False, "error": "该适配器不支持 complete 命令"}
+
 
 class SimulatedAgvAdapter(AgvDispatchAdapter):
     """仿真 AGV 适配器：只登记命令与回显状态，不接任何硬件。"""
 
     kind = "simulation"
+    MAX_TRACKED = 1000
+    # 仿真任务老化时间：超时仍未 complete/cancel 的任务自动淘汰，避免长期占用 AGV。
+    TASK_TTL_SECONDS = 3600
 
     def __init__(self) -> None:
         self._tasks: dict[str, dict[str, Any]] = {}
         self._agvs: dict[str, dict[str, Any]] = {}
 
+    def _purge_expired(self) -> None:
+        now = time.time()
+        expired = [
+            task_no
+            for task_no, record in self._tasks.items()
+            if record.get("status") == "assigned"
+            and now - float(record.get("assigned_at", 0)) > self.TASK_TTL_SECONDS
+        ]
+        for task_no in expired:
+            self.cancel(task_no)
+
     def assign(self, agv_id: str, target: str, task_no: str) -> dict[str, Any]:
+        self._purge_expired()
+        task_full = task_no not in self._tasks and len(self._tasks) >= self.MAX_TRACKED
+        agv_full = agv_id not in self._agvs and len(self._agvs) >= self.MAX_TRACKED
+        if task_full or agv_full:
+            return {
+                "ok": False,
+                "source": self.kind,
+                "error": f"仿真任务/AGV 已达上限 {self.MAX_TRACKED}，请先取消旧任务",
+            }
         record = {
             "task_no": task_no,
             "agv_id": agv_id,
@@ -68,14 +95,27 @@ class SimulatedAgvAdapter(AgvDispatchAdapter):
                 "note": "仿真调度，未向真实 AGV 下发任何命令"}
 
     def status(self, agv_id: str = "") -> dict[str, Any]:
+        self._purge_expired()
         rows = [dict(v) for k, v in self._agvs.items() if not agv_id or k == agv_id]
         return {"ok": True, "source": self.kind, "agvs": rows, "count": len(rows),
                 "note": "仿真 AGV 状态，非真实遥测"}
 
+    def complete(self, task_no: str) -> dict[str, Any]:
+        task = self._tasks.get(task_no)
+        if not task:
+            return {"ok": False, "source": self.kind, "error": "仿真任务不存在或已结束"}
+        task["status"] = "completed"
+        for agv in self._agvs.values():
+            if agv.get("task_no") == task_no:
+                agv.update(state="待命", task_no="", target="")
+        self._tasks.pop(task_no, None)
+        return {"ok": True, "source": self.kind, "command": "complete", "task_no": task_no,
+                "note": "仅结束仿真任务，未向真实 AGV 下发命令"}
+
     def cancel(self, task_no: str) -> dict[str, Any]:
         task = self._tasks.pop(task_no, None)
         if not task:
-            return {"ok": False, "source": self.kind, "error": "仿真任务不存在"}
+            return {"ok": False, "source": self.kind, "error": "仿真任务不存在或已结束"}
         for agv in self._agvs.values():
             if agv.get("task_no") == task_no:
                 agv.update(state="待命", task_no="", target="")
@@ -171,9 +211,12 @@ class OpcUaSignalAdapter(DeviceSignalAdapter):
         probe = self._post("/api/opcUa/testConnection", {})
         result = probe.get("data") or {}
         connected = bool(result.get("connected")) if isinstance(result, dict) else False
-        # 端点含 localhost/127.0.0.1/simulation 视为仿真服务器，明确标注
+        # 端点字符串（含 localhost、端口、simulation 字样）一律不作为仿真判据：
+        # 客户可能把真实 OPC UA 部署在 localhost，或用 simulation 作为业务命名。
+        # 只信后台显式声明的 source / data_source。
         endpoint = str(result.get("endpoint") or result.get("serverUrl") or "") if isinstance(result, dict) else ""
-        is_sim = any(k in endpoint.lower() for k in ("localhost", "127.0.0.1", "simulation", "53530"))
+        declared = str(result.get("source") or result.get("data_source") or "").strip().lower() if isinstance(result, dict) else ""
+        is_sim = declared in {"simulation", "sim"}
         source = "unconnected" if not connected else ("simulation" if is_sim else "real")
         payload: dict[str, Any] = {
             "ok": True,
@@ -223,7 +266,9 @@ class SampleVisionAdapter(VisionAdapter):
             "source": "sample",
             "scene": scene,
             "image_path": image_path,
-            "note": "样例验证：非现场摄像头，不代表真实场景识别准确率",
+            "confidence": None,
+            "needs_review": True,
+            "note": "样例验证：非现场摄像头，不代表真实场景识别准确率；结果必须人工复核",
         }
         if not ocr_available():
             base.update(recognized=False, reason="OCR 引擎不可用，未做识别；链路已验证到接口层")

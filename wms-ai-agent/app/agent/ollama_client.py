@@ -101,6 +101,11 @@ class OllamaClient:
             return {"ok": False, "error": str(exc)}
 
 
-def message_content(response: dict[str, Any]) -> str:
-    message = response.get("message") or {}
+def message_content(response: Any) -> str:
+    """Safely extract assistant text; malformed LLM payloads must not 500 the API."""
+    if not isinstance(response, dict):
+        return ""
+    message = response.get("message")
+    if not isinstance(message, dict):
+        return ""
     return str(message.get("content") or "")

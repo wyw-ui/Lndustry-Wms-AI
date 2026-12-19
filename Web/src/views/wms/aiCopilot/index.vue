@@ -280,7 +280,9 @@
 							<el-button type="success" plain :loading="isBusy(detailRow.id)" @click="approve(detailRow)">批准</el-button>
 							<el-button type="danger" plain :disabled="isBusy(detailRow.id)" @click="reject(detailRow)">驳回</el-button>
 						</template>
-						<el-button v-else-if="detailRow.status === 'executed' || detailRow.status === 'failed'" type="warning" plain :loading="isBusy(detailRow.id)" @click="rollback(detailRow)">回滚</el-button>
+						<el-button v-if="detailRow.status === 'approved'" type="danger" plain :loading="isBusy(detailRow.id)" @click="cancelApproval(detailRow)">撤销审批</el-button>
+						<el-button v-if="detailRow.status === 'failed'" type="primary" plain :loading="isBusy(detailRow.id)" @click="retryExecution(detailRow)">失败重试</el-button>
+						<el-button v-if="detailRow.status === 'executed' || detailRow.status === 'failed'" type="warning" plain :loading="isBusy(detailRow.id)" @click="rollback(detailRow)">执行后回滚</el-button>
 					</template>
 				</div>
 			</template>
@@ -776,7 +778,8 @@ const statusOptions = [
 	{ value: 'executed', label: '已执行' },
 	{ value: 'failed', label: '执行失败' },
 	{ value: 'rejected', label: '已驳回' },
-	{ value: 'rolled_back', label: '已回滚' },
+	{ value: 'cancelled', label: '已撤销审批' },
+	{ value: 'rolled_back', label: '执行后回滚' },
 ];
 
 const healthInfo = ref<Record<string, any> | null>(null);
@@ -2668,7 +2671,8 @@ function logActionLabel(l: any): string {
 	const a = String(l?.action || l?.event || '').toLowerCase();
 	return ({
 		create: '创建建议', approve: '批准', approved: '批准', reject: '驳回', rejected: '驳回',
-		execute: '执行', executed: '执行', rollback: '回滚', rolled_back: '回滚',
+		execute: '执行', executed: '执行', rollback: '执行后回滚', rolled_back: '执行后回滚',
+		cancel: '撤销审批', cancelled: '撤销审批', retry: '失败重试', retry_after_approval: '失败重试',
 		trace: '执行留痕', execution_trace: '执行留痕', fail: '执行失败', failed: '执行失败',
 	} as Record<string, string>)[a] || '操作';
 }
@@ -2779,7 +2783,7 @@ function actorLabel(actor: any): string {
 }
 
 function statusLabel(s: string): string {
-	return ({ pending: '待审批', approved: '已批准', executed: '已执行', failed: '执行失败', rejected: '已驳回', rolled_back: '已回滚' } as Record<string, string>)[s] || s || '未知';
+	return ({ pending: '待审批', approved: '已批准', executed: '已执行', failed: '执行失败', rejected: '已驳回', cancelled: '已撤销审批', rolled_back: '执行后回滚' } as Record<string, string>)[s] || s || '未知';
 }
 
 
@@ -3105,6 +3109,53 @@ async function reject(row: AiSuggestion) {
 	}
 }
 
+async function cancelApproval(row: AiSuggestion) {
+	try {
+		await ElMessageBox.confirm(`确认撤销建议 #${row.id} 的审批？该建议尚未执行，撤销后需重新发起。`, '撤销审批', {
+			confirmButtonText: '确认撤销',
+			cancelButtonText: '取消',
+			type: 'warning',
+		});
+	} catch {
+		return;
+	}
+	track(row.id, true);
+	try {
+		try {
+			await aiApi.cancelSuggestion(row.id, APPROVER, '撤销审批');
+		} catch (e: any) {
+			if (!needsFallback(e)) throw e;
+			await postFallback(aiApi.path.cancel(row.id), { actor: APPROVER, note: '撤销审批' });
+		}
+		ElMessage.success('已撤销审批');
+		await loadSuggestions(true);
+		if (expandedId.value === row.id) await reloadDetail(row.id);
+	} catch (e: any) {
+		ElMessage.error(friendlyError(e, '撤销审批失败'));
+	} finally {
+		track(row.id, false);
+	}
+}
+
+async function retryExecution(row: AiSuggestion) {
+	track(row.id, true);
+	try {
+		try {
+			await aiApi.retrySuggestion(row.id, APPROVER, '执行失败后重新审批');
+		} catch (e: any) {
+			if (!needsFallback(e)) throw e;
+			await postFallback(aiApi.path.retry(row.id), { actor: APPROVER, note: '执行失败后重新审批' });
+		}
+		await loadSuggestions(true);
+		ElMessage.success('已回到待审批，请重新审核后再执行');
+		if (expandedId.value === row.id) await reloadDetail(row.id);
+	} catch (e: any) {
+		ElMessage.error(friendlyError(e, '失败重试失败'));
+	} finally {
+		track(row.id, false);
+	}
+}
+
 async function rollback(row: AiSuggestion) {
 	try {
 		await ElMessageBox.confirm(`确认回滚建议 #${row.id}？将按执行前快照反向写回业务库。`, '回滚建议', {
@@ -3123,7 +3174,7 @@ async function rollback(row: AiSuggestion) {
 			if (!needsFallback(e)) throw e;
 			await postFallback(aiApi.path.rollback(row.id), { actor: APPROVER, note: '测评台回滚' });
 		}
-		ElMessage.success('已回滚');
+		ElMessage.success('已执行后回滚');
 		await loadSuggestions(true);
 		if (expandedId.value === row.id) await reloadDetail(row.id);
 	} catch (e: any) {
@@ -3133,7 +3184,7 @@ async function rollback(row: AiSuggestion) {
 			if (expandedId.value === row.id) await reloadDetail(row.id);
 			const fresh = suggestions.value.find((s) => s.id === row.id);
 			ElMessage.warning(fresh?.status === 'rolled_back'
-				? '该建议此前已回滚，无需重复操作，列表已更新为最新状态'
+				? '该建议此前已执行后回滚，无需重复操作，列表已更新为最新状态'
 				: friendlyError(e, '回滚失败'));
 		} else {
 			ElMessage.error(friendlyError(e, '回滚失败'));

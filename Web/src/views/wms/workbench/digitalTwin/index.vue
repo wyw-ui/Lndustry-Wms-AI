@@ -371,7 +371,8 @@ const roiMetrics = computed(() => {
 	const a = roi.value?.available ?? {};
 	const rows: Array<{ label: string; value: string; source: string }> = [
 		{ label: '建议总数', value: a.total_suggestions != null ? String(a.total_suggestions) : '—', source: '真实审计库' },
-		{ label: '已执行', value: a.executed_count != null ? String(a.executed_count) : '—', source: '真实审计库' },
+		{ label: '真实已执行', value: a.executed_count != null ? String(a.executed_count) : '—', source: '真实审计库' },
+		{ label: '审计留痕(未写库)', value: roi.value?.data_source?.audit_only_executed_rows != null ? String(roi.value.data_source.audit_only_executed_rows) : '—', source: '审计状态，不计入真实执行' },
 		{ label: '执行率', value: a.execution_rate != null ? `${(Number(a.execution_rate) * 100).toFixed(1)}%` : '—', source: '真实审计库' },
 		{ label: '高风险缺货物料', value: a.high_risk_stockout_skus != null ? String(a.high_risk_stockout_skus) : '—', source: '真实审计库' },
 	];

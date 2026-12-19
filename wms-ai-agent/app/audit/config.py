@@ -100,6 +100,10 @@ class AuditSchema:
             raise ValueError(f"审计配置未定义逻辑表: {logical_table}") from exc
 
 
+class StartupConfigError(ValueError):
+    """必须在服务启动阶段终止的硬性配置错误，不能被降级分支吞掉。"""
+
+
 @dataclass(frozen=True)
 class ExecutionConfig:
     mode: str
@@ -114,6 +118,23 @@ class ExecutionConfig:
         if mode not in {"audit_only", "api", "sql", "dry_run"}:
             raise ValueError(f"未知执行模式: {mode}")
         return cls(mode=mode, raw=data)
+
+    def validate_startup(self) -> None:
+        """真实 API 模式启动前校验令牌，避免运行时静默跳过所有写库请求。
+
+        仅 api 模式需要令牌；dry_run / audit_only / sql 不受影响。
+        """
+        if self.mode != "api":
+            return
+        api = self.raw.get("api") or {}
+        if not bool(api.get("require_token", False)):
+            return
+        if not (os.environ.get("WMS_API_TOKEN") or "").strip():
+            raise StartupConfigError(
+                "启动校验失败：api 模式要求 api.require_token=true，"
+                "但环境变量 WMS_API_TOKEN 为空。"
+                "请配置令牌后重启，或改用 audit_only/dry_run 模式。"
+            )
 
     @property
     def audit_only_message(self) -> str:

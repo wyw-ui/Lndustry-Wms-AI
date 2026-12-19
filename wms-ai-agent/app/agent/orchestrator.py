@@ -25,6 +25,25 @@ from .render import (
     render_query_answer,
 )
 
+def _intent_examples_hint() -> str:
+    """把意图样例压成少量典型问法注入主模型，避免每次都跑独立分类器。"""
+    if yaml is None:
+        return ""
+    try:
+        path = BASE_DIR / "config" / "intent_examples.yaml"
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception:  # noqa: BLE001
+        return ""
+    lines: list[str] = []
+    for name, examples in (data.get("tools") or {}).items():
+        if not isinstance(examples, list):
+            continue
+        picks = [str(item) for item in examples[:2] if str(item).strip()]
+        if picks:
+            lines.append(f"用户这样问时选 {name}：{' / '.join(picks)}")
+    return "\n".join(lines[:40])
+
+
 SYSTEM_PROMPT = (
     "你是 WMS 仓储助手。用户用中文自然语言提问库存、波次组合、库位分配或货位优化。"
     "你必须先调用提供的工具查询真实数据，然后只根据工具返回的数字与建议回答，禁止编造或推测数量。"
@@ -54,6 +73,11 @@ SYSTEM_PROMPT = (
     "用户问系统有哪些功能或菜单时，用客户能懂的话介绍支持的业务能力（如查库存、波次、上架、拣货、盘点、移库、预测与建议），不要说『工具列表里没有』。"
 )
 
+_INTENT_HINT = _intent_examples_hint()
+if _INTENT_HINT:
+    SYSTEM_PROMPT += "\n典型问法映射（内部参考，不要向用户复述）：\n" + _INTENT_HINT
+
+
 EXTRACT_PROMPT = (
     "（仅作接口文档/调试用途，运行时禁用 prompt 降级）参数抽取器：只输出 JSON。"
     "可用 tool：query_inventory、inventory_summary、stock_movements、suggest_waves、"
@@ -63,12 +87,57 @@ EXTRACT_PROMPT = (
     "格式：{\"tool\": \"工具名或null\", \"arguments\": {}}。不要自己计算任何数字。"
 )
 
+def _compact_tool_payload(executed: list[dict[str, Any]], max_items: int = 20) -> list[dict[str, Any]]:
+    """大结果只送入前 N 条，避免撑爆 14B 上下文；原始完整结果仍保留在审计留痕里。"""
+    view = customer_view_executed(executed)
+    for call in view:
+        result = call.get("result")
+        if not isinstance(result, dict):
+            continue
+        data = result.get("data")
+        if isinstance(data, list) and len(data) > max_items:
+            result["data"] = data[:max_items]
+            meta = result.get("meta") or {}
+            meta["truncated"] = True
+            meta["returned"] = max_items
+            meta["total"] = len(data)
+            result["meta"] = meta
+    return view
+
+
 def _synthesize_tool_call(tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-    ""
+    """Build a deterministic tool call with arguments recovered from the question."""
     return {
         "id": f"semantic-{tool_name}",
         "function": {"name": tool_name, "arguments": arguments or {}},
     }
+
+
+def _recover_intent_arguments(question: str, tool_name: str, registry: ToolRegistry) -> dict[str, Any]:
+    """Recover obvious required arguments so semantic correction never calls blind."""
+    try:
+        definition = registry.get(tool_name)
+    except KeyError:
+        return {}
+    properties = (definition.parameters or {}).get("properties") or {}
+    required = (definition.parameters or {}).get("required") or []
+    recovered: dict[str, Any] = {}
+    for key in required:
+        if key == "sku_code":
+            value = _extract_sku_code(question)
+        elif key == "wave_no":
+            value = _extract_wave_no(question)
+        elif key == "entity" and tool_name == "list_records":
+            value = _infer_list_entity(question)
+        else:
+            value = None
+        if value:
+            recovered[key] = value
+    if tool_name == "list_records" and "entity" in recovered and "keyword" in properties:
+        keyword = _extract_list_keyword(question, str(recovered["entity"]))
+        if keyword:
+            recovered["keyword"] = keyword
+    return recovered
 
 
 async def _route_by_meaning(
@@ -77,30 +146,53 @@ async def _route_by_meaning(
     registry: ToolRegistry,
     client: OllamaClient,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    ""
+    """主模型优先；分类器只在低置信度时兜底，且逐个调用纠正、不去重掉其他意图。"""
+    valid_names = set(registry.names())
+    calls = [call for call in tool_calls if isinstance(call, dict)]
+    known = [
+        call for call in calls
+        if str((call.get("function") or {}).get("name") or "") in valid_names
+    ]
+    unknown = [
+        call for call in calls
+        if str((call.get("function") or {}).get("name") or "") not in valid_names
+    ]
+    # 主模型已经给出合法工具调用：不再跑分类器，避免两套决策互相覆盖。
+    if known and not unknown:
+        return known, None
+
     intent = await resolve_intent(question, client, registry.names())
-    if not intent:
-        return tool_calls, None
-    if not intent.get("tool"):
-        return [], intent
+    best_tool = str((intent or {}).get("tool") or "")
+    if best_tool not in valid_names:
+        # 分类器无结论/判无关，但主模型有合法调用时，保留模型结果。
+        return known, intent
 
-    best_tool = intent["tool"]
+    if not calls:
+        arguments = _recover_intent_arguments(question, best_tool, registry)
+        return [_synthesize_tool_call(best_tool, arguments)], intent
 
-    if not tool_calls:
-        return [_synthesize_tool_call(best_tool)], intent
-
-    current_names = [str((c.get("function") or {}).get("name") or "") for c in tool_calls]
-    if best_tool in current_names:
-        return tool_calls, intent
-
-
-    corrected = list(tool_calls)
-    first = corrected[0]
-    function = first.get("function") or {}
-    old_args = dict(function.get("arguments") or {})
-    best_params = (registry.get(best_tool).parameters or {}).get("properties") or {}
-    compatible = {k: v for k, v in old_args.items() if k in best_params}
-    corrected[0] = {**first, "function": {**function, "name": best_tool, "arguments": compatible}}
+    try:
+        best_params = (registry.get(best_tool).parameters or {}).get("properties") or {}
+    except KeyError:
+        return known, intent
+    recovered = _recover_intent_arguments(question, best_tool, registry)
+    corrected = list(known)
+    seen = {
+        str((call.get("function") or {}).get("name") or "") for call in corrected
+    }
+    for call in unknown:
+        # 只纠正模型选错/未注册的调用，且同一工具只补一次，避免重复调用吞掉其他意图。
+        if best_tool in seen:
+            continue
+        function = call.get("function") or {}
+        old_args = dict(function.get("arguments") or {})
+        compatible = {key: value for key, value in old_args.items() if key in best_params}
+        for key, value in recovered.items():
+            compatible.setdefault(key, value)
+        corrected.append(
+            {**call, "function": {**function, "name": best_tool, "arguments": compatible}}
+        )
+        seen.add(best_tool)
     return corrected, intent
 
 
@@ -440,7 +532,7 @@ class Orchestrator:
                 system_message,
                 user_message,
                 assistant_message,
-                {"role": "tool", "content": json.dumps(customer_view_executed(executed), ensure_ascii=False)},
+                {"role": "tool", "content": json.dumps(_compact_tool_payload(executed), ensure_ascii=False)},
             ],
             options={"temperature": 0},
         )

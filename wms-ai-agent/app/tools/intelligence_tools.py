@@ -50,8 +50,9 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
             result = forecast_demand(
-                movements, selected, days=int(days or 7),
+                movements, selected, days=int(days if days is not None else 7),
                 params=algorithm_section("forecast"),
+                as_of=as_of,
             )
             returned = min(len(result), 10)
             return ToolResult(
@@ -80,12 +81,13 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             forecasts = forecast_demand(
                 movements, selected, days=horizon_days,
                 params=algorithm_section("forecast"),
+                as_of=as_of,
             )
             result = predict_stockout(
                 forecasts,
                 adapter.query_inventory(limit=200),
                 adapter.stock_warnings(),
-                horizon_days=int(horizon_days or 14),
+                horizon_days=int(horizon_days if horizon_days is not None else 14),
                 receipts=adapter.inbound_receipts(),
                 params=algorithm_section("inbound"),
                 as_of=as_of,
@@ -119,6 +121,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             forecasts = forecast_demand(
                 movements, selected, days=14,
                 params=algorithm_section("forecast"),
+                as_of=as_of,
             )
             inventory = adapter.query_inventory(
                 warehouse_code=warehouse_code or None, limit=200
@@ -165,7 +168,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
             forecasts = forecast_demand(
-                movements, selected, days=14, params=algorithm_section("forecast")
+                movements, selected, days=14, params=algorithm_section("forecast"), as_of=as_of
             )
             result = suggest_transfer(
                 adapter.query_inventory(limit=200),
@@ -207,8 +210,9 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 orders,
                 tasks,
                 warehouse_code=warehouse_code or None,
-                days=int(days or 7),
+                days=int(days if days is not None else 7),
                 params=algorithm_section("labor"),
+                as_of=as_of,
             )
             return ToolResult(
                 ok=True,
@@ -307,7 +311,12 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 devices = filtered
             else:
                 warnings = []
-            result = predict_maintenance(devices, records, as_of=as_of)
+            result = predict_maintenance(
+                devices,
+                records,
+                as_of=as_of,
+                params=algorithm_section("maintenance"),
+            )
             returned = min(len(result), 10)
             return ToolResult(
                 ok=True,
@@ -383,7 +392,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
     definitions = [
         (
             "forecast_demand",
-            "基于近8周出库流水预测未来N天物料需求量、趋势与置信区间；返回具体数字。",
+            "基于近8周出库流水预测未来N天物料需求量、趋势与预估区间；返回具体数字。",
             {"sku_code": "物料编码或名称，可选，不填则自动取流水最活跃的物料", "days": "预测天数，默认7"},
             ["forecast_demand_tool", ("days", int)],
         ),
@@ -462,7 +471,10 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 parameters={
                     "type": "object",
                     "properties": {
-                        key: {"type": "string" if key in {"sku_code", "warehouse_code", "order_no", "device_id", "wave_no"} else "integer", "description": value}
+                        key: {
+                            "type": "integer" if key in {"days", "horizon_days"} else "string",
+                            "description": value,
+                        }
                         for key, value in properties.items()
                     },
                     "required": required,

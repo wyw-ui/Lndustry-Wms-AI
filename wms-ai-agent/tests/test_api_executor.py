@@ -48,15 +48,19 @@ def test_api_executor_uses_real_endpoint_token_and_body_code(monkeypatch):
     assert "json" not in captured["kwargs"]
 
 
-def test_api_executor_fails_on_admin_net_body_code_401(monkeypatch):
+def test_api_executor_fails_before_write_when_real_token_missing(monkeypatch):
     config = ExecutionConfig.from_yaml(
         BASE_DIR / "config" / "execution.api_realtime.yaml"
     )
     monkeypatch.delenv("WMS_API_TOKEN", raising=False)
-    monkeypatch.setattr(
-        "app.audit.executor.httpx.request",
-        lambda *_args, **_kwargs: FakeResponse({"code": 401, "message": "未授权"}),
-    )
+    called = False
+
+    def _unexpected_request(*_args, **_kwargs):
+        nonlocal called
+        called = True
+        return FakeResponse({"code": 200, "message": "ok"})
+
+    monkeypatch.setattr("app.audit.executor.httpx.request", _unexpected_request)
 
     outcome = ApiExecutor(config).execute(
         {"id": 8, "suggestion_type": "suggest_replenishment", "content": {}}
@@ -64,5 +68,6 @@ def test_api_executor_fails_on_admin_net_body_code_401(monkeypatch):
 
     assert outcome.status == "failed"
     assert outcome.detail["business_write"] is False
-    assert outcome.detail["body_code"] == 401
-    assert "401" in outcome.message and "未授权" in outcome.message
+    assert outcome.detail["auth_header_present"] is False
+    assert "WMS API 令牌" in outcome.message
+    assert called is False

@@ -4,7 +4,7 @@
 > 本文档是**总览索引**：列出 AI 全部功能与算法，每项附真实源码关键片段与行号，配整体流程图与技术栈。
 > 代码片段 100% 从源码自动抽取（`wms-ai-agent/scripts/docgen/extract_code.py`），未手工改写。
 > 说明：部分函数体首行显示成对双引号（源码中的空 docstring 残留，Python 合法但不规范），系原样引用，见 9.4 节披露。
-> 详细公式与推导见《算法清单与实现说明.md》；接口逐条定义见《接口总览.md》；架构细节见《技术方案与实现说明.md》；孪生接入边界见《数字孪生能力接入审计.md》。
+> 算法实现以本文档第 5 章的真实源码片段为准；接口逐条定义见《接口总览.md》；架构细节见《技术方案与实现说明.md》；审查修复记录见《审查意见逐条核对结论.md》。
 
 ---
 
@@ -93,7 +93,7 @@ flowchart LR
 
 | 项目 | 选型 | 说明 |
 |---|---|---|
-| 生产模型 | `qwen2.5:14b`（本地/局域网） | 默认 `http://192.168.3.23:11435`，数据不出内网 |
+| 生产模型 | `qwen2.5:14b`（本地/局域网） | 由 `.env` 的 `LLM_BASE_URL` 注入（联调示例 `http://192.168.3.23:11435`，不是代码默认值），数据不出内网 |
 | 后端切换 | Ollama / vLLM 双后端 | `LLM_BACKEND` 配置；vLLM 需 `--enable-auto-tool-choice --tool-call-parser hermes` |
 | 调用方式 | Native Function Calling | 工具定义由 `ToolRegistry.ollama_tools()` 生成，Ollama/vLLM 统一协议 |
 | 离线回退 | `qwen2.5:3b` | `OLLAMA_*` 仅离线演示，生产用 `LLM_*` |
@@ -113,7 +113,7 @@ flowchart LR
 | asyncua | OPC UA 只读通道（复用后台） |
 | PyYAML | 15 份配置热加载（算法参数/意图/表单/字段/审计等） |
 | httpx | 调用 WMS 后端 API（后台融合推荐） |
-| pytest | 全量测试（287 passed） |
+| pytest | 全量测试（332 passed） |
 
 ### 2.3 前端与数字孪生
 
@@ -199,9 +199,9 @@ flowchart LR
 
 | 功能 | 端点 | 实现位置 |
 |---|---|---|
-| 建议列表/详情/创建 | `/suggestions` | `app/audit/api.py` |
-| 批准/驳回/回滚 | `/suggestions/{id}/approve|reject|rollback` | `app/audit/service.py` `app/audit/state.py` |
-| 执行留痕 | `/execution-traces` `/suggestions/{id}/execution-trace` | `app/audit/store.py` |
+| 建议列表/详情/创建 | `GET/POST /suggestions`、`GET /suggestions/{id}` | `app/main.py` `app/audit/service.py` |
+| 批准/驳回/回滚/撤销审批/失败重试 | `/suggestions/{id}/approve|reject|rollback|cancel|retry` | `app/main.py` `app/audit/store.py` `app/audit/state.py` |
+| 执行留痕 | `/execution-traces` `/suggestions/{id}/execution-trace` | `app/main.py` `app/audit/store.py` |
 | 过期巡检 | `POST /suggestions/sweep` | `app/audit/staleness.py` |
 | 业务身份去重 | 内部 | `app/audit/identity.py` |
 
@@ -219,7 +219,7 @@ flowchart LR
 
 ## 5. 全部算法清单 + 关键代码
 
-> 共 12 个业务算法 + 3 个仿真算法。每个算法附**真实源码关键片段**；公式细节见《算法清单与实现说明.md》第 4 章。
+> 共 12 个业务算法 + 3 个仿真算法。每个算法附**真实源码关键片段**；公式与边界以这些片段及源码注释为准。
 
 ### 5.1 仓储优化类
 
@@ -280,7 +280,7 @@ def suggest_waves(
 
 #### 5.1.2 库位分配 `suggest_locations`
 功能：为物料推荐候选库位，AUTO 评分 / COI / FEFO 策略，承重容积硬否决 + 同类聚集 + 距离软风险。
-**源码**：`wms-ai-agent/app/algorithms/slotting.py:26-185`　·　硬否决与软风险打分主函数
+**源码**：`wms-ai-agent/app/algorithms/slotting.py:28-190`　·　硬否决与软风险打分主函数
 
 ```python
 def suggest_locations(
@@ -307,7 +307,7 @@ def suggest_locations(
     frequency = order_frequency or {}
     quantity = max(1, int(quantity or 1))
     volume = _sku_volume(sku, quantity)
-    weight = (sku.weight or Decimal("0")) * quantity
+    weight = sku.weight * quantity if sku.weight is not None else None
     fefo_enabled = bool(has_batch and sku.shelf_life_days and sku.shelf_life_days > 0)
     hard_reject = bool(cfg.get("hard_reject_overload", True))
     available_statuses = {
@@ -388,7 +388,7 @@ def suggest_reslot(
 
 #### 5.1.4 拣货路径 `suggest_pick_path`
 功能：NEAREST 最近邻 / S_SHAPE 蛇形 / RETURN 返回型路径规划，拥堵与设备口径与公式一致。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:806-933`　·　路径策略与耗时计算
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:963-1094`　·　路径策略与耗时计算
 
 ```python
 def suggest_pick_path(
@@ -402,6 +402,7 @@ def suggest_pick_path(
 ) -> dict[str, Any]:
     ""
     cfg = params or {}
+    active_filter_note = ""
     raw_active = cfg.get("active_task_statuses")
     if raw_active is not None:
         active_statuses: set[int] = set()
@@ -410,7 +411,10 @@ def suggest_pick_path(
                 active_statuses.add(int(value))
             except (TypeError, ValueError):
                 continue
-        tasks = [task for task in tasks if task.status in active_statuses]
+        filtered = [task for task in tasks if task.status in active_statuses]
+        if not filtered:
+            active_filter_note = "当前快照无活跃任务，拥堵系数不作为耗时依据"
+        tasks = filtered
     coords = {
         location.code: (float(location.row_no), float(location.col_no))
         for location in locations
@@ -422,8 +426,8 @@ def suggest_pick_path(
             "routing_strategy": str(routing_strategy or "NEAREST").upper(),
             "ordered_locations": [],
             "stop_count": 0,
-            "estimated_distance": {"value": 0.0, "unit": "坐标格", "note": "无可用库位坐标"},
-            "estimated_minutes": {"value": 0.0, "unit": "分钟"},
+            "estimated_distance": {"value": None, "unit": "坐标格", "note": "无可用库位坐标，距离不可用（不是0）"},
+            "estimated_minutes": {"value": None, "unit": "分钟", "note": "无可用库位坐标，耗时不可用"},
             "congestion_factor": "无库位坐标，未估算",
             "device_availability": "无库位坐标，未估算",
             "method": "无可用库位坐标，未生成路径",
@@ -432,10 +436,6 @@ def suggest_pick_path(
     points = [code for code in dict.fromkeys(pick_codes) if code in coords]
     if not points:
         points = sorted(coords)[:5]
-    anchor = (
-        min(coords[code][0] for code in points),
-        min(coords[code][1] for code in points),
-    )
 > （下略，完整实现见源码文件）
 ```
 
@@ -443,8 +443,8 @@ def suggest_pick_path(
 ### 5.2 预测 / 风险 / 异常类
 
 #### 5.2.1 需求预测 `forecast_demand`
-功能：近8周出库流水预测未来 N 天需求量、趋势与置信区间；含完整日期补零与单日样本除零修复。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:45-160`　·　时间序列预测主函数
+功能：近8周出库流水预测未来 N 天需求量、趋势与预估区间（固定比例，不是统计置信区间）；含完整日期补零与单日样本除零修复。
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:45-169`　·　时间序列预测主函数
 
 ```python
 def forecast_demand(
@@ -452,6 +452,7 @@ def forecast_demand(
     sku_code: str | None = None,
     days: int = 7,
     params: dict[str, Any] | None = None,
+    as_of: datetime | None = None,
 ) -> list[dict[str, Any]]:
     ""
     cfg = params or {}
@@ -464,18 +465,26 @@ def forecast_demand(
     min_season_samples = max(2, int(cfg.get("min_seasonal_samples", 14) or 14))
     seasonal_blend = _dec(cfg.get("seasonal_blend", 0.4))
     seasonal_blend = max(Decimal("0"), min(seasonal_blend, Decimal("1")))
-    horizon = max(1, min(int(days or 7), 90))
-    grouped: dict[tuple[int, str], dict[Any, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+    horizon = max(1, min(int(days if days is not None else 7), 90))
+    cutoff = as_of.date() if as_of else None
+    grouped: dict[int, dict[Any, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+    codes: dict[int, str] = {}
     for movement in movements:
         if not _is_outbound(movement) or not movement.occurred_at:
             continue
+        day = _date(movement.occurred_at)
+        if cutoff is not None and day is not None and day > cutoff:
+            continue
         if sku_code and sku_code not in f"{movement.sku_code or ''} {movement.sku_name or ''}":
             continue
-        key = (movement.sku_id, movement.sku_code or movement.sku_name or str(movement.sku_id))
-        grouped[key][_date(movement.occurred_at)] += abs(movement.quantity)
+        code = movement.sku_code or movement.sku_name or str(movement.sku_id)
+        # 同一物料编码/名称变化时只保留一条序列，不能被拆成两个预测结果。
+        codes.setdefault(movement.sku_id, code)
+        grouped[movement.sku_id][day] += abs(movement.quantity)
 
     results: list[dict[str, Any]] = []
-    for (sku_id, code), daily in grouped.items():
+    for sku_id, daily in grouped.items():
+        code = codes[sku_id]
         dates = sorted(day for day in daily if day is not None)
         if not dates:
             continue
@@ -483,22 +492,13 @@ def forecast_demand(
         last_day = dates[-1]
         span_days = (last_day - first_day).days + 1
         filled: dict[Any, Decimal] = {}
-        for offset in range(span_days):
-            day = first_day + timedelta(days=offset)
-            filled[day] = daily.get(day, Decimal("0"))
-        full_dates = sorted(filled)
-        values = [filled[day] for day in full_dates]
-        historical = sum(values, Decimal("0"))
-        average = historical / Decimal(len(values))
-        trend = Decimal("0")
-        method_core = "样本不足，按最近日均静态外推"
 > （下略，完整实现见源码文件）
 ```
 
 
 #### 5.2.2 缺货预测 `predict_stockout`
 功能：预测需求 × 当前可用库存 × 预警阈值算缺货天数与高中低风险；**在途入库已纳入计算**。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:228-298`　·　在途口径见 _in_transit_summary:163
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:248-325`　·　在途口径见 _in_transit_summary:163
 
 ```python
 def predict_stockout(
@@ -511,6 +511,7 @@ def predict_stockout(
     as_of: datetime | None = None,
 ) -> list[dict[str, Any]]:
     ""
+    horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))
     warning_by_sku: dict[int, list[StockWarning]] = defaultdict(list)
     for warning in warnings:
         warning_by_sku[warning.sku_id].append(warning)
@@ -527,32 +528,31 @@ def predict_stockout(
         info = transit.get(sku_id)
         in_transit_qty = info["qty"] if info else Decimal("0")
         arrival_days = info["arrival_days"] if info else None
+        arrival_text = "未知" if arrival_days is None else str(arrival_days)
+        estimated_count = int((info or {}).get("estimated_count") or 0)
+        estimate_note = (
+            f"（其中 {estimated_count} 单无预约到货日，按默认 {arrival_text} 天估算）"
+            if estimated_count else ""
+        )
         if daily > 0 and info and Decimal(arrival_days or 0) <= on_hand_days:
             days_left = (available + in_transit_qty) / daily
             effective_available = available + in_transit_qty
             transit_note = (
                 f"已计入在途 {in_transit_qty.quantize(Decimal('0.01'))} 件，"
-                f"预计 {arrival_days} 天到货，到货前库存可支撑"
+                f"预计 {arrival_text} 天到货，到货前库存可支撑{estimate_note}"
             )
         else:
             days_left = on_hand_days
             effective_available = available
             if info:
                 transit_note = (
-                    f"在途 {in_transit_qty.quantize(Decimal('0.01'))} 件预计 {arrival_days} 天到货，"
-                    f"晚于当前可售天数，短期风险未解除"
-                )
-            else:
-                transit_note = "无在途入库单据"
-
-        threshold = warning_by_sku.get(sku_id) or []
 > （下略，完整实现见源码文件）
 ```
 
 
 #### 5.2.3 动态补货 `suggest_replenishment`
 功能：预测需求 × 补货周期 − 可用库存，算动态补货量与触发原因，替代固定阈值。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:301-367`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:328-426`
 
 ```python
 def suggest_replenishment(
@@ -566,12 +566,23 @@ def suggest_replenishment(
     as_of: datetime | None = None,
 ) -> list[dict[str, Any]]:
     ""
+    horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))
+    lead_time_days = max(0, int(lead_time_days if lead_time_days is not None else 0))
     stock_by_sku: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
     for item in inventory:
         stock_by_sku[item.sku_id] += item.available_qty
     warning_by_sku: dict[int, StockWarning] = {}
+    warning_by_sku_warehouse: dict[tuple[int, str], StockWarning] = {}
     for warning in warnings:
         warning_by_sku.setdefault(warning.sku_id, warning)
+        if warning.warehouse_code:
+            warning_by_sku_warehouse.setdefault(
+                (warning.sku_id, warning.warehouse_code), warning
+            )
+    warehouses_by_sku: dict[int, set[str]] = defaultdict(set)
+    for item in inventory:
+        if item.warehouse_code:
+            warehouses_by_sku[item.sku_id].add(item.warehouse_code)
     transit = _in_transit_summary(receipts, params, as_of=as_of)
     cover_days = Decimal(horizon_days + max(0, lead_time_days))
     results: list[dict[str, Any]] = []
@@ -582,31 +593,20 @@ def suggest_replenishment(
         info = transit.get(sku_id)
         in_transit_qty = info["qty"] if info else Decimal("0")
         arrival_days = info["arrival_days"] if info else None
+        arrival_text = "未知" if arrival_days is None else str(arrival_days)
         counted_transit = (
             in_transit_qty
             if info and Decimal(arrival_days if arrival_days is not None else cover_days) <= cover_days
             else Decimal("0")
         )
         effective_available = available + counted_transit
-        target = daily * cover_days
-        suggested = max(Decimal("0"), target - effective_available)
-        warning = warning_by_sku.get(sku_id)
-        min_stock = warning.min_stock if warning else Decimal("0")
-        if min_stock > 0 and effective_available <= min_stock:
-            trigger = "低于安全库存但无预测消耗" if suggested <= 0 else "预测缺口 + 低于预警阈值"
-        elif suggested > 0:
-            trigger = "预测缺口"
-        else:
-            trigger = "库存充足"
-        if counted_transit > 0:
-            transit_note = f"已扣减在途 {counted_transit.quantize(Decimal('0.01'))}，预计到货 {arrival_days} 天"
 > （下略，完整实现见源码文件）
 ```
 
 
 #### 5.2.4 跨仓调拨 `suggest_transfer`
 功能：从有货仓调到缺货仓，算数量/源目标仓/在途口径；修正预测缺口计算。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:370-507`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:429-566`
 
 ```python
 def suggest_transfer(
@@ -660,7 +660,8 @@ def suggest_transfer(
 
 #### 5.2.5 人力预测 `forecast_labor`
 功能：按历史订单/任务/拣选行预测未来 N 天人力需求（人时/人数 KPI），权重配置化。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:510-561`
+> 分母口径：`history_days` 是订单与任务日期的并集跨度，只用于展示整体历史覆盖范围；日均分别用 `order_history_days` / `task_history_days` 作分母。两个日均值分母不同是刻意设计，前端并排展示时应带上各自跨度字段，避免误读。
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:569-633`
 
 ```python
 def forecast_labor(
@@ -669,6 +670,7 @@ def forecast_labor(
     warehouse_code: str | None = None,
     days: int = 7,
     params: dict[str, Any] | None = None,
+    as_of: datetime | None = None,
 ) -> dict[str, Any]:
     ""
     cfg = params or {}
@@ -676,45 +678,44 @@ def forecast_labor(
     w_task = float(cfg.get("weight_per_task", 0.5))
     w_line = float(cfg.get("weight_per_pick_line", 0))
     shift_hours = float(cfg.get("shift_hours", 8))
-    horizon = max(1, min(int(days or 7), 90))
+    horizon = max(1, min(int(days if days is not None else 7), 90))
+    cutoff = as_of.date() if as_of else None
     filtered_orders = [
-        order for order in orders if not warehouse_code or order.warehouse_code == warehouse_code
+        order for order in orders
+        if (not warehouse_code or order.warehouse_code == warehouse_code)
+        and (cutoff is None or not order.created_at or order.created_at.date() <= cutoff)
     ]
     filtered_tasks = [
-        task for task in tasks if not warehouse_code or task.warehouse_code == warehouse_code
+        task for task in tasks
+        if (not warehouse_code or task.warehouse_code == warehouse_code)
+        and (cutoff is None or not task.created_at or task.created_at.date() <= cutoff)
     ]
-    dates = [order.created_at.date() for order in filtered_orders if order.created_at]
-    dates.extend(task.created_at.date() for task in filtered_tasks if task.created_at)
-    span = max(1, (max(dates) - min(dates)).days + 1) if dates else 1
-    daily_orders = len(filtered_orders) / span
-    daily_tasks = len(filtered_tasks) / span
+    order_dates = [order.created_at.date() for order in filtered_orders if order.created_at]
+    task_dates = [task.created_at.date() for task in filtered_tasks if task.created_at]
+    all_dates = order_dates + task_dates
+    span = max(1, (max(all_dates) - min(all_dates)).days + 1) if all_dates else 1
+    order_span = max(1, (max(order_dates) - min(order_dates)).days + 1) if order_dates else 0
+    task_span = max(1, (max(task_dates) - min(task_dates)).days + 1) if task_dates else 0
+    # 订单与任务各自除以自己的历史跨度，避免日期范围差异大时日均值被并集稀释。
+    daily_orders = len(filtered_orders) / order_span if order_span else 0.0
+    daily_tasks = len(filtered_tasks) / task_span if task_span else 0.0
     daily_lines = (
-        sum(abs(getattr(task, "pick_line_count", 0) or 0) for task in filtered_tasks) / span
-        if w_line > 0
+        sum(abs(getattr(task, "pick_line_count", 0) or 0) for task in filtered_tasks) / task_span
+        if w_line > 0 and task_span
         else 0.0
     )
     labor_hours = daily_orders * w_order + daily_tasks * w_task + daily_lines * w_line
     return {
         "warehouse_code": warehouse_code or "全部仓",
         "history_days": span,
-        "avg_orders_per_day": round(daily_orders, 2),
-        "avg_tasks_per_day": round(daily_tasks, 2),
-        "avg_pick_lines_per_day": round(daily_lines, 2),
-        "forecast_orders": round(daily_orders * horizon, 2),
-        "forecast_tasks": round(daily_tasks * horizon, 2),
-        "forecast_labor_hours": round(labor_hours * horizon, 2),
-        "suggested_headcount": max(1, round(labor_hours / shift_hours, 1)),
-        "horizon_days": horizon,
-        "weight_source": "config/algorithm_params.yaml（业务经验值，后续可 OLS 校准）",
-        "pick_line_source": (
-            "已接入真实拣选行字段" if w_line > 0 else "未接真实拣选行字段，本版不计入"
+        "order_history_days": order_span,
 > （下略，完整实现见源码文件）
 ```
 
 
 #### 5.2.6 异常检测 `detect_anomalies`
 功能：聚合入库短收、盘点差异、盘点录入缺失、任务异常，输出异常清单与根因线索。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:564-674`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:636-770`
 
 ```python
 def detect_anomalies(
@@ -736,6 +737,17 @@ def detect_anomalies(
         for value in inbound_cfg.get("in_transit_statuses", [1, 2])
         if str(value).strip() != ""
     }
+    known_statuses = {
+        int(value)
+        for value in cfg.get("known_inbound_statuses", [0, 1, 2, 3, 4, 9])
+        if str(value).strip() != ""
+    }
+    # 已取消入库单不再产生短收/超收告警：业务上已作废，不能按应收数量追责。
+    cancelled_statuses = {
+        int(value)
+        for value in cfg.get("cancelled_inbound_statuses", [0])
+        if str(value).strip() != ""
+    }
     high_severity_statuses = {
         int(value)
         for value in cfg.get("high_severity_statuses", [6, 7, 8, 9])
@@ -743,32 +755,21 @@ def detect_anomalies(
     }
     severity_abs = _dec(cfg.get("severity_abs_threshold", 10))
     severity_ratio = _dec(cfg.get("severity_ratio_threshold", Decimal("0.05")))
+    severity_ratio_min_abs = _dec(cfg.get("severity_ratio_min_abs", 2))
 
     def severity_of(delta: Decimal, baseline: Decimal | None) -> str:
         difference = abs(delta)
-        if baseline and baseline > 0 and difference / abs(baseline) >= severity_ratio:
-            return "高"
-        return "高" if difference > severity_abs else "中"
-
-    findings: list[dict[str, Any]] = []
-    for receipt in receipts:
-        if receipt.order_status is not None and receipt.order_status in transit_statuses:
-            continue
-        delta = receipt.expect_qty - receipt.recv_qty
-        if delta > 0:
-            findings.append(
-                {
-                    "type": "入库短收",
-                    "doc_no": receipt.order_no,
-                    "sku_code": receipt.sku_code,
-                    "delta_qty": str(delta),
+        # 小基数 100% 差异不能仅凭比例判高，必须同时达到绝对量门槛。
+        if (
+            baseline
+            and baseline > 0
 > （下略，完整实现见源码文件）
 ```
 
 
 #### 5.2.7 履约风险 `predict_fulfillment_risk`
 功能：按计划时间/任务进度/历史履约率识别延迟风险订单并给出升级建议。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:677-747`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:773-845`
 
 ```python
 def predict_fulfillment_risk(
@@ -776,14 +777,15 @@ def predict_fulfillment_risk(
 ) -> list[dict[str, Any]]:
     ""
     cfg = params or {}
+    high_delay_hours = float(cfg.get("high_delay_hours", 24))
     cancel_statuses = {
         int(value)
-        for value in cfg.get("cancel_statuses", [7, 8])
+        for value in cfg.get("cancel_statuses", [0])
         if str(value).strip() != ""
     }
     abnormal_statuses = {
         int(value)
-        for value in cfg.get("abnormal_statuses", [5, 6])
+        for value in cfg.get("abnormal_statuses", [5, 6, 9])
         if str(value).strip() != ""
     }
     active_orders = [
@@ -796,7 +798,8 @@ def predict_fulfillment_risk(
         if (order.ship_time or order.task_finish_time)
         and (order.ship_time or order.task_finish_time) <= order.plan_time
     )
-    on_time_rate = on_time / len(valid) if valid else 1.0
+    # 无历史时可算出货率时必须留空，不能冒充 100% 履约。
+    on_time_rate = round(on_time / len(valid), 3) if valid else None
     results: list[dict[str, Any]] = []
     for order in active_orders:
         if not order.plan_time:
@@ -813,63 +816,62 @@ def predict_fulfillment_risk(
             risk = "高"
             escalation = "立即通知主管，核查任务异常并改派"
         elif delay_hours > 0:
-            risk = "高" if delay_hours > 24 else "中"
-            escalation = "重新承诺交期并优先安排复核发货"
-        elif actual is None:
+            risk = "高" if delay_hours > high_delay_hours else "中"
 > （下略，完整实现见源码文件）
 ```
 
 
 #### 5.2.8 设备维护 `predict_maintenance`
 功能：基于维护记录间隔、耗时与成本预测下次维护窗口与故障风险。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:750-803`
+> 风险口径：没有任何上报时间时 `risk_level="未知"`，不因 `elapsed=0` 误报“低”；有效记录少于 2 次时，`reason` 明确写“不是真实平均间隔”。
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:848-940`
 
 ```python
 def predict_maintenance(
     devices: list[Device],
     records: list[MaintenanceRecord],
     as_of: datetime | None = None,
+    params: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     ""
+    cfg = params or {}
+    high_ratio = float(cfg.get("high_risk_interval_ratio", 1.2))
+    medium_ratio = float(cfg.get("medium_risk_cycle_ratio", 0.8))
     by_device: dict[int, list[MaintenanceRecord]] = defaultdict(list)
     for record in records:
         by_device[record.device_id].append(record)
     results: list[dict[str, Any]] = []
     for device in devices:
-        items = sorted(
-            by_device.get(device.id, []),
-            key=lambda record: record.report_time or datetime.min,
-        )
+        items = by_device.get(device.id, [])
         if not items:
             continue
+        # 无 report_time 的记录不参与排序、间隔、“近 N 次”文案和平均值，单独披露。
+        dated_items = [record for record in items if record.report_time]
+        timed_items = sorted(dated_items, key=lambda record: record.report_time)
+        # 全部记录都没有时间时，平均值只能退化为对全部记录统计，并明确披露。
+        base_items = timed_items or items
         intervals = [
-            (items[index].report_time - items[index - 1].report_time).days
-            for index in range(1, len(items))
-            if items[index].report_time and items[index - 1].report_time
+            (timed_items[index].report_time - timed_items[index - 1].report_time).days
+            for index in range(1, len(timed_items))
         ]
         interval = sum(intervals) / len(intervals) if intervals else float(device.maintain_cycle or 30)
-        last = items[-1].report_time
+        last = timed_items[-1].report_time if timed_items else None
         next_window = last + timedelta(days=max(1, int(interval))) if last else None
         elapsed = ((as_of or datetime.now()) - last).days if last else 0
         cycle = device.maintain_cycle or 30
-        risk = "高" if elapsed > interval * 1.2 else ("中" if elapsed > cycle * 0.8 else "低")
-        avg_labor = sum(record.labor_minutes for record in items) / len(items) / 60
-        avg_cost = sum((record.total_cost for record in items), Decimal("0")) / len(items)
-        results.append(
-            {
-                "device_code": device.code,
-                "device_name": device.name,
-                "maintenance_type": items[-1].maintenance_type,
-                "sample_records": len(items),
-                "avg_interval_days": round(interval, 1),
-                "last_report_time": last.isoformat() if last else None,
-                "next_maintenance_window": next_window.isoformat() if next_window else None,
-                "elapsed_days": elapsed,
-                "risk_level": risk,
-                "avg_labor_hours": round(avg_labor, 2),
-                "avg_cost": str(avg_cost.quantize(Decimal("0.01"))),
-                "reason": f"近{len(items)}次维护平均间隔 {interval:.1f} 天，已过 {elapsed} 天，规则周期 {cycle} 天",
-            }
+        # 没有任何上报时间时无法判断风险，不能因为 elapsed=0 就报“低”。
+        if not timed_items:
+            risk = "未知"
+        else:
+            risk = "高" if elapsed > interval * high_ratio else ("中" if elapsed > cycle * medium_ratio else "低")
+        # 适配器已把空值归一为 0；这里再兜底，保证纯函数被其他调用方传入 None 时不崩。
+        # 平均值基数与 sample_records/reason 统一，避免间隔用有效记录、成本用全部记录。
+        # 与 avg_cost 一样走 Decimal，避免脏数据里的 float/Decimal 分钟被 int() 截断。
+        avg_labor = float(
+            sum((_dec(record.labor_minutes or 0) for record in base_items), Decimal("0"))
+            / len(base_items) / 60
+        )
+        avg_cost = sum((_dec(record.total_cost) for record in base_items), Decimal("0")) / len(base_items)
 > （下略，完整实现见源码文件）
 ```
 
@@ -942,7 +944,7 @@ def run_simulation(
 
 #### 5.4.2 MAPF 时序拥堵 `plan_mapf`
 功能：真实库位平面建图 + 无冲突路径（pymapf prioritized）+ 拥堵热区；`data_source=simulation`。
-**源码**：`wms-ai-agent/app/simulation/mapf.py:56-183`
+**源码**：`wms-ai-agent/app/simulation/mapf.py:56-184`
 
 ```python
 def plan_mapf(
@@ -957,6 +959,7 @@ def plan_mapf(
 
     agv_count: 注入的虚拟 AGV 台数（软件假设）。每台 AGV 认领一张单的首个拣货库位平面格。
     """
+    agv_count = max(1, min(int(agv_count if agv_count is not None else 3), max(1, int(max_agents))))
     try:
         import pymapf  # type: ignore
     except ImportError:
@@ -989,7 +992,6 @@ def plan_mapf(
         if len(goals) >= min(agv_count, max_agents):
             break
 
-    if not goals:
 > （下略，完整实现见源码文件）
 ```
 
@@ -1053,7 +1055,7 @@ def solve_jobasrp(
 ## 6. 核心引擎关键代码
 
 ### 6.1 工具注册表（全部能力的统一入口）
-**源码**：`wms-ai-agent/app/tools/registry.py:17-88`　·　register/call/ollama_tools 三件套
+**源码**：`wms-ai-agent/app/tools/registry.py:44-124`　·　register/call/ollama_tools 三件套
 
 ```python
 class ToolRegistry:
@@ -1079,35 +1081,35 @@ class ToolRegistry:
     async def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
         if name not in self._handlers:
             raise KeyError(f"未注册工具: {name}")
-        args = arguments or {}
-        if not isinstance(args, dict):
+        raw_args = arguments or {}
+        if not isinstance(raw_args, dict):
             raise ValueError("工具参数必须是对象")
 
         definition = self._definitions[name]
         parameters = definition.parameters or {}
         required = parameters.get("required") or []
         properties = parameters.get("properties") or {}
+        # 没有声明参数 schema 的工具不接受任何 LLM 传参，避免幻觉字段透传到 handler。
+        if not properties and raw_args:
+            raise ValueError("该能力不接受参数，请直接提问或按表单填写后再提交。")
+        # LLM 偶尔会补出不存在的参数或把数字写成字符串；先按声明收敛，再校验必填。
+        args = {
+            key: _coerce_value(key, value, properties.get(key) or {})
+            for key, value in raw_args.items()
+            if key in properties
+        }
         missing: list[str] = []
         for key in required:
             value = args.get(key)
             if value is None or (isinstance(value, str) and not value.strip()):
                 missing.append(key)
-        if missing:
-            labels: list[str] = []
-            for key in missing:
-                schema = properties.get(key) or {}
-                description = str(schema.get("description") or "").strip()
-                labels.append(description or key)
-            raise ValueError("缺少必填信息：" + "、".join(labels) + "，请补充后再试。")
-
-        handler = self._handlers[name]
 > （下略，完整实现见源码文件）
 ```
 
 
 ### 6.2 Agent 编排与意图纠正
 编排器主类 `Orchestrator`（`app/agent/orchestrator.py:267-458`）负责：工具调用执行、参数补全、全菜单问法识别、无关问题拒答。复合意图语义纠正关键代码：
-**源码**：`wms-ai-agent/app/agent/orchestrator.py:74-104`　·　语义路由：模型选工具与原生 tool call 不一致时纠正
+**源码**：`wms-ai-agent/app/agent/orchestrator.py:143-196`　·　语义路由：模型选工具与原生 tool call 不一致时纠正
 
 ```python
 async def _route_by_meaning(
@@ -1116,36 +1118,51 @@ async def _route_by_meaning(
     registry: ToolRegistry,
     client: OllamaClient,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    ""
+    """主模型优先；分类器只在低置信度时兜底，且逐个调用纠正、不去重掉其他意图。"""
+    valid_names = set(registry.names())
+    calls = [call for call in tool_calls if isinstance(call, dict)]
+    known = [
+        call for call in calls
+        if str((call.get("function") or {}).get("name") or "") in valid_names
+    ]
+    unknown = [
+        call for call in calls
+        if str((call.get("function") or {}).get("name") or "") not in valid_names
+    ]
+    # 主模型已经给出合法工具调用：不再跑分类器，避免两套决策互相覆盖。
+    if known and not unknown:
+        return known, None
+
     intent = await resolve_intent(question, client, registry.names())
-    if not intent:
-        return tool_calls, None
-    if not intent.get("tool"):
-        return [], intent
+    best_tool = str((intent or {}).get("tool") or "")
+    if best_tool not in valid_names:
+        # 分类器无结论/判无关，但主模型有合法调用时，保留模型结果。
+        return known, intent
 
-    best_tool = intent["tool"]
+    if not calls:
+        arguments = _recover_intent_arguments(question, best_tool, registry)
+        return [_synthesize_tool_call(best_tool, arguments)], intent
 
-    if not tool_calls:
-        return [_synthesize_tool_call(best_tool)], intent
-
-    current_names = [str((c.get("function") or {}).get("name") or "") for c in tool_calls]
-    if best_tool in current_names:
-        return tool_calls, intent
-
-
-    corrected = list(tool_calls)
-    first = corrected[0]
-    function = first.get("function") or {}
-    old_args = dict(function.get("arguments") or {})
-    best_params = (registry.get(best_tool).parameters or {}).get("properties") or {}
-    compatible = {k: v for k, v in old_args.items() if k in best_params}
-    corrected[0] = {**first, "function": {**function, "name": best_tool, "arguments": compatible}}
-    return corrected, intent
+    try:
+        best_params = (registry.get(best_tool).parameters or {}).get("properties") or {}
+    except KeyError:
+        return known, intent
+    recovered = _recover_intent_arguments(question, best_tool, registry)
+    corrected = list(known)
+    seen = {
+        str((call.get("function") or {}).get("name") or "") for call in corrected
+    }
+    for call in unknown:
+        # 只纠正模型选错/未注册的调用，且同一工具只补一次，避免重复调用吞掉其他意图。
+        if best_tool in seen:
+            continue
+        function = call.get("function") or {}
+> （下略，完整实现见源码文件）
 ```
 
 
 意图识别（独立 LLM 分类器 + 护栏）：
-**源码**：`wms-ai-agent/app/agent/intent_router.py:132-174`
+**源码**：`wms-ai-agent/app/agent/intent_router.py:132-181`
 
 ```python
 async def resolve_intent(
@@ -1184,19 +1201,22 @@ async def resolve_intent(
                 break
     tool, guardrail = _apply_guardrails(question, tool, config, available_tools)
     if tool is None:
-        return {"tool": None, "raw": raw, "method": "llm-classification", "irrelevant": True}
+        if raw.lower() in {"none", "null", "无", "无关"}:
+            return {"tool": None, "raw": raw, "method": "llm-classification", "irrelevant": True}
+        _logger.warning(
+            "意图分类结果无法匹配工具，保留模型原工具调用：question=%s, raw=%r",
+            str(question)[:200],
+            raw[:200],
+        )
+        return None
 
-    return {
-        "tool": tool,
-        "raw": raw,
-        "method": guardrail or "llm-classification",
-    }
+> （下略，完整实现见源码文件）
 ```
 
 
 ### 6.3 防幻觉确定性渲染
 查询类工具不走 LLM 归纳，数字逐字照抄；非查询类归纳后做白名单校验：
-**源码**：`wms-ai-agent/app/agent/render.py:733-764`　·　QUERY_TOOLS 命中直接确定性渲染
+**源码**：`wms-ai-agent/app/agent/render.py:735-766`　·　QUERY_TOOLS 命中直接确定性渲染
 
 ```python
 def render_query_answer(
@@ -1233,7 +1253,7 @@ def render_query_answer(
     return "\n".join(lines)
 ```
 
-**源码**：`wms-ai-agent/app/agent/render.py:51-64`　·　数字白名单兜底：回答出现工具不存在的数字则拦截
+**源码**：`wms-ai-agent/app/agent/render.py:53-66`　·　数字白名单兜底：回答出现工具不存在的数字则拦截
 
 ```python
 def has_hallucinated_number(answer: str, executed: list[dict[str, Any]]) -> bool:
@@ -1254,8 +1274,24 @@ def has_hallucinated_number(answer: str, executed: list[dict[str, Any]]) -> bool
 
 
 ### 6.4 审批状态机与执行器
-状态流转（pending → approved → executed/rejected → rolled_back）：
-**源码**：`wms-ai-agent/app/audit/state.py:27-33`
+状态流转（pending → approved → executed/failed/cancelled；executed/failed → rolled_back；failed → retry → pending（重新审批））：
+完整状态表（可直接核对，不再只展示 transition 函数）：
+**源码**：`wms-ai-agent/app/audit/state.py:14-23`
+
+```python
+ALLOWED_TRANSITIONS: dict[str, dict[str, str]] = {
+    PENDING: {"approve": APPROVED, "reject": REJECTED, "cancel": CANCELLED},
+    APPROVED: {"execute": EXECUTED, "fail": FAILED, "cancel": CANCELLED},
+    REJECTED: {},
+    EXECUTED: {"rollback": ROLLED_BACK},
+    # 失败后必须重新人工审批，第一次批准不能永久有效。
+    FAILED: {"retry": PENDING, "rollback": ROLLED_BACK},
+    ROLLED_BACK: {},
+    CANCELLED: {},
+}
+```
+
+**源码**：`wms-ai-agent/app/audit/state.py:34-40`
 
 ```python
 def transition(status: str, action: str) -> str:
@@ -1290,7 +1326,7 @@ class AuditOnlyExecutor(BaseExecutor):
 ```
 
 真实 API 执行器（人工批准后经 WMS 后端 API 写库，含前置校验与留痕）：
-**源码**：`wms-ai-agent/app/audit/executor.py:298-445`　·　前置校验/快照/token 调用/留痕，节选
+**源码**：`wms-ai-agent/app/audit/executor.py:298-468`　·　前置校验/快照/token 调用/留痕，节选
 
 ```python
 class ApiExecutor(BaseExecutor):
@@ -1310,51 +1346,55 @@ class ApiExecutor(BaseExecutor):
             )
         suggestion_type = str(suggestion.get("suggestion_type") or "")
         endpoint = self.config.api_endpoint_config(suggestion_type)
-        path = str(endpoint.get("path") or endpoint.get("endpoint") or "/")
+        path = str(endpoint.get("path") or endpoint.get("endpoint") or "").strip()
+        if not path or path == "/":
+            return ExecutionOutcome(
+                status="failed",
+                message=f"{suggestion_type or '该类型'}未配置执行端点，请联系管理员",
+                detail={
+                    "business_write": False,
+                    "mode": self.config.mode,
+                    "reason": "业务 API 路径为空或为根路径，禁止发起真实写库请求",
+                    "suggestion_type": suggestion_type or None,
+                },
+            )
+        token = os.environ.get("WMS_API_TOKEN") or ""
+        require_token = bool((self.config.raw.get("api") or {}).get("require_token", False))
+        if require_token and not token:
+            return ExecutionOutcome(
+                status="failed",
+                message="未配置 WMS API 令牌，已跳过真实写库，请联系管理员",
+                detail={
+                    "business_write": False,
+                    "mode": self.config.mode,
+                    "reason": "api.require_token=true 但 WMS_API_TOKEN 为空",
+                    "auth_header_present": False,
+                },
+            )
         url = f"{base_url}/{path.lstrip('/')}"
         method = str(endpoint.get("http_method") or "POST").upper()
         params = _resolve_template(endpoint.get("query_params") or {}, suggestion)
-        if not isinstance(params, dict):
-            params = {}
-        template = endpoint.get("body_template")
-        body = _resolve_template(template, suggestion) if template is not None else None
-
-        headers: dict[str, str] = {}
-        token = os.environ.get("WMS_API_TOKEN") or ""
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        request_url = str(httpx.URL(url, params=params))
-        common = {
-            "business_write": False,
-            "mode": self.config.mode,
-            "url": request_url,
-            "http_method": method,
-            "query_params": params,
-            "auth_header_present": bool(token),
-        }
-
-        precheck_ok, precheck_detail = _run_precheck(
-            self.config, suggestion_type, suggestion, headers
-        )
-        if not precheck_ok:
-            reason = precheck_detail.get("error") or precheck_detail.get("fail_message")
 > （下略，完整实现见源码文件）
 ```
 
 
 ### 6.5 单据 OCR 三单核对
-**源码**：`wms-ai-agent/app/ocr/engine.py:42-72`　·　收货单/发货单/发票交叉校验
+**源码**：`wms-ai-agent/app/ocr/engine.py:70-116`　·　收货单/发货单/发票交叉校验
 
 ```python
 def reconcile_documents(
     receipt: dict[str, Any],
     shipment: dict[str, Any],
     invoice: dict[str, Any],
-    amount_tolerance_pct: float = 1.0,
+    amount_tolerance_pct: float | None = None,
+    amount_tolerance_abs: float | None = None,
 ) -> dict[str, Any]:
     """三单核对主入口。每单可传 text（已识别文本）或 image_path（需 OCR 引擎）。"""
+    tolerance = default_amount_tolerance_pct() if amount_tolerance_pct is None else float(amount_tolerance_pct)
+    abs_tolerance = default_amount_tolerance_abs() if amount_tolerance_abs is None else float(amount_tolerance_abs)
     docs: dict[str, Any] = {}
     ocr_notes: list[str] = []
+    sources: dict[str, str] = {}
     for key, payload in (("receipt", receipt), ("shipment", shipment), ("invoice", invoice)):
         payload = payload or {}
         text = str(payload.get("text") or "")
@@ -1365,37 +1405,72 @@ def reconcile_documents(
                 return {"ok": False, "error": f"{key} 图片识别失败：{recognized.get('error')}"}
             text = str(recognized["text"])
             ocr_notes.append(f"{key}: RapidOCR 识别 {recognized.get('line_count', 0)} 行")
+            sources[key] = "图片 OCR 识别"
         elif not text:
             return {"ok": False, "error": f"{key} 未提供 text 或 image_path"}
+        else:
+            sources[key] = "已识别文本输入"
         docs[key] = extract_doc(key, text)
 
-    result = reconcile_three_way(docs["receipt"], docs["shipment"], docs["invoice"], amount_tolerance_pct)
-    result["ok"] = True
+    result = reconcile_three_way(docs["receipt"], docs["shipment"], docs["invoice"], tolerance, abs_tolerance)
+    business_ok = bool(result["summary"]["passed"])
+    # ok 表示三单核对业务通过，不再用 True 覆盖 blocking 差异。
+    result["ok"] = business_ok
+    result["business_ok"] = business_ok
+    unique_sources = set(sources.values())
     result["ocr"] = {
         "engine": "RapidOCR" if ocr_available() else "未提供（本次使用已识别文本）",
         "notes": ocr_notes or ["本次输入为已识别文本，未调用 OCR 引擎"],
-        "source_label": "测试文本" if not ocr_notes else "图片 OCR 识别",
-    }
-    return result
+        "sources": sources,
+        "source_label": (
+            "图片 OCR 识别" if unique_sources == {"图片 OCR 识别"}
+            else "已识别文本输入" if unique_sources == {"已识别文本输入"}
+            else "混合输入（图片 OCR / 文本）"
+        ),
+> （下略，完整实现见源码文件）
 ```
 
 
 ### 6.6 ROI 收益看板
-**源码**：`wms-ai-agent/app/analytics/roi.py:62-170`　·　真实审计 + 成对基线；无基线收益明确为空
+**源码**：`wms-ai-agent/app/analytics/roi.py:85-223`　·　真实审计 + 成对基线；无基线收益明确为空
 
 ```python
 def compute_roi(store: AuditStore, baseline_store: BaselineStore | None = None) -> dict[str, Any]:
-    rows = store.list(None, 100_000)
+    # 分页读取，避免旧版 10 万条硬上限导致大客户看板静默少算。
+    rows: list[dict[str, Any]] = []
+    batch_size = 10_000
+    offset = 0
+    while True:
+        try:
+            batch = store.list(None, batch_size, offset)
+            paged = True
+        except TypeError:
+            # 兼容测试替身/旧适配器只实现 list(status, limit) 的情况。
+            batch = store.list(None, batch_size)
+            paged = False
+        rows.extend(batch)
+        if not paged or len(batch) < batch_size:
+            break
+        offset += batch_size
     total = len(rows)
     statuses = Counter(str(row.get("status") or "unknown") for row in rows)
     types = Counter(str(row.get("suggestion_type") or "unknown") for row in rows)
 
-    executed = statuses.get("executed", 0)
+    audit_only_executed = sum(
+        1 for row in rows
+        if row.get("status") == "executed" and not _has_business_write(row)
+    )
+    executed = sum(
+        1 for row in rows
+        if row.get("status") == "executed" and _has_business_write(row)
+    )
     rejected = statuses.get("rejected", 0)
     approved = statuses.get("approved", 0)
+    failed = statuses.get("failed", 0)
     pending = statuses.get("pending", 0)
-    # 执行率分母 = 已有结论的建议（执行+驳回+已批准），pending 不进分母
-    decided = executed + rejected + approved
+    # 执行率分母 = 已有结论的建议（执行+驳回+失败+已批准），pending 不进分母。
+    # failed 必须计入，否则失败越多执行率虚高越严重。
+    decided = executed + rejected + failed + approved
     exec_rate = round(executed / decided, 4) if decided else None
 
     # 缺货风险：从 predict_stockout 建议里数高风险物料（字段来自真实 content）
@@ -1405,49 +1480,48 @@ def compute_roi(store: AuditStore, baseline_store: BaselineStore | None = None) 
         if row.get("suggestion_type") != "predict_stockout":
             continue
         data = _content_data(row)
-        if not isinstance(data, list):
-            continue
-        for item in data:
-            if not isinstance(item, dict):
-                continue
-            level = str(item.get("risk_level") or "")
-            if level:
-                risk_levels[level] += 1
-            if level in {"高", "high", "HIGH", "critical", "CRITICAL"}:
-                code = str(item.get("sku_code") or "")
-                if code:
-                    high_risk_skus.add(code)
-
-    # 期中：真实已执行建议的执行结果条数（不等于节省）
-    executed_with_result = sum(
-        1 for row in rows
-        if row.get("status") == "executed" and row.get("execution_result")
-    )
-
-    pairs = baseline_store.pairs() if baseline_store is not None else []
-    savings: dict[str, dict[str, list[float]]] = {}
-    for row in pairs:
-        metric = str(row.get("metric") or "")
-        key = _BASELINE_METRIC_MAP.get(metric)
 > （下略，完整实现见源码文件）
 ```
 
 
 ### 6.7 数字孪生硬件接入适配器（等真实硬件只换这里）
 AGV 仿真适配器（当前）：
-**源码**：`wms-ai-agent/app/twin/adapters.py:48-83`
+**源码**：`wms-ai-agent/app/twin/adapters.py:52-123`
 
 ```python
 class SimulatedAgvAdapter(AgvDispatchAdapter):
     """仿真 AGV 适配器：只登记命令与回显状态，不接任何硬件。"""
 
     kind = "simulation"
+    MAX_TRACKED = 1000
+    # 仿真任务老化时间：超时仍未 complete/cancel 的任务自动淘汰，避免长期占用 AGV。
+    TASK_TTL_SECONDS = 3600
 
     def __init__(self) -> None:
         self._tasks: dict[str, dict[str, Any]] = {}
         self._agvs: dict[str, dict[str, Any]] = {}
 
+    def _purge_expired(self) -> None:
+        now = time.time()
+        expired = [
+            task_no
+            for task_no, record in self._tasks.items()
+            if record.get("status") == "assigned"
+            and now - float(record.get("assigned_at", 0)) > self.TASK_TTL_SECONDS
+        ]
+        for task_no in expired:
+            self.cancel(task_no)
+
     def assign(self, agv_id: str, target: str, task_no: str) -> dict[str, Any]:
+        self._purge_expired()
+        task_full = task_no not in self._tasks and len(self._tasks) >= self.MAX_TRACKED
+        agv_full = agv_id not in self._agvs and len(self._agvs) >= self.MAX_TRACKED
+        if task_full or agv_full:
+            return {
+                "ok": False,
+                "source": self.kind,
+                "error": f"仿真任务/AGV 已达上限 {self.MAX_TRACKED}，请先取消旧任务",
+            }
         record = {
             "task_no": task_no,
             "agv_id": agv_id,
@@ -1460,24 +1534,11 @@ class SimulatedAgvAdapter(AgvDispatchAdapter):
         return {"ok": True, "source": self.kind, "command": "assign", **record,
                 "note": "仿真调度，未向真实 AGV 下发任何命令"}
 
-    def status(self, agv_id: str = "") -> dict[str, Any]:
-        rows = [dict(v) for k, v in self._agvs.items() if not agv_id or k == agv_id]
-        return {"ok": True, "source": self.kind, "agvs": rows, "count": len(rows),
-                "note": "仿真 AGV 状态，非真实遥测"}
-
-    def cancel(self, task_no: str) -> dict[str, Any]:
-        task = self._tasks.pop(task_no, None)
-        if not task:
-            return {"ok": False, "source": self.kind, "error": "仿真任务不存在"}
-        for agv in self._agvs.values():
-            if agv.get("task_no") == task_no:
-                agv.update(state="待命", task_no="", target="")
-        return {"ok": True, "source": self.kind, "command": "cancel", "task_no": task_no,
-                "note": "仅取消仿真任务，未向真实 AGV 下发命令"}
+> （下略，完整实现见源码文件）
 ```
 
 AGV 真实 HTTP 适配器（接硬件时启用）：
-**源码**：`wms-ai-agent/app/twin/adapters.py:86-132`　·　填厂商 base_url 与命令路径即可
+**源码**：`wms-ai-agent/app/twin/adapters.py:126-172`　·　填厂商 base_url 与命令路径即可
 
 ```python
 class HttpAgvAdapter(AgvDispatchAdapter):
@@ -1529,7 +1590,7 @@ class HttpAgvAdapter(AgvDispatchAdapter):
 ```
 
 设备信号（OPC UA，来源自动判定 real/simulation/unconnected）：
-**源码**：`wms-ai-agent/app/twin/adapters.py:146-193`
+**源码**：`wms-ai-agent/app/twin/adapters.py:186-236`
 
 ```python
 class OpcUaSignalAdapter(DeviceSignalAdapter):
@@ -1560,9 +1621,12 @@ class OpcUaSignalAdapter(DeviceSignalAdapter):
         probe = self._post("/api/opcUa/testConnection", {})
         result = probe.get("data") or {}
         connected = bool(result.get("connected")) if isinstance(result, dict) else False
-        # 端点含 localhost/127.0.0.1/simulation 视为仿真服务器，明确标注
+        # 端点字符串（含 localhost、端口、simulation 字样）一律不作为仿真判据：
+        # 客户可能把真实 OPC UA 部署在 localhost，或用 simulation 作为业务命名。
+        # 只信后台显式声明的 source / data_source。
         endpoint = str(result.get("endpoint") or result.get("serverUrl") or "") if isinstance(result, dict) else ""
-        is_sim = any(k in endpoint.lower() for k in ("localhost", "127.0.0.1", "simulation", "53530"))
+        declared = str(result.get("source") or result.get("data_source") or "").strip().lower() if isinstance(result, dict) else ""
+        is_sim = declared in {"simulation", "sim"}
         source = "unconnected" if not connected else ("simulation" if is_sim else "real")
         payload: dict[str, Any] = {
             "ok": True,
@@ -1574,14 +1638,11 @@ class OpcUaSignalAdapter(DeviceSignalAdapter):
                 "simulation": "后台连接的是仿真/本地 OPC UA 服务器，非真实设备信号",
                 "real": "后台连接真实 OPC UA 服务器；节点语义仍需现场标定",
             }[source],
-        }
-        if connected and node_ids:
-            read = self._post("/api/opcUa/read", {"nodeIds": node_ids[:200]})
 > （下略，完整实现见源码文件）
 ```
 
 视觉识别（样例 → 真实只换实现）：
-**源码**：`wms-ai-agent/app/twin/adapters.py:207-253`
+**源码**：`wms-ai-agent/app/twin/adapters.py:250-298`
 
 ```python
 class SampleVisionAdapter(VisionAdapter):
@@ -1603,7 +1664,9 @@ class SampleVisionAdapter(VisionAdapter):
             "source": "sample",
             "scene": scene,
             "image_path": image_path,
-            "note": "样例验证：非现场摄像头，不代表真实场景识别准确率",
+            "confidence": None,
+            "needs_review": True,
+            "note": "样例验证：非现场摄像头，不代表真实场景识别准确率；结果必须人工复核",
         }
         if not ocr_available():
             base.update(recognized=False, reason="OCR 引擎不可用，未做识别；链路已验证到接口层")
@@ -1627,14 +1690,12 @@ class SampleVisionAdapter(VisionAdapter):
             fields["location_codes"] = re.findall(r"\b\d-\d-\d-\d\b", text)[:10]
             fields["quantity_tokens"] = re.findall(r"\b\d{1,4}\b", text)[:10]
         elif scene == "palletizing":
-            fields["layer_keywords"] = [w for w in ("层", "托", "码垛", "料箱") if w in text]
-        else:
 > （下略，完整实现见源码文件）
 ```
 
 
 ### 6.8 配置驱动 SQL 适配器（通用性的核心）
-**源码**：`wms-ai-agent/app/adapters/sql_adapter.py:76-675`　·　参数化 SQL + 标识符白名单，节选
+**源码**：`wms-ai-agent/app/adapters/sql_adapter.py:83-714`　·　参数化 SQL + 标识符白名单，节选
 
 ```python
 class SqlAdapter(WmsAdapter):
@@ -1678,10 +1739,10 @@ class SqlAdapter(WmsAdapter):
             column = self._column(entity, field)
             return f"{self._alias(entity)}.{_ident(column)}"
 
-        return _TOKEN_RE.sub(replace, template)
-
-    def build_sql(self, query_name: str, filters: Mapping[str, Any] | None = None) -> tuple[str, list[Any]]:
-        ""
+        resolved = _TOKEN_RE.sub(replace, template)
+        leftover = _TOKEN_RE.search(resolved)
+        if leftover:
+            raise AdapterError(
 > （下略，完整实现见源码文件）
 ```
 
@@ -1699,10 +1760,10 @@ class SqlAdapter(WmsAdapter):
 - 工业级 3D 场景：`twinScene.ts` + 6 个建模模块（hall/racks/equipment/flow/materials/layout/textures）+ HDR 环境贴图。
 - 7 个业务 tab：仿真对比 / MAPF / 联合建模 / 硬件接口 / 视觉核验 / 单据核对 / ROI 看板。
 - 全局 AI Copilot 可在此页调全部 20 工具与审批/表单。
-- 数据来源四分法标注：真实 / 软件仿真 / 样例验证 / 未连接；详见《数字孪生能力接入审计.md》。
+- 数据来源四分法标注：真实 / 软件仿真 / 样例验证 / 未连接；详见本文档 7.2 节与《接口总览.md》。
 
 ### 7.3 接口总数
-AI 服务 34 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contract.json` 生成）、WMS 后端 279 个端点，前端统一从 `contract.generated.ts` 取 path。
+AI 服务 36 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contract.json` 生成）、WMS 后端 279 个端点，前端统一从 `contract.generated.ts` 取 path。
 
 ---
 
@@ -1743,11 +1804,14 @@ AI 服务 34 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contra
 - 预测外部因子（天气/市场）：用户选择暂不做。
 
 ### 9.3 验证结果
-- 全量 pytest `287 passed`；`vite build` 通过；14 个算法真实环境全量实测 `14/14 PASS`；全菜单问答 `29/29 PASS`；建议去重 2800 次压测通过。
+- 全量 pytest `332 passed`；`vite build` 通过；历史算法工具实测批次 `14/14 PASS`（该数字不等于第 5 章能力清单项数，清单为 12 个业务算法 + 3 个仿真算法，后台融合推荐 2 项单列）；全菜单问答 `29/29 PASS`；建议去重 2800 次压测通过。
 - 数字孪生页浏览器实测 7 个 tab 全部通过，来源标注正确。
 
-### 9.4 源码瑕疵披露（本次抽取代码时发现，未擅自修改）
-- `app/agent/render.py:735` 等处存在空 docstring 残留（`""` 单独一行）：Python 合法但不规范，不影响功能，建议后续清理。
+### 9.4 源码瑕疵披露
+- 本轮三轮代码审查意见的逐条核对、修复与未修项，见 `docs/审查意见逐条核对结论.md`。
+- `app/agent/render.py:735` 等处仍有空 docstring 残留（`""` 单独一行）：Python 合法但不规范，不影响功能，暂未清理以免扩大改动面。
+- 已知但未修的设计取舍：`AuditOnlyExecutor` 在审计状态机中仍记为 `executed`，但 ROI 已按 `business_write=false` 排除，不作为真实执行；统一的 `warnings` 收集与前端集中展示尚未实现，当前由各算法/适配器在结果里就地披露。
+- 并发容量说明：`asyncio.to_thread` 使用运行时默认线程池，未给 OCR/OPC UA/孪生接口单独配置 executor；高并发大屏场景可能排队，但不会造成数据错写。
 
 ---
 
@@ -1755,10 +1819,11 @@ AI 服务 34 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contra
 
 | 想查什么 | 去哪里 |
 |---|---|
-| 算法公式与修复记录 | `docs/算法清单与实现说明.md` |
+| 算法公式与实现 | 本文档第 5 章（真实源码片段） |
 | 架构与模块细节 | `wms-ai-agent/技术方案与实现说明.md` |
 | 接口逐条定义 | `docs/接口总览.md`（契约真源 `config/api-contract.json`） |
-| 数字孪生接入与硬件替换点 | `docs/数字孪生能力接入审计.md` |
-| 仿真测试台说明 | `docs/数字孪生仿真测试台说明.md` |
-| 能力边界 | `docs/能力边界审计.md` |
+| 数字孪生接入与硬件替换点 | 本文档 7.2 节 + `app/twin/adapters.py` |
+| 仿真测试台 | 本文档 5.4 节 + `app/simulation/` |
+| 能力边界 | 本文档第 9 章 |
+| 审查修复记录 | `docs/审查意见逐条核对结论.md` |
 | 本文档代码片段来源 | `scripts/docgen/` 下两个脚本自动抽取。源码更新后重生成：`python extract_code.py '<spec>' > code_snippets.json` 再 `python build_doc.py`（中间 json 不入库） |

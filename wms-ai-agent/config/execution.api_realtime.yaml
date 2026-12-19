@@ -9,6 +9,8 @@ audit_only:
 api:
   base_url: "http://127.0.0.1:5005"
   timeout_seconds: 30
+  # 真实写库必须携带 WMS_API_TOKEN；未配置时直接失败，不静默发未授权请求。
+  require_token: true
   endpoints:
     # 幂等重算 wms_inventory.qty；路径来自统一契约，无 body，query 传 warehouseId。
     suggest_replenishment:

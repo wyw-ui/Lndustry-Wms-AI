@@ -98,11 +98,11 @@ def test_labor_forecast_and_empty():
     result = forecast_labor(orders, tasks, days=7)
     assert result["forecast_labor_hours"] > 0 and result["suggested_headcount"] >= 1
     empty = forecast_labor([], [], days=7)
-    assert empty["avg_orders_per_day"] == 0 and empty["suggested_headcount"] >= 1
+    assert empty["avg_orders_per_day"] == 0 and empty["suggested_headcount"] == 0
 
 
 def test_anomalies_detected_and_clean():
-    receipts = [InboundReceipt(id=1, order_no="R1", sku_id=1, sku_code="sku1", expect_qty=100, recv_qty=90)]
+    receipts = [InboundReceipt(id=1, order_no="R1", sku_id=1, sku_code="sku1", expect_qty=100, recv_qty=90, order_status=9)]
     checks = [CheckResult(id=1, order_no="C1", sku_id=1, sku_code="sku1", book_qty=50, real_qty=45, item_count=3, input_count=2)]
     tasks = [TaskRecord(id=1, task_no="T1", status=6, abnormal_reason="卡滞")]
     result = detect_anomalies(receipts, checks, tasks)

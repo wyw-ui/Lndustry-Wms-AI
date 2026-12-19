@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.0.1",
-  "updatedAt": "2026-12-18T14:50:00Z",
+  "schemaVersion": "1.0.3",
+  "updatedAt": "2026-12-19T03:05:00Z",
   "sourceOfTruth": true,
   "description": "WMS AI 产品对外接口的唯一机器可读契约。前端生成 contract.generated.ts，后端 ExecutionConfig 解析 contract_ref。修改接口只改本文件。",
   "bases": {
@@ -183,6 +183,24 @@
             "Web/src/api/wms/ai.ts"
           ]
         },
+        "suggestions.cancel": {
+          "path": "/suggestions/{suggestion_id}/cancel",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ]
+        },
+        "suggestions.retry": {
+          "path": "/suggestions/{suggestion_id}/retry",
+          "method": "POST",
+          "auth": "none",
+          "risk": "write",
+          "caller": [
+            "Web/src/api/wms/ai.ts"
+          ]
+        },
         "chat.reset": {
           "path": "/chat/reset",
           "method": "POST",
@@ -281,7 +299,7 @@
           "caller": [
             "Web/src/api/wms/ai.ts"
           ],
-          "description": "AGV 标准调度接口；默认仿真实现只登记命令，不下发真实硬件"
+          "description": "AGV 标准调度接口（assign/status/complete/cancel）；默认仿真实现只登记命令，任务 1 小时未 complete/cancel 自动淘汰，不下发真实硬件"
         },
         "twin.device-signals": {
           "path": "/twin/device-signals",
@@ -321,7 +339,7 @@
           "caller": [
             "Web/src/api/wms/ai.ts"
           ],
-          "description": "三单交叉校验，差异只入审计建议，不写 WMS 业务表"
+          "description": "三单交叉校验，金额同时支持百分比与绝对双容差，差异只入审计建议，不写 WMS 业务表"
         },
         "analytics.roi": {
           "path": "/analytics/roi",

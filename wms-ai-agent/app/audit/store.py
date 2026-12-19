@@ -168,7 +168,7 @@ class AuditStore:
         finally:
             connection.close()
 
-    def list(self, status: str | None, limit: int) -> list[dict]:
+    def list(self, status: str | None, limit: int, offset: int = 0) -> list[dict]:
         connection = pymysql.connect(**self._root_kwargs(self.schema.database))
         try:
             with connection.cursor() as cursor:
@@ -180,9 +180,11 @@ class AuditStore:
                     )
                     params.append(status)
                 sql += (
-                    f" ORDER BY {_ident(self.schema.column('suggestion', 'id'))} DESC LIMIT %s"
+                    f" ORDER BY {_ident(self.schema.column('suggestion', 'id'))} DESC "
+                    "LIMIT %s OFFSET %s"
                 )
                 params.append(int(limit))
+                params.append(max(0, int(offset)))
                 cursor.execute(sql, params)
                 return [
                     self._to_logical("suggestion", row) or {}
@@ -398,6 +400,63 @@ class AuditStore:
 
     def reject(self, suggestion_id: int, approver: str, reason: str) -> dict:
         return self._approve_or_reject(suggestion_id, "reject", approver, "reason", reason)
+
+    def _transition_status(
+        self, suggestion_id: int, action: str, actor: str, note: str = ""
+    ) -> dict:
+        """cancel/retry 只推进审计状态并留痕，不触碰业务快照。"""
+        connection = pymysql.connect(
+            **{**self._root_kwargs(self.schema.database), "autocommit": False}
+        )
+        try:
+            with connection.cursor() as cursor:
+                table = _ident(self.schema.table("suggestion"))
+                cursor.execute(
+                    f"SELECT * FROM {table} "
+                    f"WHERE {_ident(self.schema.column('suggestion', 'id'))} = %s FOR UPDATE",
+                    (suggestion_id,),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise AuditNotFound(f"建议不存在: {suggestion_id}")
+                current = self._to_logical("suggestion", row) or {}
+                previous = str(current.get("status") or "")
+                next_status = transition(previous, action)
+                now = datetime.now()
+                cursor.execute(
+                    f"UPDATE {table} SET "
+                    f"{_ident(self.schema.column('suggestion', 'status'))}=%s, "
+                    f"{_ident(self.schema.column('suggestion', 'updated_at'))}=%s "
+                    f"WHERE {_ident(self.schema.column('suggestion', 'id'))}=%s",
+                    (next_status, now, suggestion_id),
+                )
+                self._log(
+                    cursor,
+                    suggestion_id,
+                    action,
+                    actor,
+                    {
+                        "from": previous,
+                        "to": next_status,
+                        "note": note or f"{action} 操作",
+                        "business_write": False,
+                    },
+                )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return self.get(suggestion_id) or {}
+
+    def cancel(self, suggestion_id: int, actor: str, note: str = "") -> dict:
+        """撤销审批：approved/pending → cancelled，未执行，不做快照回滚。"""
+        return self._transition_status(suggestion_id, "cancel", actor, note)
+
+    def retry(self, suggestion_id: int, actor: str, note: str = "") -> dict:
+        """失败后回到 pending，必须重新人工审批才能再次执行。"""
+        return self._transition_status(suggestion_id, "retry", actor, note)
 
     def mark_execution(
         self, suggestion_id: int, status: str, result: Mapping[str, Any]
@@ -797,7 +856,8 @@ class AuditStore:
                 current = self._to_logical("suggestion", row) or {}
                 if current.get("status") not in ("executed", "failed"):
                     raise AuditConflict(
-                        f"状态冲突：仅 executed/failed 可回滚，当前为 {current.get('status')!r}"
+                        f"状态冲突：仅 executed/failed 可执行后回滚；"
+                        f"审批后未执行请用 cancel 撤销审批，当前为 {current.get('status')!r}"
                     )
                 log_table = _ident(self.schema.table("approval_log"))
                 cursor.execute(

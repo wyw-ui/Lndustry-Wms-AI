@@ -16,13 +16,13 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from .adapters.sql_adapter import SqlAdapter
+from .adapters.sql_adapter import SqlAdapter, query_scope_var
 from .algorithms.params import algorithm_meta, load_algorithm_params
 from .agent.llm_client import create_llm_client
 from .agent.ollama_client import message_content
 from .agent.orchestrator import Orchestrator
 from .agent import form_filler
-from .audit.config import load_audit_schema, load_execution_config
+from .audit.config import StartupConfigError, load_audit_schema, load_execution_config
 from .audit.executor import build_executor
 from .audit.identity import identity_hash as _suggestion_identity_hash
 from .audit.state import AuditConflict, AuditNotFound
@@ -130,12 +130,16 @@ async def lifespan(app: FastAPI):
     app.state.form_sessions: dict[str, dict[str, Any]] = {}
     app.state.chat_sessions: dict[str, list[dict[str, Any]]] = {}
     app.state.chat_session_touched: dict[str, float] = {}
+    app.state.chat_entities: dict[str, dict[str, str]] = {}
 
 
     app.state.audit_error = None
+    store = None
     try:
         schema = load_audit_schema()
         execution_config = load_execution_config()
+        # 真实写库模式的硬性前置条件：缺令牌直接拒绝启动，不能被降级分支吞掉。
+        execution_config.validate_startup()
         app.state.execution_mode = execution_config.mode
         app.state.execution_config = execution_config
         store = AuditStore(schema)
@@ -143,6 +147,8 @@ async def lifespan(app: FastAPI):
         app.state.store = store
         app.state.executor = build_executor(execution_config, store)
         app.state.audit_schema = schema
+    except StartupConfigError:
+        raise
     except Exception as exc:
         app.state.store = None
         app.state.executor = None
@@ -221,6 +227,23 @@ async def limit_request_body(request: Request, call_next: Callable[[Request], Aw
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, description="自然语言问题")
     session_id: str = Field("", description="多轮会话ID；空表示新会话")
+    warehouse_codes: list[str] = Field(
+        default_factory=list, description="调用方授予的仓库范围；空表示服务级全仓查询"
+    )
+    user_id: str = Field("", description="调用方用户标识，用于审计与后续行级权限")
+
+
+def _chat_query_scope(request: ChatRequest, http_request: Request) -> dict[str, Any]:
+    """合并请求体与网关头部的数据范围；未传范围时不限制。"""
+    header_codes = [
+        item.strip()
+        for item in http_request.headers.get("X-WMS-Warehouse-Codes", "").split(",")
+        if item.strip()
+    ]
+    return {
+        "warehouse_codes": list(request.warehouse_codes or header_codes),
+        "user_id": request.user_id or http_request.headers.get("X-WMS-User", ""),
+    }
 
 
 _CONTEXT_REWRITE_PROMPT = """根据对话历史，把用户最新提问改写成不依赖上下文的完整问题。
@@ -234,15 +257,77 @@ _CONTEXT_REWRITE_PROMPT = """根据对话历史，把用户最新提问改写成
 改写后："""
 
 
-async def _resolve_chat_context(client: Any, history: list[dict[str, Any]], question: str) -> str:
+_ENTITY_PATTERNS: dict[str, re.Pattern[str]] = {
+    "sku_code": re.compile(
+        r"((?:SKU|物料编码|物料)[:：]?\s*-?[A-Za-z0-9][A-Za-z0-9_\-]{1,})", re.I
+    ),
+    "warehouse_code": re.compile(r"(?:仓库|库区)[:：]?\s*([A-Za-z0-9][A-Za-z0-9_\-]{1,})", re.I),
+    "order_no": re.compile(r"(?:入库单|出库单|波次|订单)[:：]?\s*(\d{6,})"),
+    "location_code": re.compile(r"库位[:：]?\s*([A-Za-z0-9][A-Za-z0-9_\-]{2,})", re.I),
+}
+_PRONOUN_RE = re.compile(r"它|这个|那个|刚才|上面|这单|该物料|该仓库")
+
+
+def _normalize_entity_value(key: str, value: str) -> str:
+    """去掉中文标签，只留真实编码；SKU-A1 这种编码前缀必须保留。"""
+    value = value.strip()
+    if key == "sku_code":
+        value = re.sub(r"^(?:物料编码|物料)[:：]?\s*", "", value)
+        value = re.sub(r"^SKU[:：]\s*", "", value, flags=re.I)
+    return value
+
+
+def _extract_chat_entities(text: str, existing: dict[str, str] | None = None) -> dict[str, str]:
+    """显式维护会话实体表，给 14B 指代消解提供确定性锚点。"""
+    merged = dict(existing or {})
+    for key, pattern in _ENTITY_PATTERNS.items():
+        match = pattern.search(text)
+        if match:
+            merged[key] = _normalize_entity_value(key, match.group(1))
+    return merged
+
+
+def _entity_hint(entities: dict[str, str]) -> str:
+    labels = {
+        "sku_code": "物料", "warehouse_code": "仓库",
+        "order_no": "单据", "location_code": "库位",
+    }
+    parts = [f"{labels[key]}={value}" for key, value in entities.items() if value]
+    return f"（已确认上下文实体：{'、'.join(parts)}）" if parts else ""
+
+
+def _extractive_history_summary(history: list[dict[str, Any]]) -> str:
+    """长会话只保留最近 12 轮，旧轮次做抽取式摘要，避免上下文无限增长。"""
+    older = history[:-12]
+    if not older:
+        return ""
+    lines = [
+        f"用户：{str(turn.get('q') or '')[:120]} 助手：{str(turn.get('a') or '')[:120]}"
+        for turn in older[-8:]
+    ]
+    return "早期对话摘要：" + "；".join(lines)
+
+
+async def _resolve_chat_context(
+    client: Any,
+    history: list[dict[str, Any]],
+    question: str,
+    entities: dict[str, str] | None = None,
+) -> str:
     """Resolve pronouns and implicit entities from the recent conversation turns."""
     if not history:
         return question
+    entity_hint = _entity_hint(entities or {})
+    if entity_hint and _PRONOUN_RE.search(question):
+        question = f"{question}{entity_hint}"
     lines: list[str] = []
     for turn in history[-6:]:
         q = str(turn.get("q") or "")[:300]
         a = str(turn.get("a") or "")[:300]
         lines.append(f"用户：{q}\n助手：{a}")
+    summary = _extractive_history_summary(history)
+    if summary:
+        lines.insert(0, summary)
     prompt = _CONTEXT_REWRITE_PROMPT.format(
         history="\n".join(lines), question=question
     )
@@ -588,6 +673,7 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
 
     token = http_request.headers.get("X-WMS-Token", "")
     wms_backend_tools.wms_token_var.set(token)
+    query_scope_var.set(_chat_query_scope(request, http_request))
     settings: Any = app.state.settings
     wms_backend_tools.wms_base_var.set(settings.wms_backend_base_url)
     sessions: dict[str, list[dict[str, Any]]] = app.state.chat_sessions
@@ -597,14 +683,19 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
         if now_ts - touched[stale_sid] > CHAT_SESSION_TTL_SECONDS:
             touched.pop(stale_sid, None)
             sessions.pop(stale_sid, None)
+            app.state.chat_entities.pop(stale_sid, None)
     if len(sessions) >= MAX_CHAT_SESSIONS and touched:
         oldest_sid = min(touched, key=lambda key: touched[key])
         touched.pop(oldest_sid, None)
         sessions.pop(oldest_sid, None)
+        app.state.chat_entities.pop(oldest_sid, None)
 
     sid = request.session_id.strip() or f"chat-{int(now_ts * 1000)}-{os.getpid()}"
     history = sessions.get(sid, [])
-    question = await _resolve_chat_context(app.state.client, history, request.message)
+    entities = _extract_chat_entities(
+        request.message, app.state.chat_entities.get(sid, {})
+    )
+    question = await _resolve_chat_context(app.state.client, history, request.message, entities)
     try:
         result = await orchestrator.answer(question)
     except Exception as exc:
@@ -612,6 +703,7 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     if not result.get("irrelevant"):
         sessions[sid] = (history + [{"q": request.message, "a": result["answer"]}])[-20:]
         touched[sid] = now_ts
+        app.state.chat_entities[sid] = _extract_chat_entities(result["answer"], entities)
     elif sid in sessions:
         touched[sid] = now_ts
     suggestions, audit_error = await _record_suggestion_calls(result)
@@ -636,6 +728,7 @@ async def reset_chat(request: dict[str, Any]) -> dict[str, Any]:
     if sid:
         app.state.chat_sessions.pop(sid, None)
         app.state.chat_session_touched.pop(sid, None)
+        app.state.chat_entities.pop(sid, None)
     return {"reset": bool(sid)}
 
 
@@ -648,6 +741,7 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
             orchestrator: Orchestrator = app.state.orchestrator
             token = http_request.headers.get("X-WMS-Token", "")
             wms_backend_tools.wms_token_var.set(token)
+            query_scope_var.set(_chat_query_scope(request, http_request))
             settings: Any = app.state.settings
             wms_backend_tools.wms_base_var.set(settings.wms_backend_base_url)
             sessions: dict[str, list[dict[str, Any]]] = app.state.chat_sessions
@@ -657,14 +751,21 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
                 if now_ts - touched[stale_sid] > CHAT_SESSION_TTL_SECONDS:
                     touched.pop(stale_sid, None)
                     sessions.pop(stale_sid, None)
+                    app.state.chat_entities.pop(stale_sid, None)
             if len(sessions) >= MAX_CHAT_SESSIONS and touched:
                 oldest_sid = min(touched, key=lambda key: touched[key])
                 touched.pop(oldest_sid, None)
                 sessions.pop(oldest_sid, None)
+                app.state.chat_entities.pop(oldest_sid, None)
 
             sid = request.session_id.strip() or f"chat-{int(now_ts * 1000)}-{os.getpid()}"
             history = sessions.get(sid, [])
-            question = await _resolve_chat_context(app.state.client, history, request.message)
+            entities = _extract_chat_entities(
+                request.message, app.state.chat_entities.get(sid, {})
+            )
+            question = await _resolve_chat_context(
+                app.state.client, history, request.message, entities
+            )
 
             def emit(stage: str, text: str) -> None:
                 queue.put_nowait({"stage": stage, "text": text})
@@ -673,6 +774,7 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
             if not result.get("irrelevant"):
                 sessions[sid] = (history + [{"q": request.message, "a": result["answer"]}])[-20:]
                 touched[sid] = now_ts
+                app.state.chat_entities[sid] = _extract_chat_entities(result["answer"], entities)
             elif sid in sessions:
                 touched[sid] = now_ts
             suggestions, audit_error = await _record_suggestion_calls(result)
@@ -1120,6 +1222,36 @@ async def rollback_suggestion(
     }
 
 
+@app.post("/suggestions/{suggestion_id}/cancel")
+async def cancel_suggestion(
+    suggestion_id: int, payload: RollbackRequest
+) -> dict[str, Any]:
+    """撤销审批：审批后尚未执行，只改审计状态，不做业务快照回滚。"""
+    _audit_guard()
+    try:
+        row = await asyncio.to_thread(
+            app.state.store.cancel, suggestion_id, payload.actor, payload.note
+        )
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {"suggestion": row}
+
+
+@app.post("/suggestions/{suggestion_id}/retry")
+async def retry_suggestion(
+    suggestion_id: int, payload: RollbackRequest
+) -> dict[str, Any]:
+    """执行失败后回到 pending，必须重新审批才能再次执行。"""
+    _audit_guard()
+    try:
+        row = await asyncio.to_thread(
+            app.state.store.retry, suggestion_id, payload.actor, payload.note
+        )
+    except Exception as exc:
+        raise _audit_http_error(exc) from exc
+    return {"suggestion": row}
+
+
 # ============================================================================
 # 数字孪生仿真测试台（内部测试用途，不进入客户侧 AI Copilot 回答）
 # 复用真实快照：待处理出库单 / 库位 / 设备；SimPy 只做资源竞争排队。
@@ -1318,7 +1450,7 @@ _simulated_agv_dispatch = SimulatedAgvAdapter()
 
 
 class TwinAgvCommand(BaseModel):
-    command: str = Field(..., description="assign / status / cancel")
+    command: str = Field(..., description="assign / status / complete / cancel")
     agv_id: str = Field("", description="AGV 编号，如 AGV-1")
     target: str = Field("", description="目标库位编码")
     task_no: str = Field("", description="任务号")
@@ -1330,14 +1462,20 @@ async def twin_agv(payload: TwinAgvCommand) -> dict[str, Any]:
     if payload.command == "assign":
         if not payload.agv_id or not payload.target or not payload.task_no:
             raise HTTPException(status_code=400, detail="assign 需要 agv_id、target、task_no")
-        return _simulated_agv_dispatch.assign(payload.agv_id, payload.target, payload.task_no)
+        return await asyncio.to_thread(
+            _simulated_agv_dispatch.assign, payload.agv_id, payload.target, payload.task_no
+        )
     if payload.command == "status":
-        return _simulated_agv_dispatch.status(payload.agv_id)
+        return await asyncio.to_thread(_simulated_agv_dispatch.status, payload.agv_id)
+    if payload.command == "complete":
+        if not payload.task_no:
+            raise HTTPException(status_code=400, detail="complete 需要 task_no")
+        return await asyncio.to_thread(_simulated_agv_dispatch.complete, payload.task_no)
     if payload.command == "cancel":
         if not payload.task_no:
             raise HTTPException(status_code=400, detail="cancel 需要 task_no")
-        return _simulated_agv_dispatch.cancel(payload.task_no)
-    raise HTTPException(status_code=400, detail="未知 command，可用 assign/status/cancel")
+        return await asyncio.to_thread(_simulated_agv_dispatch.cancel, payload.task_no)
+    raise HTTPException(status_code=400, detail="未知 command，可用 assign/status/complete/cancel")
 
 
 @app.get("/twin/device-signals")
@@ -1372,7 +1510,8 @@ class OcrReconcileRequest(BaseModel):
     receipt: OcrDocumentInput = Field(default_factory=OcrDocumentInput, description="收货单")
     shipment: OcrDocumentInput = Field(default_factory=OcrDocumentInput, description="发货单")
     invoice: OcrDocumentInput = Field(default_factory=OcrDocumentInput, description="发票")
-    amount_tolerance_pct: float = Field(1.0, ge=0, le=100, description="金额差异容忍百分比")
+    amount_tolerance_pct: float | None = Field(None, ge=0, le=100, description="金额差异容忍百分比；空则读 config/ocr_fields.yaml")
+    amount_tolerance_abs: float | None = Field(None, ge=0, description="金额差异绝对容差（元）；空则读 config/ocr_fields.yaml")
     create_suggestion: bool = Field(False, description="是否把 blocking 差异写入审计建议供人工审批")
 
 
@@ -1395,9 +1534,10 @@ async def ocr_reconcile(payload: OcrReconcileRequest, http_request: Request) -> 
         payload.shipment.model_dump(),
         payload.invoice.model_dump(),
         payload.amount_tolerance_pct,
+        payload.amount_tolerance_abs,
     )
-    if not result.get("ok"):
-        raise HTTPException(status_code=400, detail=result.get("error", "核对失败"))
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
 
     created = None
     if payload.create_suggestion and result["summary"]["blocking_count"] > 0:
@@ -1410,7 +1550,10 @@ async def ocr_reconcile(payload: OcrReconcileRequest, http_request: Request) -> 
             getattr(http_request.app.state.adapter.config, "name", "admin_net_wms"),
             getattr(http_request.app.state.settings, "agent_mode", "native"),
             getattr(http_request.app.state, "execution_mode", None) or "audit_only",
-            {"amount_tolerance_pct": payload.amount_tolerance_pct},
+            {
+                "amount_tolerance_pct": payload.amount_tolerance_pct,
+                "amount_tolerance_abs": payload.amount_tolerance_abs,
+            },
             result,
         )
     return {**result, "suggestion": created}

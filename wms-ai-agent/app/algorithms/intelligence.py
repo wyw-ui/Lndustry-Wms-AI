@@ -47,6 +47,7 @@ def forecast_demand(
     sku_code: str | None = None,
     days: int = 7,
     params: dict[str, Any] | None = None,
+    as_of: datetime | None = None,
 ) -> list[dict[str, Any]]:
     ""
     cfg = params or {}
@@ -59,18 +60,26 @@ def forecast_demand(
     min_season_samples = max(2, int(cfg.get("min_seasonal_samples", 14) or 14))
     seasonal_blend = _dec(cfg.get("seasonal_blend", 0.4))
     seasonal_blend = max(Decimal("0"), min(seasonal_blend, Decimal("1")))
-    horizon = max(1, min(int(days or 7), 90))
-    grouped: dict[tuple[int, str], dict[Any, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+    horizon = max(1, min(int(days if days is not None else 7), 90))
+    cutoff = as_of.date() if as_of else None
+    grouped: dict[int, dict[Any, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+    codes: dict[int, str] = {}
     for movement in movements:
         if not _is_outbound(movement) or not movement.occurred_at:
             continue
+        day = _date(movement.occurred_at)
+        if cutoff is not None and day is not None and day > cutoff:
+            continue
         if sku_code and sku_code not in f"{movement.sku_code or ''} {movement.sku_name or ''}":
             continue
-        key = (movement.sku_id, movement.sku_code or movement.sku_name or str(movement.sku_id))
-        grouped[key][_date(movement.occurred_at)] += abs(movement.quantity)
+        code = movement.sku_code or movement.sku_name or str(movement.sku_id)
+        # 同一物料编码/名称变化时只保留一条序列，不能被拆成两个预测结果。
+        codes.setdefault(movement.sku_id, code)
+        grouped[movement.sku_id][day] += abs(movement.quantity)
 
     results: list[dict[str, Any]] = []
-    for (sku_id, code), daily in grouped.items():
+    for sku_id, daily in grouped.items():
+        code = codes[sku_id]
         dates = sorted(day for day in daily if day is not None)
         if not dates:
             continue
@@ -177,6 +186,7 @@ def _in_transit_summary(
         qty = max(Decimal("0"), receipt.expect_qty - receipt.recv_qty)
         if qty <= 0:
             continue
+        estimated = receipt.expect_time is None
         arrival_days = (
             max(0, (receipt.expect_time.date() - today).days)
             if receipt.expect_time
@@ -184,11 +194,21 @@ def _in_transit_summary(
         )
         row = result.setdefault(
             receipt.sku_id,
-            {"qty": Decimal("0"), "arrival_days": arrival_days, "docs": []},
+            {
+                "qty": Decimal("0"),
+                "arrival_days": arrival_days,
+                "docs": [],
+                "estimated_count": 0,
+            },
         )
         row["qty"] += qty
         row["arrival_days"] = min(row["arrival_days"], arrival_days)
-        row["docs"].append(f"{receipt.order_no}：{qty.quantize(Decimal('0.01'))}件/{arrival_days}天")
+        if estimated:
+            row["estimated_count"] += 1
+        row["docs"].append(
+            f"{receipt.order_no}：{qty.quantize(Decimal('0.01'))}件/{arrival_days}天"
+            + ("（按默认到货天数估算）" if estimated else "")
+        )
     return result
 
 
@@ -235,6 +255,7 @@ def predict_stockout(
     as_of: datetime | None = None,
 ) -> list[dict[str, Any]]:
     ""
+    horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))
     warning_by_sku: dict[int, list[StockWarning]] = defaultdict(list)
     for warning in warnings:
         warning_by_sku[warning.sku_id].append(warning)
@@ -251,20 +272,26 @@ def predict_stockout(
         info = transit.get(sku_id)
         in_transit_qty = info["qty"] if info else Decimal("0")
         arrival_days = info["arrival_days"] if info else None
+        arrival_text = "未知" if arrival_days is None else str(arrival_days)
+        estimated_count = int((info or {}).get("estimated_count") or 0)
+        estimate_note = (
+            f"（其中 {estimated_count} 单无预约到货日，按默认 {arrival_text} 天估算）"
+            if estimated_count else ""
+        )
         if daily > 0 and info and Decimal(arrival_days or 0) <= on_hand_days:
             days_left = (available + in_transit_qty) / daily
             effective_available = available + in_transit_qty
             transit_note = (
                 f"已计入在途 {in_transit_qty.quantize(Decimal('0.01'))} 件，"
-                f"预计 {arrival_days} 天到货，到货前库存可支撑"
+                f"预计 {arrival_text} 天到货，到货前库存可支撑{estimate_note}"
             )
         else:
             days_left = on_hand_days
             effective_available = available
             if info:
                 transit_note = (
-                    f"在途 {in_transit_qty.quantize(Decimal('0.01'))} 件预计 {arrival_days} 天到货，"
-                    f"晚于当前可售天数，短期风险未解除"
+                    f"在途 {in_transit_qty.quantize(Decimal('0.01'))} 件预计 {arrival_text} 天到货，"
+                    f"晚于当前可售天数，短期风险未解除{estimate_note}"
                 )
             else:
                 transit_note = "无在途入库单据"
@@ -309,12 +336,23 @@ def suggest_replenishment(
     as_of: datetime | None = None,
 ) -> list[dict[str, Any]]:
     ""
+    horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))
+    lead_time_days = max(0, int(lead_time_days if lead_time_days is not None else 0))
     stock_by_sku: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
     for item in inventory:
         stock_by_sku[item.sku_id] += item.available_qty
     warning_by_sku: dict[int, StockWarning] = {}
+    warning_by_sku_warehouse: dict[tuple[int, str], StockWarning] = {}
     for warning in warnings:
         warning_by_sku.setdefault(warning.sku_id, warning)
+        if warning.warehouse_code:
+            warning_by_sku_warehouse.setdefault(
+                (warning.sku_id, warning.warehouse_code), warning
+            )
+    warehouses_by_sku: dict[int, set[str]] = defaultdict(set)
+    for item in inventory:
+        if item.warehouse_code:
+            warehouses_by_sku[item.sku_id].add(item.warehouse_code)
     transit = _in_transit_summary(receipts, params, as_of=as_of)
     cover_days = Decimal(horizon_days + max(0, lead_time_days))
     results: list[dict[str, Any]] = []
@@ -325,6 +363,7 @@ def suggest_replenishment(
         info = transit.get(sku_id)
         in_transit_qty = info["qty"] if info else Decimal("0")
         arrival_days = info["arrival_days"] if info else None
+        arrival_text = "未知" if arrival_days is None else str(arrival_days)
         counted_transit = (
             in_transit_qty
             if info and Decimal(arrival_days if arrival_days is not None else cover_days) <= cover_days
@@ -333,7 +372,16 @@ def suggest_replenishment(
         effective_available = available + counted_transit
         target = daily * cover_days
         suggested = max(Decimal("0"), target - effective_available)
-        warning = warning_by_sku.get(sku_id)
+        mapped_warehouses = warehouses_by_sku.get(sku_id) or set()
+        single_warehouse = next(iter(mapped_warehouses)) if len(mapped_warehouses) == 1 else None
+        warning = (
+            warning_by_sku_warehouse.get((sku_id, single_warehouse))
+            if single_warehouse
+            else None
+        ) or warning_by_sku.get(sku_id)
+        warning_scope = single_warehouse or (
+            warning.warehouse_code if warning and warning.warehouse_code else "全部仓"
+        )
         min_stock = warning.min_stock if warning else Decimal("0")
         if min_stock > 0 and effective_available <= min_stock:
             trigger = "低于安全库存但无预测消耗" if suggested <= 0 else "预测缺口 + 低于预警阈值"
@@ -341,10 +389,20 @@ def suggest_replenishment(
             trigger = "预测缺口"
         else:
             trigger = "库存充足"
+        estimated_count = int((info or {}).get("estimated_count") or 0)
+        estimate_note = (
+            f"（其中 {estimated_count} 单无预约到货日，按默认 {arrival_text} 天估算）"
+            if estimated_count else ""
+        )
         if counted_transit > 0:
-            transit_note = f"已扣减在途 {counted_transit.quantize(Decimal('0.01'))}，预计到货 {arrival_days} 天"
+            transit_note = (
+                f"已扣减在途 {counted_transit.quantize(Decimal('0.01'))}，"
+                f"预计到货 {arrival_text} 天{estimate_note}"
+            )
         elif in_transit_qty > 0:
-            transit_note = f"在途 {in_transit_qty.quantize(Decimal('0.01'))} 到货晚于补货窗口，未扣减"
+            transit_note = (
+                f"在途 {in_transit_qty.quantize(Decimal('0.01'))} 到货晚于补货窗口，未扣减{estimate_note}"
+            )
         else:
             transit_note = "无在途入库单据"
         results.append(
@@ -360,7 +418,8 @@ def suggest_replenishment(
                 "lead_time_days": lead_time_days,
                 "trigger": trigger,
                 "threshold_min_stock": str(min_stock),
-                "warehouse_code": warning.warehouse_code if warning else "全部仓",
+                "warning_note": "" if warning else "无预警阈值记录，安全库存按0处理",
+                "warehouse_code": warning_scope,
             }
         )
     results.sort(key=lambda item: Decimal(item["suggested_qty"]), reverse=True)
@@ -513,6 +572,7 @@ def forecast_labor(
     warehouse_code: str | None = None,
     days: int = 7,
     params: dict[str, Any] | None = None,
+    as_of: datetime | None = None,
 ) -> dict[str, Any]:
     ""
     cfg = params or {}
@@ -520,34 +580,46 @@ def forecast_labor(
     w_task = float(cfg.get("weight_per_task", 0.5))
     w_line = float(cfg.get("weight_per_pick_line", 0))
     shift_hours = float(cfg.get("shift_hours", 8))
-    horizon = max(1, min(int(days or 7), 90))
+    horizon = max(1, min(int(days if days is not None else 7), 90))
+    cutoff = as_of.date() if as_of else None
     filtered_orders = [
-        order for order in orders if not warehouse_code or order.warehouse_code == warehouse_code
+        order for order in orders
+        if (not warehouse_code or order.warehouse_code == warehouse_code)
+        and (cutoff is None or not order.created_at or order.created_at.date() <= cutoff)
     ]
     filtered_tasks = [
-        task for task in tasks if not warehouse_code or task.warehouse_code == warehouse_code
+        task for task in tasks
+        if (not warehouse_code or task.warehouse_code == warehouse_code)
+        and (cutoff is None or not task.created_at or task.created_at.date() <= cutoff)
     ]
-    dates = [order.created_at.date() for order in filtered_orders if order.created_at]
-    dates.extend(task.created_at.date() for task in filtered_tasks if task.created_at)
-    span = max(1, (max(dates) - min(dates)).days + 1) if dates else 1
-    daily_orders = len(filtered_orders) / span
-    daily_tasks = len(filtered_tasks) / span
+    order_dates = [order.created_at.date() for order in filtered_orders if order.created_at]
+    task_dates = [task.created_at.date() for task in filtered_tasks if task.created_at]
+    all_dates = order_dates + task_dates
+    span = max(1, (max(all_dates) - min(all_dates)).days + 1) if all_dates else 1
+    order_span = max(1, (max(order_dates) - min(order_dates)).days + 1) if order_dates else 0
+    task_span = max(1, (max(task_dates) - min(task_dates)).days + 1) if task_dates else 0
+    # 订单与任务各自除以自己的历史跨度，避免日期范围差异大时日均值被并集稀释。
+    daily_orders = len(filtered_orders) / order_span if order_span else 0.0
+    daily_tasks = len(filtered_tasks) / task_span if task_span else 0.0
     daily_lines = (
-        sum(abs(getattr(task, "pick_line_count", 0) or 0) for task in filtered_tasks) / span
-        if w_line > 0
+        sum(abs(getattr(task, "pick_line_count", 0) or 0) for task in filtered_tasks) / task_span
+        if w_line > 0 and task_span
         else 0.0
     )
     labor_hours = daily_orders * w_order + daily_tasks * w_task + daily_lines * w_line
     return {
         "warehouse_code": warehouse_code or "全部仓",
         "history_days": span,
+        "order_history_days": order_span,
+        "task_history_days": task_span,
         "avg_orders_per_day": round(daily_orders, 2),
         "avg_tasks_per_day": round(daily_tasks, 2),
         "avg_pick_lines_per_day": round(daily_lines, 2),
         "forecast_orders": round(daily_orders * horizon, 2),
         "forecast_tasks": round(daily_tasks * horizon, 2),
         "forecast_labor_hours": round(labor_hours * horizon, 2),
-        "suggested_headcount": max(1, round(labor_hours / shift_hours, 1)),
+        "suggested_headcount": max(1, round(labor_hours / shift_hours, 1)) if labor_hours > 0 else 0,
+        "no_demand_note": "当前样本无历史工作量，不建议排班" if labor_hours <= 0 else "",
         "horizon_days": horizon,
         "weight_source": "config/algorithm_params.yaml（业务经验值，后续可 OLS 校准）",
         "pick_line_source": (
@@ -580,6 +652,17 @@ def detect_anomalies(
         for value in inbound_cfg.get("in_transit_statuses", [1, 2])
         if str(value).strip() != ""
     }
+    known_statuses = {
+        int(value)
+        for value in cfg.get("known_inbound_statuses", [0, 1, 2, 3, 4, 9])
+        if str(value).strip() != ""
+    }
+    # 已取消入库单不再产生短收/超收告警：业务上已作废，不能按应收数量追责。
+    cancelled_statuses = {
+        int(value)
+        for value in cfg.get("cancelled_inbound_statuses", [0])
+        if str(value).strip() != ""
+    }
     high_severity_statuses = {
         int(value)
         for value in cfg.get("high_severity_statuses", [6, 7, 8, 9])
@@ -587,16 +670,29 @@ def detect_anomalies(
     }
     severity_abs = _dec(cfg.get("severity_abs_threshold", 10))
     severity_ratio = _dec(cfg.get("severity_ratio_threshold", Decimal("0.05")))
+    severity_ratio_min_abs = _dec(cfg.get("severity_ratio_min_abs", 2))
 
     def severity_of(delta: Decimal, baseline: Decimal | None) -> str:
         difference = abs(delta)
-        if baseline and baseline > 0 and difference / abs(baseline) >= severity_ratio:
+        # 小基数 100% 差异不能仅凭比例判高，必须同时达到绝对量门槛。
+        if (
+            baseline
+            and baseline > 0
+            and difference >= severity_ratio_min_abs
+            and difference / abs(baseline) >= severity_ratio
+        ):
             return "高"
         return "高" if difference > severity_abs else "中"
 
     findings: list[dict[str, Any]] = []
     for receipt in receipts:
-        if receipt.order_status is not None and receipt.order_status in transit_statuses:
+        # 状态未知、在途或已取消时不判短收/超收；与在途扣减口径保持一致。
+        if (
+            receipt.order_status is None
+            or receipt.order_status in transit_statuses
+            or receipt.order_status in cancelled_statuses
+            or receipt.order_status not in known_statuses
+        ):
             continue
         delta = receipt.expect_qty - receipt.recv_qty
         if delta > 0:
@@ -679,14 +775,15 @@ def predict_fulfillment_risk(
 ) -> list[dict[str, Any]]:
     ""
     cfg = params or {}
+    high_delay_hours = float(cfg.get("high_delay_hours", 24))
     cancel_statuses = {
         int(value)
-        for value in cfg.get("cancel_statuses", [7, 8])
+        for value in cfg.get("cancel_statuses", [0])
         if str(value).strip() != ""
     }
     abnormal_statuses = {
         int(value)
-        for value in cfg.get("abnormal_statuses", [5, 6])
+        for value in cfg.get("abnormal_statuses", [5, 6, 9])
         if str(value).strip() != ""
     }
     active_orders = [
@@ -699,7 +796,8 @@ def predict_fulfillment_risk(
         if (order.ship_time or order.task_finish_time)
         and (order.ship_time or order.task_finish_time) <= order.plan_time
     )
-    on_time_rate = on_time / len(valid) if valid else 1.0
+    # 无历史时可算出货率时必须留空，不能冒充 100% 履约。
+    on_time_rate = round(on_time / len(valid), 3) if valid else None
     results: list[dict[str, Any]] = []
     for order in active_orders:
         if not order.plan_time:
@@ -716,7 +814,7 @@ def predict_fulfillment_risk(
             risk = "高"
             escalation = "立即通知主管，核查任务异常并改派"
         elif delay_hours > 0:
-            risk = "高" if delay_hours > 24 else "中"
+            risk = "高" if delay_hours > high_delay_hours else "中"
             escalation = "重新承诺交期并优先安排复核发货"
         elif actual is None:
             risk = "中"
@@ -732,7 +830,7 @@ def predict_fulfillment_risk(
                 "actual_time": actual.isoformat() if actual else None,
                 "delay_hours": round(delay_hours, 1),
                 "risk_level": risk,
-                "historical_on_time_rate": round(on_time_rate, 3),
+                "historical_on_time_rate": on_time_rate,
                 "escalation": escalation,
             }
         )
@@ -751,38 +849,76 @@ def predict_maintenance(
     devices: list[Device],
     records: list[MaintenanceRecord],
     as_of: datetime | None = None,
+    params: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     ""
+    cfg = params or {}
+    high_ratio = float(cfg.get("high_risk_interval_ratio", 1.2))
+    medium_ratio = float(cfg.get("medium_risk_cycle_ratio", 0.8))
     by_device: dict[int, list[MaintenanceRecord]] = defaultdict(list)
     for record in records:
         by_device[record.device_id].append(record)
     results: list[dict[str, Any]] = []
     for device in devices:
-        items = sorted(
-            by_device.get(device.id, []),
-            key=lambda record: record.report_time or datetime.min,
-        )
+        items = by_device.get(device.id, [])
         if not items:
             continue
+        # 无 report_time 的记录不参与排序、间隔、“近 N 次”文案和平均值，单独披露。
+        dated_items = [record for record in items if record.report_time]
+        timed_items = sorted(dated_items, key=lambda record: record.report_time)
+        # 全部记录都没有时间时，平均值只能退化为对全部记录统计，并明确披露。
+        base_items = timed_items or items
         intervals = [
-            (items[index].report_time - items[index - 1].report_time).days
-            for index in range(1, len(items))
-            if items[index].report_time and items[index - 1].report_time
+            (timed_items[index].report_time - timed_items[index - 1].report_time).days
+            for index in range(1, len(timed_items))
         ]
         interval = sum(intervals) / len(intervals) if intervals else float(device.maintain_cycle or 30)
-        last = items[-1].report_time
+        last = timed_items[-1].report_time if timed_items else None
         next_window = last + timedelta(days=max(1, int(interval))) if last else None
         elapsed = ((as_of or datetime.now()) - last).days if last else 0
         cycle = device.maintain_cycle or 30
-        risk = "高" if elapsed > interval * 1.2 else ("中" if elapsed > cycle * 0.8 else "低")
-        avg_labor = sum(record.labor_minutes for record in items) / len(items) / 60
-        avg_cost = sum((record.total_cost for record in items), Decimal("0")) / len(items)
+        # 没有任何上报时间时无法判断风险，不能因为 elapsed=0 就报“低”。
+        if not timed_items:
+            risk = "未知"
+        else:
+            risk = "高" if elapsed > interval * high_ratio else ("中" if elapsed > cycle * medium_ratio else "低")
+        # 适配器已把空值归一为 0；这里再兜底，保证纯函数被其他调用方传入 None 时不崩。
+        # 平均值基数与 sample_records/reason 统一，避免间隔用有效记录、成本用全部记录。
+        # 与 avg_cost 一样走 Decimal，避免脏数据里的 float/Decimal 分钟被 int() 截断。
+        avg_labor = float(
+            sum((_dec(record.labor_minutes or 0) for record in base_items), Decimal("0"))
+            / len(base_items) / 60
+        )
+        avg_cost = sum((_dec(record.total_cost) for record in base_items), Decimal("0")) / len(base_items)
+        warnings: list[str] = []
+        if not device.maintain_cycle:
+            warnings.append("设备未配置维护周期，按30天估算")
+        missing_time = len(items) - len(dated_items)
+        if missing_time:
+            warnings.append(f"{missing_time} 条维护记录缺少上报时间，未计入间隔与趋势统计")
+        if len(timed_items) < 2:
+            warnings.append("有上报时间的维护记录不足2次，间隔按规则周期估算，不是真实平均间隔")
+        latest_record = timed_items[-1] if timed_items else items[-1]
+        if len(timed_items) >= 2:
+            reason = (
+                f"近{len(timed_items)}次有上报时间的维护记录平均间隔 "
+                f"{interval:.1f} 天，已过 {elapsed} 天，规则周期 {cycle} 天"
+            )
+        elif timed_items:
+            reason = (
+                f"仅{len(timed_items)}次有上报时间的维护记录，间隔按规则周期 "
+                f"{cycle} 天估算，已过 {elapsed} 天，不是真实平均间隔"
+            )
+        else:
+            reason = f"共{len(items)}次维护记录均无上报时间，间隔按规则周期 {cycle} 天估算"
         results.append(
             {
                 "device_code": device.code,
                 "device_name": device.name,
-                "maintenance_type": items[-1].maintenance_type,
-                "sample_records": len(items),
+                "maintenance_type": latest_record.maintenance_type,
+                "sample_records": len(base_items),
+                "total_records": len(items),
+                "dated_records": len(dated_items),
                 "avg_interval_days": round(interval, 1),
                 "last_report_time": last.isoformat() if last else None,
                 "next_maintenance_window": next_window.isoformat() if next_window else None,
@@ -790,17 +926,38 @@ def predict_maintenance(
                 "risk_level": risk,
                 "avg_labor_hours": round(avg_labor, 2),
                 "avg_cost": str(avg_cost.quantize(Decimal("0.01"))),
-                "reason": f"近{len(items)}次维护平均间隔 {interval:.1f} 天，已过 {elapsed} 天，规则周期 {cycle} 天",
+                "data_warning": "；".join(warnings),
+                "reason": reason,
             }
         )
-    risk_order = {"高": 0, "中": 1, "低": 2}
+    risk_order = {"高": 0, "中": 1, "低": 2, "未知": 3}
     results.sort(
         key=lambda item: (
-            risk_order.get(item["risk_level"], 3),
+            risk_order.get(item["risk_level"], 4),
             str(item["device_code"]),
         )
     )
     return results
+
+
+def _pick_zone_anchor(locations: list[Location]) -> tuple[tuple[float, float], str]:
+    """Prefer the pick-zone centroid; never invent a dock coordinate."""
+    picking = [
+        location
+        for location in locations
+        if location.zone_type == 2
+        and location.row_no is not None
+        and location.col_no is not None
+    ]
+    if picking:
+        return (
+            (
+                sum(float(location.row_no) for location in picking) / len(picking),
+                sum(float(location.col_no) for location in picking) / len(picking),
+            ),
+            "拣货区库区中心作为拣货口近似锚点",
+        )
+    return (0.0, 0.0), "拣货口锚点缺失，取仓库坐标原点(0,0)近似"
 
 
 def suggest_pick_path(
@@ -814,6 +971,7 @@ def suggest_pick_path(
 ) -> dict[str, Any]:
     ""
     cfg = params or {}
+    active_filter_note = ""
     raw_active = cfg.get("active_task_statuses")
     if raw_active is not None:
         active_statuses: set[int] = set()
@@ -822,7 +980,10 @@ def suggest_pick_path(
                 active_statuses.add(int(value))
             except (TypeError, ValueError):
                 continue
-        tasks = [task for task in tasks if task.status in active_statuses]
+        filtered = [task for task in tasks if task.status in active_statuses]
+        if not filtered:
+            active_filter_note = "当前快照无活跃任务，拥堵系数不作为耗时依据"
+        tasks = filtered
     coords = {
         location.code: (float(location.row_no), float(location.col_no))
         for location in locations
@@ -834,8 +995,8 @@ def suggest_pick_path(
             "routing_strategy": str(routing_strategy or "NEAREST").upper(),
             "ordered_locations": [],
             "stop_count": 0,
-            "estimated_distance": {"value": 0.0, "unit": "坐标格", "note": "无可用库位坐标"},
-            "estimated_minutes": {"value": 0.0, "unit": "分钟"},
+            "estimated_distance": {"value": None, "unit": "坐标格", "note": "无可用库位坐标，距离不可用（不是0）"},
+            "estimated_minutes": {"value": None, "unit": "分钟", "note": "无可用库位坐标，耗时不可用"},
             "congestion_factor": "无库位坐标，未估算",
             "device_availability": "无库位坐标，未估算",
             "method": "无可用库位坐标，未生成路径",
@@ -844,10 +1005,7 @@ def suggest_pick_path(
     points = [code for code in dict.fromkeys(pick_codes) if code in coords]
     if not points:
         points = sorted(coords)[:5]
-    anchor = (
-        min(coords[code][0] for code in points),
-        min(coords[code][1] for code in points),
-    )
+    anchor, anchor_note = _pick_zone_anchor(locations)
     strategy = str(routing_strategy or "NEAREST").upper()
     if strategy not in {"NEAREST", "S_SHAPE", "RETURN"}:
         strategy = "NEAREST"
@@ -905,7 +1063,10 @@ def suggest_pick_path(
     method_note += (
         f"；耗时公式：({time_basis})×拥堵系数{congestion_multiplier:.2f}"
         f"+非运行设备预占缓冲{device_delay_minutes:.1f}分钟"
+        f"；{anchor_note}"
     )
+    if active_filter_note:
+        method_note += f"；{active_filter_note}"
 
     congestion_text = (
         f"当前任务快照 {busy} 条/当前快照；已按每任务 {congestion_weight:g} 计入耗时，"

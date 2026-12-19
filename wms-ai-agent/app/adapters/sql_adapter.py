@@ -1,8 +1,10 @@
 ""
 from __future__ import annotations
 
+import logging
 import os
 import re
+from contextvars import ContextVar
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Mapping
@@ -30,6 +32,11 @@ from ..domain.models import (
     Warehouse,
 )
 from ..domain.ports import AdapterError, WmsAdapter
+
+logger = logging.getLogger(__name__)
+
+# 由 /chat 请求注入的数据范围；未注入时保持现有服务级查询口径。
+query_scope_var: ContextVar[dict[str, Any]] = ContextVar("wms_query_scope", default={})
 
 _TOKEN_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\}")
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -114,7 +121,13 @@ class SqlAdapter(WmsAdapter):
             column = self._column(entity, field)
             return f"{self._alias(entity)}.{_ident(column)}"
 
-        return _TOKEN_RE.sub(replace, template)
+        resolved = _TOKEN_RE.sub(replace, template)
+        leftover = _TOKEN_RE.search(resolved)
+        if leftover:
+            raise AdapterError(
+                f"模板仍含未解析字段 {{{leftover.group(1)}.{leftover.group(2)}}}，请检查配置拼写"
+            )
+        return resolved
 
     def build_sql(self, query_name: str, filters: Mapping[str, Any] | None = None) -> tuple[str, list[Any]]:
         ""
@@ -176,6 +189,32 @@ class SqlAdapter(WmsAdapter):
             conditions.append(self._resolve(str(item["template"])))
             for key in item.get("params", []):
                 params.append(filters.get(key))
+        # 数据权限：请求注入仓库白名单时，按仓库维度收窄查询；无仓库维度的查询拒绝执行。
+        # 不允许出现“带了身份却仍能跨仓查全量”的静默越权。
+        scope = query_scope_var.get() or {}
+        scoped_codes = [
+            str(code).strip()
+            for code in (scope.get("warehouse_codes") or [])
+            if str(code).strip()
+        ]
+        if scoped_codes:
+            select_spec = spec.get("select") or {}
+            joins = [str(item) for item in (spec.get("joins") or [])]
+            has_warehouse = (
+                "warehouse" in select_spec
+                or any("warehouse" in item for item in joins)
+                or str(base) == "warehouse"
+            )
+            if not has_warehouse:
+                raise AdapterError(
+                    f"查询 {query_name} 未配置仓库维度，无法应用数据权限过滤，已拒绝执行"
+                )
+            placeholders = ", ".join(["%s"] * len(scoped_codes))
+            conditions.append(
+                f"{self._resolve('{warehouse.code}')} IN ({placeholders})"
+            )
+            params.extend(scoped_codes)
+
         if conditions:
             sql += " WHERE " + " AND ".join(conditions)
 

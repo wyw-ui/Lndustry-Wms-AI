@@ -5,12 +5,40 @@ import importlib.util
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from .extractor import extract_doc
 from .reconcile import reconcile_three_way
 
 
 def ocr_available() -> bool:
     return importlib.util.find_spec("rapidocr") is not None
+
+
+def _ocr_defaults() -> dict[str, Any]:
+    path = Path(__file__).resolve().parents[2] / "config" / "ocr_fields.yaml"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        defaults = data.get("defaults")
+        return defaults if isinstance(defaults, dict) else {}
+    except Exception:
+        return {}
+
+
+def default_amount_tolerance_pct() -> float:
+    """Read the business tolerance from OCR config instead of a scattered literal."""
+    try:
+        return float(_ocr_defaults().get("amount_tolerance_pct", 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def default_amount_tolerance_abs() -> float:
+    """绝对金额容差：小额单据按比例判定会误报，本阈值内一律放行。"""
+    try:
+        return float(_ocr_defaults().get("amount_tolerance_abs", 1.0))
+    except (TypeError, ValueError):
+        return 1.0
 
 
 def image_to_text(image_path: str) -> dict[str, Any]:
@@ -43,11 +71,15 @@ def reconcile_documents(
     receipt: dict[str, Any],
     shipment: dict[str, Any],
     invoice: dict[str, Any],
-    amount_tolerance_pct: float = 1.0,
+    amount_tolerance_pct: float | None = None,
+    amount_tolerance_abs: float | None = None,
 ) -> dict[str, Any]:
     """三单核对主入口。每单可传 text（已识别文本）或 image_path（需 OCR 引擎）。"""
+    tolerance = default_amount_tolerance_pct() if amount_tolerance_pct is None else float(amount_tolerance_pct)
+    abs_tolerance = default_amount_tolerance_abs() if amount_tolerance_abs is None else float(amount_tolerance_abs)
     docs: dict[str, Any] = {}
     ocr_notes: list[str] = []
+    sources: dict[str, str] = {}
     for key, payload in (("receipt", receipt), ("shipment", shipment), ("invoice", invoice)):
         payload = payload or {}
         text = str(payload.get("text") or "")
@@ -58,15 +90,27 @@ def reconcile_documents(
                 return {"ok": False, "error": f"{key} 图片识别失败：{recognized.get('error')}"}
             text = str(recognized["text"])
             ocr_notes.append(f"{key}: RapidOCR 识别 {recognized.get('line_count', 0)} 行")
+            sources[key] = "图片 OCR 识别"
         elif not text:
             return {"ok": False, "error": f"{key} 未提供 text 或 image_path"}
+        else:
+            sources[key] = "已识别文本输入"
         docs[key] = extract_doc(key, text)
 
-    result = reconcile_three_way(docs["receipt"], docs["shipment"], docs["invoice"], amount_tolerance_pct)
-    result["ok"] = True
+    result = reconcile_three_way(docs["receipt"], docs["shipment"], docs["invoice"], tolerance, abs_tolerance)
+    business_ok = bool(result["summary"]["passed"])
+    # ok 表示三单核对业务通过，不再用 True 覆盖 blocking 差异。
+    result["ok"] = business_ok
+    result["business_ok"] = business_ok
+    unique_sources = set(sources.values())
     result["ocr"] = {
         "engine": "RapidOCR" if ocr_available() else "未提供（本次使用已识别文本）",
         "notes": ocr_notes or ["本次输入为已识别文本，未调用 OCR 引擎"],
-        "source_label": "测试文本" if not ocr_notes else "图片 OCR 识别",
+        "sources": sources,
+        "source_label": (
+            "图片 OCR 识别" if unique_sources == {"图片 OCR 识别"}
+            else "已识别文本输入" if unique_sources == {"已识别文本输入"}
+            else "混合输入（图片 OCR / 文本）"
+        ),
     }
     return result

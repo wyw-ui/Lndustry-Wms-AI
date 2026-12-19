@@ -65,6 +65,7 @@ def plan_mapf(
 
     agv_count: 注入的虚拟 AGV 台数（软件假设）。每台 AGV 认领一张单的首个拣货库位平面格。
     """
+    agv_count = max(1, min(int(agv_count if agv_count is not None else 3), max(1, int(max_agents))))
     try:
         import pymapf  # type: ignore
     except ImportError:

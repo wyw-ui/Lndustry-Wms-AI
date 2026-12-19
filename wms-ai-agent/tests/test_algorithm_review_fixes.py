@@ -407,7 +407,7 @@ check("10f 已取消/已作废订单不进入履约风险",
       cancelled == [], f"cancelled={cancelled}")
 
 anomaly_receipts = [
-    InboundReceipt(id=1, order_no="OVER-1", sku_id=1, expect_qty=Decimal("10"), recv_qty=Decimal("12"), order_status=5),
+    InboundReceipt(id=1, order_no="OVER-1", sku_id=1, expect_qty=Decimal("10"), recv_qty=Decimal("12"), order_status=9),
     InboundReceipt(id=2, order_no="TRANSIT-1", sku_id=1, expect_qty=Decimal("100"), recv_qty=Decimal("0"), order_status=1),
 ]
 anomaly_checks = [CheckResult(
@@ -518,7 +518,7 @@ over_receipt_receipts = [
     ),
     InboundReceipt(
         id=6, order_no="DONE-OVER", sku_id=80,
-        expect_qty=Decimal("10"), recv_qty=Decimal("20"), order_status=5,
+        expect_qty=Decimal("10"), recv_qty=Decimal("20"), order_status=9,
     ),
 ]
 over_receipt_anomalies = detect_anomalies(
@@ -699,9 +699,9 @@ check("13c 调拨建议扣减目标仓同SKU在途入库",
 
 severity_receipts = [
     InboundReceipt(id=80, order_no="RATIO-HIGH", sku_id=1,
-                   expect_qty=Decimal("10"), recv_qty=Decimal("8"), order_status=5),
+                   expect_qty=Decimal("10"), recv_qty=Decimal("8"), order_status=9),
     InboundReceipt(id=81, order_no="RATIO-LOW", sku_id=1,
-                   expect_qty=Decimal("1000"), recv_qty=Decimal("990"), order_status=5),
+                   expect_qty=Decimal("1000"), recv_qty=Decimal("990"), order_status=9),
 ]
 severity_rows = detect_anomalies(
     severity_receipts, [], [],
