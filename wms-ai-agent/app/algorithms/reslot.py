@@ -44,6 +44,8 @@ def suggest_reslot(
     heavy_threshold = Decimal(str(cfg.get("heavy_weight_kg", 20)))
     layer_penalty = float(cfg.get("layer_penalty", 2.0))
     affinity_bonus = float(cfg.get("affinity_bonus", 3.0))
+    abc_a_ratio = float(cfg.get("abc_a_ratio", 0.2))
+    abc_b_ratio = float(cfg.get("abc_b_ratio", 0.3))
     available_statuses = {
         str(value).upper()
         for value in cfg.get("available_location_statuses", ["AVAILABLE", "ENABLED", "1"])
@@ -90,8 +92,8 @@ def suggest_reslot(
         reverse=True,
     )
     total = len(ranked)
-    a_count = max(1, int(total * 0.2)) if total else 0
-    b_count = max(1, int(total * 0.3)) if total else 0
+    a_count = max(1, int(total * abc_a_ratio)) if total else 0
+    b_count = max(1, int(total * abc_b_ratio)) if total else 0
     abc: dict[int, str] = {}
     for index, sku_id in enumerate(ranked):
         abc[sku_id] = "A" if index < a_count else ("B" if index < a_count + b_count else "C")
@@ -109,6 +111,7 @@ def suggest_reslot(
 
     suggestions: list[ReSlotSuggestion] = []
     no_change_count = 0
+    missing_weight_count = 0
     for sku_id in ranked[: max(1, min(top_n, 50))]:
         sku = sku_by_id.get(sku_id)
         if sku is None:
@@ -119,14 +122,19 @@ def suggest_reslot(
             if (code := (sku_locations or {}).get(related_id))
         }
         candidates: list[tuple[float, Location, float]] = []  # score, location, physical_distance
+        if sku.weight is None:
+            missing_weight_count += 1
         for location in available_locations:
             distance = _distance(coords[location.code], anchor)
-            weight = sku.weight or Decimal("0")
-            if location.max_weight is not None and weight > location.max_weight:
-                continue
-            loc_layer_penalty = 0.0
-            if weight > heavy_threshold and location.layer_no is not None:
-                loc_layer_penalty = layer_penalty * float(location.layer_no)
+            if sku.weight is None:
+                # 缺重量不再当 0kg 通过承重校验，也不套用重品层惩罚。
+                loc_layer_penalty = 0.0
+            else:
+                if location.max_weight is not None and sku.weight > location.max_weight:
+                    continue
+                loc_layer_penalty = 0.0
+                if sku.weight > heavy_threshold and location.layer_no is not None:
+                    loc_layer_penalty = layer_penalty * float(location.layer_no)
             loc_affinity_bonus = affinity_bonus if location.code in related_codes else 0.0
             score = distance + loc_layer_penalty - loc_affinity_bonus
             candidates.append((score, location, distance))
@@ -151,7 +159,8 @@ def suggest_reslot(
             current_location_obj = location_by_code.get(current_code)
             current_layer_penalty = 0.0
             if (
-                (sku.weight or Decimal("0")) > heavy_threshold
+                sku.weight is not None
+                and sku.weight > heavy_threshold
                 and current_location_obj is not None
                 and current_location_obj.layer_no is not None
             ):
@@ -181,7 +190,7 @@ def suggest_reslot(
         related_count = len(related.get(sku_id, set()))
         if related_count:
             reasons.append(f"与{related_count}个物料同单共现，建议相邻存放")
-        if (sku.weight or Decimal("0")) > heavy_threshold:
+        if sku.weight is not None and sku.weight > heavy_threshold:
             reasons.append("重品优先下层")
 
         suggestions.append(
@@ -195,8 +204,11 @@ def suggest_reslot(
         )
 
     warnings: list[str] = []
+    notes: list[str] = []
     if no_change_count:
-        warnings.append(f"{no_change_count} 个物料已在最优库位，未生成无效搬移建议")
+        notes.append(f"{no_change_count} 个物料已在最优库位，未生成无效搬移建议")
+    if missing_weight_count:
+        warnings.append(f"{missing_weight_count} 个物料缺重量，未做承重校验与重品层约束")
     if sample_days < 30 or len(movables) < 20:
         warnings.append(
             f"样本不足：跨度{sample_days}天 / {len(movables)}条流水，建议仅供人工复核"
@@ -211,6 +223,7 @@ def suggest_reslot(
             movement_count=len(movables),
             confidence="high" if sample_days >= 30 and len(movables) >= 20 else "low",
             warnings=warnings,
+            notes=notes,
         ),
         anchor_assumption=anchor_note,
     )

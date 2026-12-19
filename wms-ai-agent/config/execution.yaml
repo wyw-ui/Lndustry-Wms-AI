@@ -8,6 +8,16 @@ audit_only:
 api:
   base_url: "http://127.0.0.1:5005"
   timeout_seconds: 3
+  # 契约 1.0.6：执行工单写入采用标准 Idempotency-Key header + 写前按建议ID读回。
+  # apply_contract_refs 限定只对执行工单端点生效；refreshTotal 等非幂等端点不读回。
+  idempotency:
+    enabled: true
+    header: "Idempotency-Key"
+    apply_contract_refs: ["wmsAiExecution.create"]
+    lookup:
+      contract_ref: wmsAiExecution.bySuggestion
+      query_params:
+        suggestionId: "${id}"
   # 【统一契约】路径只写在 config/api-contract.json；这里用 contract_ref 引用。
   # resolve_contract_refs() 会把 ref 展开为 path/http_method/url，业务参数仍留在本文件。
   endpoints:

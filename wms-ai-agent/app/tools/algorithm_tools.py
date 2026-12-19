@@ -272,7 +272,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
     registry.register(
         ToolDefinition(
             name="suggest_locations",
-            description="为指定物料推荐候选库位（NEAREST/COI、承重容积硬否决、同类聚集、关联规则、FEFO）；只读建议，不上架。",
+            description="为指定物料推荐候选库位（NEAREST/COI、承重容积硬否决、同类聚集、关联规则；批次效期仅提示、未接入到期排序）；只读建议，不上架。",
             parameters={
                 "type": "object",
                 "properties": {

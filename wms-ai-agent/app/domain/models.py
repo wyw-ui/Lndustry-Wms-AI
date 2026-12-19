@@ -153,6 +153,7 @@ class DataQuality(BaseModel):
     movement_count: int = 0
     confidence: str = "low"
     warnings: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
 
 
 class ReSlotSuggestion(BaseModel):

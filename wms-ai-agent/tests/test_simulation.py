@@ -103,7 +103,9 @@ def test_device_breakdown_targets_a_specific_device_code():
     assert "设备恢复" in events
     assert result["data_source"]["breakdown_device_resolved"] == "STACKER-2"
     assert result["metrics"]["breakdown_device"] == "STACKER-2"
-    assert result["metrics"]["effective_device_capacity"] == 2
+    # 资源槽按全量设备创建；停机期间并发由 down_devices 控制，恢复后不永久降容。
+    assert result["metrics"]["effective_device_capacity"] == 3
+    assert result["metrics"]["breakdown_planning_capacity"] == 2
     assert any(
         item["event"] == "设备停机" and item["object"] == "STACKER-2"
         for item in result["timeline"]

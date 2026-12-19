@@ -1,30 +1,81 @@
-# WMS AI 全能力总览：功能、算法、关键代码与技术栈
+# WMS AI 全能力总览
 
-> 生成日期：2026-12-19
-> 本文档是**总览索引**：列出 AI 全部功能与算法，每项附真实源码关键片段与行号，配整体流程图与技术栈。
-> 代码片段 100% 从源码自动抽取（`wms-ai-agent/scripts/docgen/extract_code.py`），未手工改写。
-> 说明：部分函数体首行显示成对双引号（源码中的空 docstring 残留，Python 合法但不规范），系原样引用，见 9.4 节披露。
-> 算法实现以本文档第 5 章的真实源码片段为准；接口逐条定义见《接口总览.md》；架构细节见《技术方案与实现说明.md》；审查修复记录见《审查意见逐条核对结论.md》。
+> 版本：v2（结构重构版）　|　生成日期：2026-12-19　|　契约版本 1.0.6
+>
+> 本文档是 WMS AI 产品的**唯一全能力索引**：从定位、架构、技术栈、工具与算法，
+> 到核心引擎、前端/数字孪生接入、配置通用性、安全与口径边界，逐项给出**真实源码关键片段与行号**。
+> 代码片段 100% 由 `scripts/docgen/extract_code.py` 自动抽取，未手工改写；数字来自契约真源与实测。
+>
+> **阅读约定**：
+> - 每项能力标注数据来源（真实 / 软件仿真 / 样例验证 / 未连接），不冒充真实。
+> - 已知边界与口径就地写在对应能力处；第 9 章按主题归纳，不重复堆砌。
+> - 算法实现以第 5 章真实源码片段为准；接口逐条定义见《接口总览.md》；
+>   架构细节见《技术方案与实现说明.md》；审查修复与误报判定见《审查意见逐条核对结论.md》。
 
 ---
 
 ## 目录
 
-1. [整体流程图](#1-整体流程图)
-2. [技术栈与工具清单](#2-技术栈与工具清单)
-3. [系统分层与数据流](#3-系统分层与数据流)
-4. [全部功能清单](#4-全部功能清单)
-5. [全部算法清单 + 关键代码](#5-全部算法清单--关键代码)
-6. [核心引擎关键代码](#6-核心引擎关键代码)
+1. [产品定位与一页速览](#1-产品定位与一页速览)
+2. [整体架构](#2-整体架构)
+3. [技术栈与工程化](#3-技术栈与工程化)
+4. [能力全清单](#4-能力全清单)
+5. [算法详解](#5-算法详解)
+6. [核心引擎](#6-核心引擎)
 7. [前端与数字孪生接入](#7-前端与数字孪生接入)
-8. [配置驱动的通用性](#8-配置驱动的通用性)
-9. [边界、数据来源与验证口径](#9-边界数据来源与验证口径)
+8. [配置驱动与通用性](#8-配置驱动与通用性)
+9. [安全、口径与验证](#9-安全口径与验证)
+10. [附录：文档与代码索引](#10-附录文档与代码索引)
 
 ---
 
-## 1. 整体流程图
+## 1. 产品定位与一页速览
 
-### 1.1 端到端主流程（用户提问 → 工具执行 → 审批 → 回写/展示）
+### 1.1 定位
+
+把一套简单 WMS 改造成**可本地部署、可对接 AI Agent、可封装复用、可供第三方测评**的通用 WMS AI 产品。
+生产环境固定使用局域网 14B 模型 `qwen2.5:14b`（由 `LLM_BASE_URL` 注入，联调示例 `http://192.168.3.23:11435`，
+不是代码默认值），保留 Ollama / vLLM 双后端切换；AI 服务独立部署。
+
+**五条硬原则**（贯穿全系统）：
+
+1. AI **不直接写业务表**：只做建议、草稿、审计、执行登记、原生表单复用、人工审批闭环。
+2. 真实写入必经 WMS 后端 API（持登录 token）或前端原生表单组件。
+3. 客户使用时不展示后台、工具名、代码或 AI/原生表单对比，只输出确定结果。
+4. 所有 AI 操作对标前端：前端不能改，AI 也不能改；前端能取消，AI 要明确说明可取消。
+5. 客户/测评看到的每个数字都来自工具结果，无数据时明确为空，不用 0 冒充。
+
+### 1.2 能力矩阵（一页速览）
+
+| 能力域 | 代表能力 | 数据来源 | 写业务库 |
+|---|---|---|---|
+| 会话问答 | 自然语言查库存/流水/全菜单记录、SSE 流式、多轮指代 | 真实 | 否 |
+| 对话式表单 | 28 类新增 + 27 类修改，原生组件复用、必填追问 | 真实 | 经原生表单 |
+| 作业动作 | 收货/质检/上架/出库/盘点/录入实盘 | 真实 | 经原生表单 |
+| 仓储优化算法 | 波次/库位/货位重排/拣货路径 | 真实数据 | 否（建议） |
+| 预测风险异常 | 需求/缺货/补货/调拨/人力/异常/履约/设备维护 | 真实数据 | 否（建议） |
+| 平台融合推荐 | 后台上架/拣货最终推荐仲裁 | 真实（WMS API） | 否（只读预览） |
+| 审批与回写 | 建议审批、审计留痕、执行器、失败重试 | 真实 | 人工批准后经 API |
+| 数字孪生 | SimPy 仿真/MAPF/JOBASRP/AGV/设备信号/视觉/OCR/ROI | 真实+仿真+样例 | 否 |
+| 通用性 | 配置驱动适配任意 WMS、YAML 热加载 | 配置 | — |
+
+### 1.3 关键数字
+
+| 指标 | 数值 | 来源 |
+|---|---|---|
+| 工具入口 | 20 个 | 工具注册表（`app/tools/`） |
+| 业务算法 | 12 个 | 第 5.1–5.3 章 |
+| 仿真算法 | 3 个 | 第 5.4 章 |
+| AI 端点 / WMS 端点 | 36 / 280 | 契约真源 |
+| 全量测试 | 374 passed | 实测 |
+| 算法实测 / 全菜单问答 | 14/14 PASS / 29/29 PASS | 历史批次实测 |
+| 模型 | qwen2.5:14b（Ollama/vLLM） | 部署配置 |
+
+---
+
+## 2. 整体架构
+
+### 2.1 端到端主流程（用户提问 → 工具执行 → 审批 → 回写/展示）
 
 ```mermaid
 flowchart TD
@@ -50,7 +101,7 @@ flowchart TD
     T5 --> OPC[后台 OPC UA 只读服务]
     ADAPTER --> DB[(MySQL<br/>admin_wms_biz)]
 
-    T1 & T2 & T3 & T4 & T5 --> RENDER[确定性渲染 render.py<br/>数字逐字照抄 + 防幻觉白名单]
+    T1 & T2 & T3 & T4 & T5 --> RENDER[确定性渲染 render.py<br/>数字逐字照抄 + 数字/编码/状态三层白名单]
     RENDER -->|中文回答 / 表格| FE
 
     ORCH -->|建议类| AUDIT[审计库 ai_suggestion<br/>identity_hash 去重]
@@ -61,7 +112,30 @@ flowchart TD
     TRACE --> FE
 ```
 
-### 1.2 数字孪生数据分层（真实 / 仿真 / 样例 / 未连接）
+### 2.2 系统分层与数据流
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ 展示层   Vue3 AI Copilot 弹窗 / 数字孪生大屏(7 tab) / 业务原生表单 │
+├─────────────────────────────────────────────────────────────┤
+│ 交互层   /chat(SSE) · /form/chat · /suggestions · /simulation · /twin · /ocr · /analytics │
+├─────────────────────────────────────────────────────────────┤
+│ Agent层  编排器 · 意图路由 · 表单填充 · 确定性渲染(三层防幻觉) · 客户视图清洗 │
+├─────────────────────────────────────────────────────────────┤
+│ 工具层   20 工具：基础查询3 + 仓储算法3 + 智能算法9 + 平台融合2 + OPC2 + 全菜单list1 │
+├─────────────────────────────────────────────────────────────┤
+│ 能力层   算法引擎(12) · 仿真引擎(SimPy/MAPF/JOBASRP) · OCR核对 · 孪生适配器 · ROI │
+├─────────────────────────────────────────────────────────────┤
+│ 数据层   MySQL业务库(配置驱动SQL) · WMS后端API(需token) · 审计库(去重/留痕) · OPC UA │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**关键设计决策**：
+- AI **不直接写业务表**：只做建议/草稿/审计/执行登记；真实写入必经 WMS 后端 API（持登录 token）或前端原生表单。
+- 换 WMS 只需改 `config/adapters/*.yaml`，不改算法与业务代码。
+- 所有数字来自工具，渲染层逐字照抄；无数据时明确为空，不用 0 冒充。
+
+### 2.3 数字孪生数据分层（真实 / 仿真 / 样例 / 未连接）
 
 ```mermaid
 flowchart LR
@@ -85,22 +159,30 @@ flowchart LR
     SCENE & SCHED & HOT & BATCH & CMD & ROI & OCRR & REC & ST --> BIG[数字孪生大屏<br/>7 tab + 全局 AI Copilot]
 ```
 
+### 2.4 部署拓扑
+
+- **AI 服务**（Python FastAPI，8100）：独立部署，连 MySQL 业务库（只读查询）+ 审计库 + 局域网 14B 模型。
+- **业务后端**（.NET Admin.NET，5005）：WMS 真实写入方，AI 经其 API（持 token）执行。
+- **前端**（Vue3 Vite，8888）：AI Copilot + 数字孪生大屏 + 业务原生表单。
+- **模型**：局域网 14B（生产）/ 本地 3B（离线演示），Ollama 或 vLLM 后端。
+- **换客户端**：仅需替换 `config/adapters/*.yaml` 与模型地址，AI 逻辑与前端全部复用。
+
 ---
 
-## 2. 技术栈与工具清单
+## 3. 技术栈与工程化
 
-### 2.1 模型与推理
+### 3.1 模型与推理
 
 | 项目 | 选型 | 说明 |
 |---|---|---|
-| 生产模型 | `qwen2.5:14b`（本地/局域网） | 由 `.env` 的 `LLM_BASE_URL` 注入（联调示例 `http://192.168.3.23:11435`，不是代码默认值），数据不出内网 |
+| 生产模型 | `qwen2.5:14b`（本地/局域网） | 由 `.env` 的 `LLM_BASE_URL` 注入，数据不出内网 |
 | 后端切换 | Ollama / vLLM 双后端 | `LLM_BACKEND` 配置；vLLM 需 `--enable-auto-tool-choice --tool-call-parser hermes` |
-| 调用方式 | Native Function Calling | 工具定义由 `ToolRegistry.ollama_tools()` 生成，Ollama/vLLM 统一协议 |
+| 调用方式 | Native Function Calling | 工具定义由 `ToolRegistry.ollama_tools()` 生成，统一协议 |
 | 离线回退 | `qwen2.5:3b` | `OLLAMA_*` 仅离线演示，生产用 `LLM_*` |
-| 意图识别 | 独立 LLM 分类器 + 语义样例 | `intent_examples.yaml` 为真源，复合意图纠正见 `_route_by_meaning` |
-| 防幻觉 | 确定性渲染 + 数字白名单 | 查询类工具跳过 LLM 归纳，数字逐字照抄工具结果 |
+| 意图识别 | 独立 LLM 分类器 + 语义样例 + 护栏 | `intent_examples.yaml` 为真源；主模型优先、分类器低置信度兜底 |
+| 防幻觉 | 确定性渲染 + 三层白名单 | 数字逐字照抄；数字/业务编码/状态枚举分层校验 |
 
-### 2.2 后端（AI 服务）
+### 3.2 后端（AI 服务）
 
 | 技术 | 用途 |
 |---|---|
@@ -111,12 +193,12 @@ flowchart LR
 | pymapf 0.10.0 | MAPF 多智能体时序拥堵求解（MIT） |
 | RapidOCR 3 + ONNX Runtime | 单据 OCR 与视觉样例识别 |
 | asyncua | OPC UA 只读通道（复用后台） |
-| PyYAML | 15 份配置热加载（算法参数/意图/表单/字段/审计等） |
-| httpx | 调用 WMS 后端 API（后台融合推荐） |
-| pytest | 全量测试（339 passed） |
+| PyYAML | 18 份配置热加载（算法参数/意图/表单/字段/审计/契约等） |
+| httpx | 调用 WMS 后端 API（后台融合推荐、ApiExecutor） |
+| pytest | 全量测试（374 passed） |
 | ruff | lint（CI 语法门槛必过，完整规则报告不阻断） |
 
-### 2.2.1 健壮性与回归用环境变量
+### 3.3 健壮性与回归用环境变量
 
 | 变量 | 默认值 | 用途 |
 |---|---|---|
@@ -127,7 +209,7 @@ flowchart LR
 | `WMS_SQL_MAX_CONNECTIONS` | `16` | 并发数据库连接上限（信号量） |
 | `LLM_BASE_URL` / `LLM_MODEL` / `LLM_BACKEND` | 见 `.env` | 模型回归脚本 `scripts/model_regression.py` 指向待验收模型 |
 
-### 2.3 前端与数字孪生
+### 3.4 前端与数字孪生
 
 | 技术 | 用途 |
 |---|---|
@@ -138,19 +220,19 @@ flowchart LR
 | Three.js + OrbitControls + GLTFLoader | 3D 工业场景 |
 | HDR + PMREM + RoomEnvironment | 环境反射与间接光 |
 | EffectComposer + UnrealBloomPass + OutputPass | 后处理辉光 |
-| CanvasTexture + InstancedMesh | 程序化 PBR 贴图与实例化渲染（性能铁律：上千库位个位数 Draw Call） |
+| CanvasTexture + InstancedMesh | 程序化 PBR 贴图与实例化渲染（上千库位个位数 Draw Call） |
 | GLB 写实设备模型 | AGV/输送线/机械臂（Xxcool/smart-warehouse，MIT） |
 
-### 2.4 业务后端与数据库
+### 3.5 业务后端与数据库
 
 | 技术 | 用途 |
 |---|---|
 | .NET 10 / Admin.NET（Furion 动态 API） | WMS 业务后端（5005 端口，路由 `/api/{服务}/{方法}`） |
 | MySQL 8.4 | `admin_wms`（系统库）+ `admin_wms_biz`（业务库） |
-| Scalar | API 文档（`/sapi/`，非 Swagger 默认路径） |
+| Scalar | API 文档（`/sapi/`） |
 | SM2 加密 | 登录密码（`sm-crypto-v2` mode1） |
 
-### 2.5 外部开源资源（已核实授权）
+### 3.6 外部开源资源（已核实授权）
 
 | 资源 | 授权 | 用途 |
 |---|---|---|
@@ -161,83 +243,46 @@ flowchart LR
 
 ---
 
-## 3. 系统分层与数据流
+## 4. 能力全清单
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│ 展示层   Vue3 AI Copilot 弹窗 / 数字孪生大屏(7 tab) / 业务原生表单 │
-├─────────────────────────────────────────────────────────────┤
-│ 交互层   /chat(SSE) · /form/chat · /suggestions · /simulation · /twin · /ocr · /analytics │
-├─────────────────────────────────────────────────────────────┤
-│ Agent层  编排器 · 意图路由 · 表单填充 · 确定性渲染(防幻觉) · 客户视图清洗 │
-├─────────────────────────────────────────────────────────────┤
-│ 工具层   20 工具：基础查询3 + 仓储算法3 + 智能算法9 + 平台融合2 + OPC2 + 全菜单list1 │
-├─────────────────────────────────────────────────────────────┤
-│ 能力层   算法引擎(12) · 仿真引擎(SimPy/MAPF/JOBASRP) · OCR核对 · 孪生适配器 · ROI │
-├─────────────────────────────────────────────────────────────┤
-│ 数据层   MySQL业务库(配置驱动SQL) · WMS后端API(需token) · 审计库(去重/留痕) · OPC UA │
-└─────────────────────────────────────────────────────────────┘
-```
+### 4.1 工具清单（20 个，按域分组）
 
-**关键设计决策**：
-- AI **不直接写业务表**：只做建议/草稿/审计/执行登记；真实写入必经 WMS 后端 API（持登录 token）或前端原生表单。
-- 换 WMS 只需改 `config/adapters/*.yaml`，不改算法与业务代码。
-- 所有数字来自工具，渲染层逐字照抄；无数据时明确为空，不用 0 冒充。
+| 域 | 工具 | 数据来源 | 写库 |
+|---|---|---|---|
+| 基础查询 | `query_inventory` `inventory_summary` `stock_movements` | 真实 | 否 |
+| 全菜单 | `list_records` | 真实 | 否 |
+| 仓储算法 | `suggest_waves` `suggest_locations` `suggest_reslot` | 真实 | 否（建议） |
+| 智能算法 | `forecast_demand` `predict_stockout` `suggest_replenishment` `suggest_transfer` `forecast_labor` `detect_anomalies` `predict_fulfillment_risk` `predict_maintenance` `suggest_pick_path` | 真实 | 否（建议） |
+| 平台融合 | `wms_recommend_putaway` `wms_recommend_pick` | 真实（WMS API） | 否（只读预览） |
+| 设备信号 | `opcua_device_status` `opcua_browse_nodes` | 真实/未连接 | 否 |
+
+> 对话式表单与作业动作经 `/form/chat`、`/action/resolve` 走原生组件，不计入 Function Calling 工具数。
+
+### 4.2 HTTP 端点清单
+
+| 域 | 端点 | 实现位置 |
+|---|---|---|
+| 会话问答 | `POST /chat`、`POST /chat/stream`、`POST /chat/reset`、`GET /health`、`GET /tools` | `app/agent/orchestrator.py`、`app/main.py`、`app/tools/registry.py` |
+| 表单与作业 | `GET /forms`、`POST /form/chat`、`POST /action/resolve`、`POST /operation-logs` | `app/agent/form_filler.py`、`app/main.py` |
+| 建议审批 | `GET/POST /suggestions`、`GET /suggestions/{id}`、`/{id}/approve|reject|rollback|cancel|retry`、`/execution-traces` | `app/main.py`、`app/audit/` |
+| 巡检 | `POST /suggestions/sweep` | `app/audit/staleness.py` |
+| 仿真孪生 | `/simulation/*`、`/twin/mapf`、`/twin/jobasrp`、`/twin/agv`、`/twin/device-signals`、`/twin/vision` | `app/simulation/`、`app/twin/adapters.py` |
+| OCR / ROI | `/ocr/status`、`/ocr/reconcile`、`/analytics/roi*` | `app/ocr/`、`app/analytics/` |
+
+AI 服务共 36 个 AI 端点、WMS 后端 280 个端点（见《接口总览.md》，由契约真源生成）。
 
 ---
 
-## 4. 全部功能清单
+## 5. 算法详解
 
-### 4.1 会话与问答（HTTP 端点）
-
-| 功能 | 端点 | 实现位置 |
-|---|---|---|
-| 问答（含工具调用） | `POST /chat` | `app/agent/orchestrator.py` |
-| SSE 流式阶段进度 | `POST /chat/stream` | `app/main.py` |
-| 清空会话缓存 | `POST /chat/reset` | `app/main.py` |
-| 健康检查（含 LLM 后端/DB 状态） | `GET /health` | `app/main.py` |
-| 工具清单 | `GET /tools` | `app/tools/registry.py` |
-
-### 4.2 对话式表单与作业动作
-
-| 功能 | 端点 | 实现位置 |
-|---|---|---|
-| 表单定义清单 | `GET /forms` | `app/agent/form_filler.py` |
-| 对话式填表（新增/修改） | `POST /form/chat` | `app/agent/form_filler.py` |
-| 作业动作解析（收货/质检/上架/盘点等） | `POST /action/resolve` | `app/main.py` |
-| 操作日志登记 | `POST /operation-logs` | `app/main.py` |
-
-### 4.3 建议审批与审计留痕
-
-| 功能 | 端点 | 实现位置 |
-|---|---|---|
-| 建议列表/详情/创建 | `GET/POST /suggestions`、`GET /suggestions/{id}` | `app/main.py` `app/audit/service.py` |
-| 批准/驳回/回滚/撤销审批/失败重试 | `/suggestions/{id}/approve|reject|rollback|cancel|retry` | `app/main.py` `app/audit/store.py` `app/audit/state.py` |
-| 执行留痕 | `/execution-traces` `/suggestions/{id}/execution-trace` | `app/main.py` `app/audit/store.py` |
-| 过期巡检 | `POST /suggestions/sweep` | `app/audit/staleness.py` |
-| 业务身份去重 | 内部 | `app/audit/identity.py` |
-
-### 4.4 仿真 / 数字孪生 / OCR / ROI（详见第 7 章）
-
-| 功能 | 端点 | 实现位置 |
-|---|---|---|
-| 仿真场景/运行/对比/历史/回放 | `/simulation/*` | `app/simulation/engine.py` |
-| MAPF / JOBASRP | `/twin/mapf` `/twin/jobasrp` | `app/simulation/mapf.py` `jobasrp.py` |
-| AGV 调度 / 设备信号 / 视觉 | `/twin/agv` `/twin/device-signals` `/twin/vision` | `app/twin/adapters.py` |
-| OCR 状态 / 三单核对 | `/ocr/status` `/ocr/reconcile` | `app/ocr/` |
-| ROI 看板 / 成对基线 | `/analytics/roi*` | `app/analytics/` |
-
----
-
-## 5. 全部算法清单 + 关键代码
-
-> 共 12 个业务算法 + 3 个仿真算法。每个算法附**真实源码关键片段**；公式与边界以这些片段及源码注释为准。
+> 12 个业务算法 + 3 个仿真算法。每项给出功能、关键实现要点、**就地边界**与真实源码片段；
+> 公式与边界以源码片段及源码注释为准。
 
 ### 5.1 仓储优化类
 
 #### 5.1.1 波次组合 `suggest_waves`
-功能：待成波出库订单按同仓/SKU重合/同类目/优先级/就近库位/容量硬约束组合成波，支持 AUTO/SKU/CATEGORY/PRIORITY/SAVINGS/SEED 六种策略。
-**源码**：`wms-ai-agent/app/algorithms/wave.py:447-544`　·　六种分批策略的调度入口，含容量硬约束与锚点
+功能：待成波出库订单按同仓/SKU 重合/同类目/优先级/就近库位/容量硬约束组合成波，支持 AUTO/SKU/CATEGORY/PRIORITY/SAVINGS/SEED 六种策略。
+**源码**：`wms-ai-agent/app/algorithms/wave.py:453-548`　·　六种分批策略的调度入口，含容量硬约束与锚点
 
 ```python
 def suggest_waves(
@@ -275,16 +320,16 @@ def suggest_waves(
         for order in warehouse_orders:
             over_reason = _self_over_capacity_reason(order, cap, has_volume, has_weight)
             if over_reason:
-                if skipped_out is not None:
-                    skipped_out.append(
-                        {
-                            "order_no": order.order_no,
-                            "reason": f"订单自身超出单波容量：{over_reason}，需人工拆单",
-                        }
-                    )
+                _record_skip(
+                    skipped_out,
+                    order.order_no,
+                    f"订单自身超出单波容量：{over_reason}，需人工拆单",
+                )
                 continue
             eligible_orders.append(order)
         if len(eligible_orders) < len(warehouse_orders):
+            data_warnings.append(
+                f"{len(warehouse_orders) - len(eligible_orders)} 张订单超出单波容量，已排除，需人工拆单"
 > （下略，完整实现见源码文件）
 ```
 
@@ -292,7 +337,7 @@ def suggest_waves(
 
 #### 5.1.2 库位分配 `suggest_locations`
 功能：为物料推荐候选库位，AUTO 评分 / COI / FEFO 策略，承重容积硬否决 + 同类聚集 + 距离软风险。
-**源码**：`wms-ai-agent/app/algorithms/slotting.py:28-190`　·　硬否决与软风险打分主函数
+**源码**：`wms-ai-agent/app/algorithms/slotting.py:28-189`　·　硬否决与软风险打分主函数
 
 ```python
 def suggest_locations(
@@ -345,8 +390,8 @@ def suggest_locations(
 
 
 #### 5.1.3 货位重排 `suggest_reslot`
-功能：近8周流水做热度 ABC 与共现分析，给出货位调整建议及物理距离/综合得分双指标；收益计算含层惩罚修正。
-**源码**：`wms-ai-agent/app/algorithms/reslot.py:31-216`　·　ABC 热度 + 共现 + 候选评分
+功能：近 8 周流水做热度 ABC 与共现分析，给出货位调整建议及物理距离/综合得分双指标；收益计算含层惩罚修正。
+**源码**：`wms-ai-agent/app/algorithms/reslot.py:31-229`　·　ABC 热度 + 共现 + 候选评分
 
 ```python
 def suggest_reslot(
@@ -365,6 +410,8 @@ def suggest_reslot(
     heavy_threshold = Decimal(str(cfg.get("heavy_weight_kg", 20)))
     layer_penalty = float(cfg.get("layer_penalty", 2.0))
     affinity_bonus = float(cfg.get("affinity_bonus", 3.0))
+    abc_a_ratio = float(cfg.get("abc_a_ratio", 0.2))
+    abc_b_ratio = float(cfg.get("abc_b_ratio", 0.3))
     available_statuses = {
         str(value).upper()
         for value in cfg.get("available_location_statuses", ["AVAILABLE", "ENABLED", "1"])
@@ -392,15 +439,13 @@ def suggest_reslot(
         code = movement.location_code
         if code and code not in {"0", ""} and movement.occurred_at:
             previous = current_location.get(movement.sku_id)
-            if previous is None or movement.occurred_at >= previous[0]:
-                current_location[movement.sku_id] = (movement.occurred_at, code)
 > （下略，完整实现见源码文件）
 ```
 
 
 #### 5.1.4 拣货路径 `suggest_pick_path`
 功能：NEAREST 最近邻 / S_SHAPE 蛇形 / RETURN 返回型路径规划，拥堵与设备口径与公式一致。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:963-1094`　·　路径策略与耗时计算
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1171-1311`　·　路径策略与耗时计算
 
 ```python
 def suggest_pick_path(
@@ -446,8 +491,8 @@ def suggest_pick_path(
         }
 
     points = [code for code in dict.fromkeys(pick_codes) if code in coords]
-    if not points:
-        points = sorted(coords)[:5]
+    if pick_codes and not points:
+        return {
 > （下略，完整实现见源码文件）
 ```
 
@@ -455,8 +500,8 @@ def suggest_pick_path(
 ### 5.2 预测 / 风险 / 异常类
 
 #### 5.2.1 需求预测 `forecast_demand`
-功能：近8周出库流水预测未来 N 天需求量、趋势与预估区间（固定比例，不是统计置信区间）；含完整日期补零与单日样本除零修复。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:45-169`　·　时间序列预测主函数
+功能：近 8 周出库流水预测未来 N 天需求量、趋势与预估区间（固定比例，不是统计置信区间）；含完整日期补零与单日样本除零修复。
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:45-185`　·　时间序列预测主函数
 
 ```python
 def forecast_demand(
@@ -472,7 +517,7 @@ def forecast_demand(
     trend_min = _dec(cfg.get("trend_min", -0.9))
     trend_max = _dec(cfg.get("trend_max", 2.0))
     low_pct = _dec(cfg.get("confidence_low_pct", 0.8))
-    high_pct = _dec(cfg.get("confidence_high_pct", 1.2))
+    high_pct = _dec(cfg.get("confidence_high_pct", 20.0))
     season_period = max(1, int(cfg.get("seasonal_period_days", 7) or 7))
     min_season_samples = max(2, int(cfg.get("min_seasonal_samples", 14) or 14))
     seasonal_blend = _dec(cfg.get("seasonal_blend", 0.4))
@@ -509,8 +554,8 @@ def forecast_demand(
 
 
 #### 5.2.2 缺货预测 `predict_stockout`
-功能：预测需求 × 当前可用库存 × 预警阈值算缺货天数与高中低风险；**在途入库已纳入计算**。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:248-325`　·　在途口径见 _in_transit_summary:163
+功能：预测需求 × 可用库存 × 预警阈值算缺货天数与高中低风险；在途入库已纳入计算。
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:358-483`　·　在途口径见 _in_transit_summary
 
 ```python
 def predict_stockout(
@@ -524,6 +569,9 @@ def predict_stockout(
 ) -> list[dict[str, Any]]:
     ""
     horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))
+    cfg = params or {}
+    risk_high_days = Decimal(str(cfg.get("risk_high_days", 7)))
+    risk_medium_days = Decimal(str(cfg.get("risk_medium_days", 14)))
     warning_by_sku: dict[int, list[StockWarning]] = defaultdict(list)
     for warning in warnings:
         warning_by_sku[warning.sku_id].append(warning)
@@ -546,25 +594,25 @@ def predict_stockout(
             f"（其中 {estimated_count} 单无预约到货日，按默认 {arrival_text} 天估算）"
             if estimated_count else ""
         )
-        if daily > 0 and info and Decimal(arrival_days or 0) <= on_hand_days:
-            days_left = (available + in_transit_qty) / daily
-            effective_available = available + in_transit_qty
-            transit_note = (
-                f"已计入在途 {in_transit_qty.quantize(Decimal('0.01'))} 件，"
-                f"预计 {arrival_text} 天到货，到货前库存可支撑{estimate_note}"
-            )
-        else:
-            days_left = on_hand_days
-            effective_available = available
-            if info:
-                transit_note = (
+        # 保守分支：arrival_days 为 None 表示到货时间未知，不计入可用库存。
+        # 正常路径下 _in_transit_summary 契约保证非 None（estimated 时回填 default_days）。
+        # 多笔在途按到货日分桶，只计入可售天数内到货的部分，不再用最早到货日代表整批。
+        arrival_known = arrival_days is not None
+        counted_transit, applied_buckets = _counted_transit_in_window(info, on_hand_days)
+        if daily > 0 and info and arrival_known and counted_transit > 0:
+            days_left = (available + counted_transit) / daily
+            effective_available = available + counted_transit
+            bucket_text = "、".join(
 > （下略，完整实现见源码文件）
 ```
 
+**就地边界**：
+- 在途到货日契约：`_in_transit_summary` 保证 `estimated_count>0` 时 `arrival_days=default_days`（非 None）；本函数另有 `arrival_days is None` 保守分支（到货未知不计入在途），防上游新增"不估算"路径后误判。
+- 跨仓：检测单仓低于各自安全库存的缺口时升级为高风险并在 `warehouse_shortages` 与 warnings 披露，避免全局聚合掩盖单仓不足。
 
 #### 5.2.3 动态补货 `suggest_replenishment`
 功能：预测需求 × 补货周期 − 可用库存，算动态补货量与触发原因，替代固定阈值。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:328-426`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:486-628`
 
 ```python
 def suggest_replenishment(
@@ -606,19 +654,23 @@ def suggest_replenishment(
         in_transit_qty = info["qty"] if info else Decimal("0")
         arrival_days = info["arrival_days"] if info else None
         arrival_text = "未知" if arrival_days is None else str(arrival_days)
-        counted_transit = (
-            in_transit_qty
-            if info and Decimal(arrival_days if arrival_days is not None else cover_days) <= cover_days
-            else Decimal("0")
-        )
-        effective_available = available + counted_transit
+        # 与 predict_stockout 口径统一：arrival_days is None 表示到货时间未知，保守不计入在途。
+        # 正常路径下 _in_transit_summary 契约保证非 None（estimated 时回填 default_days），
+        # 此处防御上游「不估算」路径，避免 `None or cover_days` 把未知到货当成立即到货（宁少补货的反向风险）。
+        arrival_known = arrival_days is not None
+        counted_transit, applied_buckets = _counted_transit_in_window(info, cover_days)
+        if not arrival_known:
 > （下略，完整实现见源码文件）
 ```
 
+**就地边界**：
+- 在途到货日：与 `predict_stockout` 口径统一，`arrival_days is None` 时保守不计入在途（宁多补货）。
+- 跨仓失衡：加 `transfer_hint` 引导"先调拨后补货"，补货量抬到至少覆盖最大单仓缺口；这是保守但次优的决策，可能高于真实总需求（富余仓库存未被利用）。
+- 无预约到货日的在途估算写入 warnings，走统一汇总。
 
 #### 5.2.4 跨仓调拨 `suggest_transfer`
 功能：从有货仓调到缺货仓，算数量/源目标仓/在途口径；修正预测缺口计算。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:429-566`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:631-769`
 
 ```python
 def suggest_transfer(
@@ -673,7 +725,7 @@ def suggest_transfer(
 #### 5.2.5 人力预测 `forecast_labor`
 功能：按历史订单/任务/拣选行预测未来 N 天人力需求（人时/人数 KPI），权重配置化。
 > 分母口径：`history_days` 是订单与任务日期的并集跨度，只用于展示整体历史覆盖范围；日均分别用 `order_history_days` / `task_history_days` 作分母。两个日均值分母不同是刻意设计，前端并排展示时应带上各自跨度字段，避免误读。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:569-633`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:772-840`
 
 ```python
 def forecast_labor(
@@ -727,7 +779,7 @@ def forecast_labor(
 
 #### 5.2.6 异常检测 `detect_anomalies`
 功能：聚合入库短收、盘点差异、盘点录入缺失、任务异常，输出异常清单与根因线索。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:636-770`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:843-978`
 
 ```python
 def detect_anomalies(
@@ -781,7 +833,7 @@ def detect_anomalies(
 
 #### 5.2.7 履约风险 `predict_fulfillment_risk`
 功能：按计划时间/任务进度/历史履约率识别延迟风险订单并给出升级建议。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:773-845`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:981-1053`
 
 ```python
 def predict_fulfillment_risk(
@@ -835,8 +887,8 @@ def predict_fulfillment_risk(
 
 #### 5.2.8 设备维护 `predict_maintenance`
 功能：基于维护记录间隔、耗时与成本预测下次维护窗口与故障风险。
-> 风险口径：没有任何上报时间时 `risk_level="未知"`，不因 `elapsed=0` 误报“低”；有效记录少于 2 次时，`reason` 明确写“不是真实平均间隔”。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:848-940`
+> 风险口径：没有任何上报时间时 `risk_level="未知"`，不因 `elapsed=0` 误报"低"；有效记录少于 2 次时，`reason` 明确写"不是真实平均间隔"。
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1056-1148`
 
 ```python
 def predict_maintenance(
@@ -892,17 +944,18 @@ def predict_maintenance(
 
 #### 5.3.1 入库上架最终推荐 `wms_recommend_putaway`
 功能：按真实入库单 ID 调 WMS 后台库位推荐，多候选仲裁后输出最终上架库位（只读预览）。
-实现：`app/tools/wms_backend_tools.py:298-393`（注册）/ `153-210`（仲裁）。
+实现：`app/tools/wms_backend_tools.py:298-439`（注册入口）/ `301`（putaway 工具）/ `153-210`（仲裁）。
+**就地边界**：`final_answer` 由 `_compose_final_answer`（`wms_backend_tools.py:258-270`）工具内确定性拼装，非 LLM 归纳，故不经数字白名单。
 
 #### 5.3.2 出库货源最终推荐 `wms_recommend_pick`
 功能：按真实波次 ID 或出库单 ID 调 WMS 后台拣货推荐，输出最终货源（只读预览）。
-实现：`app/tools/wms_backend_tools.py:418+`（注册）/ `211-248`（仲裁）。
+实现：`app/tools/wms_backend_tools.py:341`（pick 工具，位于 298-439 注册入口内）/ `211-248`（仲裁）。
 
 ### 5.4 仿真类算法（数字孪生）
 
 #### 5.4.1 SimPy 离散事件仿真 `run_simulation`
 功能：真实快照 + 策略 + 虚拟 AGV 的离散事件推演，输出任务 schedule、等待/距离/利用率指标，不写 WMS。
-**源码**：`wms-ai-agent/app/simulation/engine.py:63-468`　·　反事实对比见 compare_scenarios:471
+**源码**：`wms-ai-agent/app/simulation/engine.py:72-502`　·　反事实对比见 compare_scenarios
 
 ```python
 def run_simulation(
@@ -927,6 +980,7 @@ def run_simulation(
     # 现场标定运行时覆盖：0/未提供表示沿用 algorithm_params.yaml，不写回配置文件。
     pick_params = dict(params.get("pick_path") or {})
     applied_calibration: dict[str, float] = {}
+    rejected_calibration: list[str] = []
     for key in ("meters_per_grid", "walk_speed_m_per_min", "pick_minutes_per_stop"):
         raw = (calibration or {}).get(key)
         if raw is None:
@@ -934,29 +988,31 @@ def run_simulation(
         try:
             value = float(raw)
         except (TypeError, ValueError):
+            rejected_calibration.append(f"{key} 非数值")
             continue
-        if value > 0:
-            pick_params[key] = value
-            applied_calibration[key] = value
+        limit = CALIBRATION_LIMITS.get(key)
+        if value <= 0:
+            rejected_calibration.append(f"{key} 必须大于 0")
+            continue
+        if limit is not None and value > limit:
+            rejected_calibration.append(f"{key}={value:g} 超过合理上限 {limit:g}")
+            continue
+        pick_params[key] = value
+        applied_calibration[key] = value
     assumptions: list[str] = [
         "任务在仿真 0 分钟同时到达（真实订单缺少到达时间字段）",
-        "设备服务时间取 suggest_pick_path 的估算分钟数，需现场标定格距和速度后才有物理意义",
-        "拥堵来自堆垛机资源排队，未叠加路径算法中的拥堵提示（避免重复计算）",
-    ]
-
-    coords = _coords(locations)
-    effective_orders = _scale_orders(orders, order_multiplier, seed)
-    if order_multiplier > 1.0:
-        assumptions.append(f"订单量已按 {order_multiplier:g} 倍注入（复制真实订单并改号，非真实新增订单）")
-    agv_count = max(0, min(int(virtual_agv_count or 0), 20))
-    if agv_count:
+        "站台/出入库口缓冲：真实数据无站台队列与缓存位字段，仿真将站台视为零排队、无穷容量接入点，"
+        "仅堆垛机资源排队产生拥堵；现场若存在站台缓存位上限或月台排队，本仿真未建模，"
 > （下略，完整实现见源码文件）
 ```
 
+**就地边界**：
+- 现场标定上限表见 `app/simulation/engine.py` 顶部 `CALIBRATION_LIMITS`：格距 ≤10m、行走速度 ≤180m/min、单点拣选 ≤15min（另要求 >0）。超限或非数值被拒绝、沿用默认值并写 `data_source.calibration.rejected` 与顶层 warnings。**这是防荒谬值的硬护栏，不是物理合理性校验**——看似合理但错误的值（格距 8m）仍可能通过，现场标定真实性需验收确认。
+- 站台/出入库口按零排队、无穷容量接入点建模，仅堆垛机资源排队产生拥堵；现场若有站台缓存上限未建模，完工时间偏乐观（见 `data_source.assumptions`）。
 
 #### 5.4.2 MAPF 时序拥堵 `plan_mapf`
 功能：真实库位平面建图 + 无冲突路径（pymapf prioritized）+ 拥堵热区；`data_source=simulation`。
-**源码**：`wms-ai-agent/app/simulation/mapf.py:56-184`
+**源码**：`wms-ai-agent/app/simulation/mapf.py:56-188`
 
 ```python
 def plan_mapf(
@@ -1007,6 +1063,7 @@ def plan_mapf(
 > （下略，完整实现见源码文件）
 ```
 
+**就地边界**：`(row,col)` 平面建图是刻意设计（AGV 在巷道平面行走，层/深位不影响平面路径）；仅适用同层平面 AGV，跨层提升机接力需现场评估投影冲突（MAPF tab UI 已标注）。
 
 #### 5.4.3 JOBASRP 联合建模 `solve_jobasrp`
 功能：分批 + 分配 + 排序 + 路径联合成本启发式，跨批交换局部改进；非精确最优。
@@ -1064,7 +1121,7 @@ def solve_jobasrp(
 
 ---
 
-## 6. 核心引擎关键代码
+## 6. 核心引擎
 
 ### 6.1 工具注册表（全部能力的统一入口）
 **源码**：`wms-ai-agent/app/tools/registry.py:44-124`　·　register/call/ollama_tools 三件套
@@ -1120,8 +1177,8 @@ class ToolRegistry:
 
 
 ### 6.2 Agent 编排与意图纠正
-编排器主类 `Orchestrator`（`app/agent/orchestrator.py:267-458`）负责：工具调用执行、参数补全、全菜单问法识别、无关问题拒答。复合意图语义纠正关键代码：
-**源码**：`wms-ai-agent/app/agent/orchestrator.py:155-208`　·　语义路由：模型选工具与原生 tool call 不一致时纠正
+编排器主类 `Orchestrator`（`app/agent/orchestrator.py`）负责：工具调用执行、参数补全、全菜单问法识别、无关问题拒答。复合意图语义纠正关键代码：
+**源码**：`wms-ai-agent/app/agent/orchestrator.py:157-210`　·　主模型优先；分类器只在低置信度兜底，逐个纠正、去重
 
 ```python
 async def _route_by_meaning(
@@ -1171,7 +1228,6 @@ async def _route_by_meaning(
         function = call.get("function") or {}
 > （下略，完整实现见源码文件）
 ```
-
 
 意图识别（独立 LLM 分类器 + 护栏）：
 **源码**：`wms-ai-agent/app/agent/intent_router.py:132-181`
@@ -1226,9 +1282,9 @@ async def resolve_intent(
 ```
 
 
-### 6.3 防幻觉确定性渲染
-查询类工具不走 LLM 归纳，数字逐字照抄；非查询类归纳后做白名单校验：
-**源码**：`wms-ai-agent/app/agent/render.py:735-766`　·　QUERY_TOOLS 命中直接确定性渲染
+### 6.3 防幻觉确定性渲染（三层白名单）
+查询类工具不走 LLM 归纳，数字逐字照抄；非查询类归纳后做三层校验，任一命中即回退确定性渲染：
+**源码**：`wms-ai-agent/app/agent/render.py:826-857`　·　QUERY_TOOLS 命中直接确定性渲染
 
 ```python
 def render_query_answer(
@@ -1265,7 +1321,7 @@ def render_query_answer(
     return "\n".join(lines)
 ```
 
-**源码**：`wms-ai-agent/app/agent/render.py:53-66`　·　数字白名单兜底：回答出现工具不存在的数字则拦截
+**源码**：`wms-ai-agent/app/agent/render.py:53-66`　·　第一层：数字白名单
 
 ```python
 def has_hallucinated_number(answer: str, executed: list[dict[str, Any]]) -> bool:
@@ -1284,10 +1340,73 @@ def has_hallucinated_number(answer: str, executed: list[dict[str, Any]]) -> bool
     return bool(missing_values)
 ```
 
+**源码**：`wms-ai-agent/app/agent/render.py:77-94`　·　第二层：业务编码白名单
+
+```python
+def has_hallucinated_entity(
+    answer: str,
+    executed: list[dict[str, Any]],
+    allowed_text: str = "",
+) -> bool:
+    """实体白名单兜底：回答中出现的业务编码必须在工具结果或用户问题里存在。
+
+    只检查带分隔符的编码 token，避免误伤中文状态枚举与展示值。
+    `allowed_text` 传入用户原始问题，避免用户自己给出的编码（工具可能查无结果）被误判。
+    """
+    if not answer:
+        return False
+    answer_codes = _ENTITY_CODE_RE.findall(str(answer))
+    if not answer_codes:
+        return False
+    corpus = json.dumps(executed, ensure_ascii=False, default=str) + "\n" + str(allowed_text or "")
+    allowed = {code.lower() for code in _ENTITY_CODE_RE.findall(corpus)}
+    return any(code.lower() not in allowed for code in answer_codes)
+```
+
+**源码**：`wms-ai-agent/app/agent/render.py:123-157`　·　第三层：状态枚举矛盾
+
+```python
+def has_contradictory_status(
+    answer: str,
+    executed: list[dict[str, Any]],
+    allowed_text: str = "",
+) -> bool:
+    """第二层防幻觉：拦截回答里的风险/严重度状态词与工具结果相反（高风险被说成低风险）。
+
+    保守策略：仅当工具结果里 risk_level/severity 有确定取值集合、回答以「风险为低」
+    「严重度高」等明确形式写出一个不在工具集合、也不在用户问题里的值时才拦截。
+    「降低风险」「较高风险」等动词/程度前缀已排除。中文专名替换（上海仓→北京仓）
+    误伤风险过高，不在自动校验范围，作为已知边界在文档披露。
+    """
+    if not answer:
+        return False
+    allowed_text = allowed_text or ""
+    for field, labels in _STATUS_FIELDS.items():
+        tool_values: set[str] = set()
+        _collect_status_values(executed, field, tool_values)
+        if not tool_values:
+            continue
+        for label in labels:
+            pattern = _STATUS_LABEL_RE.get(label)
+            if pattern is None:
+                continue
+            for match in pattern.finditer(answer):
+                value = match.group(1)
+                if value not in _STATUS_VALUES:
+                    continue
+                if value in tool_values or value in allowed_text:
+                    continue
+                start = match.start(1)
+                if start > 0 and answer[start - 1] in _STATUS_VALUE_PREFIX_BLOCK:
+                    continue
+                return True
+    return False
+```
+
+> 第二层只校验带分隔符的业务编码（SKU-A1 / K01-02-03 / RK-2024-001），须来自工具结果或用户问题；纯中文状态、PALLET 类展示值、纯数字不匹配，避免误伤。第三层只校验风险/严重度枚举（拦"高风险被说成低风险"），排除"降低风险"等动词前缀。**中文专名替换（上海仓→北京仓）误伤风险高，不做自动校验**，靠数字/编码白名单与客户复核兜底。
 
 ### 6.4 审批状态机与执行器
-状态流转（pending → approved → executed/failed/cancelled；executed/failed → rolled_back；failed → retry → pending（重新审批））：
-完整状态表（可直接核对，不再只展示 transition 函数）：
+状态流转（pending → approved → executed/failed/cancelled；executed/failed → rolled_back；failed → retry → pending（重新审批））。完整状态表：
 **源码**：`wms-ai-agent/app/audit/state.py:14-23`
 
 ```python
@@ -1316,7 +1435,7 @@ def transition(status: str, action: str) -> str:
 ```
 
 仅审计模式（AI 不直接写业务）：
-**源码**：`wms-ai-agent/app/audit/executor.py:50-65`
+**源码**：`wms-ai-agent/app/audit/executor.py:147-162`
 
 ```python
 class AuditOnlyExecutor(BaseExecutor):
@@ -1337,8 +1456,8 @@ class AuditOnlyExecutor(BaseExecutor):
         )
 ```
 
-真实 API 执行器（人工批准后经 WMS 后端 API 写库，含前置校验与留痕）：
-**源码**：`wms-ai-agent/app/audit/executor.py:298-468`　·　前置校验/快照/token 调用/留痕，节选
+真实 API 执行器（人工批准后经 WMS 后端 API 写库，含前置校验、快照、留痕与幂等护栏）：
+**源码**：`wms-ai-agent/app/audit/executor.py:395-714`　·　前置校验/快照/token 调用/留痕/幂等，节选
 
 ```python
 class ApiExecutor(BaseExecutor):
@@ -1348,50 +1467,52 @@ class ApiExecutor(BaseExecutor):
         self.config = config
         self.store = store
 
-    def execute(self, suggestion: Mapping[str, Any]) -> ExecutionOutcome:
-        base_url = self.config.api_base_url
-        if not base_url:
-            return ExecutionOutcome(
-                status="failed",
-                message="api 模式未配置 base_url",
-                detail={"business_write": False, "mode": self.config.mode},
-            )
-        suggestion_type = str(suggestion.get("suggestion_type") or "")
-        endpoint = self.config.api_endpoint_config(suggestion_type)
-        path = str(endpoint.get("path") or endpoint.get("endpoint") or "").strip()
-        if not path or path == "/":
-            return ExecutionOutcome(
-                status="failed",
-                message=f"{suggestion_type or '该类型'}未配置执行端点，请联系管理员",
-                detail={
-                    "business_write": False,
-                    "mode": self.config.mode,
-                    "reason": "业务 API 路径为空或为根路径，禁止发起真实写库请求",
-                    "suggestion_type": suggestion_type or None,
-                },
-            )
-        token = os.environ.get("WMS_API_TOKEN") or ""
-        require_token = bool((self.config.raw.get("api") or {}).get("require_token", False))
-        if require_token and not token:
-            return ExecutionOutcome(
-                status="failed",
-                message="未配置 WMS API 令牌，已跳过真实写库，请联系管理员",
-                detail={
-                    "business_write": False,
-                    "mode": self.config.mode,
-                    "reason": "api.require_token=true 但 WMS_API_TOKEN 为空",
-                    "auth_header_present": False,
-                },
-            )
-        url = f"{base_url}/{path.lstrip('/')}"
-        method = str(endpoint.get("http_method") or "POST").upper()
-        params = _resolve_template(endpoint.get("query_params") or {}, suggestion)
+    @staticmethod
+    def _business_write_result(payload: Any) -> dict[str, Any] | None:
+        """从 execution_result / trace 里识别一次真实写库成功的结果。"""
+        if not isinstance(payload, Mapping):
+            return None
+        detail = payload.get("detail") if isinstance(payload.get("detail"), Mapping) else payload
+        if detail.get("business_write") is True:
+            return dict(payload)
+        # mark_execution 记入 approval_log 的 shape: {"from","to","result":{...}}
+        result = payload.get("result")
+        if isinstance(result, Mapping):
+            result_detail = result.get("detail")
+            if isinstance(result_detail, Mapping) and result_detail.get("business_write") is True:
+                return dict(result)
+        return None
+
+    def _already_written(self, suggestion: Mapping[str, Any]) -> dict[str, Any] | None:
+        """幂等护栏：查该建议是否已有一次 business_write 成功的执行留痕。
+
+        针对「写库成功但响应超时 → outcome=failed → 人工 retry → 重复写业务库」，
+        在真正发起写请求前拦截。判定来源二选一（任一命中即拦截）：
+          1. suggestion 自身的 execution_result（mark_execution 写入，retry 不清空）；
+          2. 审计日志里该建议的 execution_traces（含 result.detail.business_write）。
+
+        降级契约：无 store / 查询异常 / 字段缺失时不阻断执行（保持无审计存储的离线用法可用）；
+        仅当明确读到成功写库留痕时才拦截，避免误挡首次执行。
+        """
+        # 来源 1：suggestion 自带的历史执行结果（不依赖 store，最可靠）。
+        hit = self._business_write_result(suggestion.get("execution_result"))
+        if hit is not None:
+            return hit
+
+        # 来源 2：审计 trace。
+        if self.store is None:
+            return None
+        suggestion_id = suggestion.get("id")
+        if suggestion_id is None:
+            return None
 > （下略，完整实现见源码文件）
 ```
 
+幂等护栏（`ApiExecutor._already_written` / `_business_write_result`）：写库前查 `suggestion.execution_result` 与 store trace，命中 `business_write=true` 留痕则拒绝重复执行（返回 `idempotent_block=true`）。
+**就地边界（契约 1.0.6 已落地）**：后端 `WmsAiExecutionService.CreateOrder` 现已接受 header `Idempotency-Key`（优先）或 body `idemKey`，靠 `uk_wms_ai_execution_idem` 唯一键返回原工单；新增 `GET /api/wmsAiExecution/bySuggestion` 只读查单。AI 执行器写库前先查本地 `business_write` 留痕，再按 `suggestion_id` 读回后端工单，命中则回放原工单、不再写库；读回失败 fail-closed。`executionIdempotency.supported=true` 仅覆盖 `wmsAiExecution.create` 范围；`refreshTotal` 与直接波次/设备任务端点仍按各自口径验收。
 
 ### 6.5 单据 OCR 三单核对
-**源码**：`wms-ai-agent/app/ocr/engine.py:70-116`　·　收货单/发货单/发票交叉校验
+**源码**：`wms-ai-agent/app/ocr/engine.py:70-116`　·　收货单/发货单/发票交叉校验，金额双容差
 
 ```python
 def reconcile_documents(
@@ -1601,7 +1722,7 @@ class HttpAgvAdapter(AgvDispatchAdapter):
 > （下略，完整实现见源码文件）
 ```
 
-设备信号（OPC UA，来源自动判定 real/simulation/unconnected）：
+设备信号（OPC UA，来源只认后台显式 source，端点字符串不作为判据）：
 **源码**：`wms-ai-agent/app/twin/adapters.py:186-236`
 
 ```python
@@ -1707,7 +1828,7 @@ class SampleVisionAdapter(VisionAdapter):
 
 
 ### 6.8 配置驱动 SQL 适配器（通用性的核心）
-**源码**：`wms-ai-agent/app/adapters/sql_adapter.py:104-745`　·　参数化 SQL + 标识符白名单，节选
+**源码**：`wms-ai-agent/app/adapters/sql_adapter.py:104-745`　·　参数化 SQL + 标识符白名单 + 数据范围注入，节选
 
 ```python
 class SqlAdapter(WmsAdapter):
@@ -1758,6 +1879,59 @@ class SqlAdapter(WmsAdapter):
 > （下略，完整实现见源码文件）
 ```
 
+**就地边界**：数据范围仅按 `warehouse_codes` 注入仓库维度过滤，未实现用户级行级隔离/角色继承；多租户/分权场景需后端鉴权兜底。
+
+### 6.9 统一告警汇总
+**源码**：`wms-ai-agent/app/agent/render.py:890-933`　·　跨工具 warnings/data_warning/OCR issues 汇总
+
+```python
+def collect_warnings(executed: list[dict[str, Any]]) -> list[str]:
+    """跨工具统一收集告警，供 UI 集中展示。
+
+    各算法散布在 warnings / data_warning / issues 等字段中，字段形状不一
+    （字符串、字符串数组、OCR issues 字典数组）。这里做递归扫描 + 去重 +
+    保持出现顺序，不修改任何工具原始返回；无告警时返回空列表。
+    """
+    found: list[str] = []
+
+    def add(value: Any) -> None:
+        if isinstance(value, str):
+            text = value.strip()
+            if text and text not in found:
+                found.append(text)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                add(item)
+        elif isinstance(value, dict):
+            # OCR issues: {"level": "warning", "reason": "..."}
+            level = str(value.get("level", "")).lower()
+            reason = value.get("reason") or value.get("message") or value.get("text")
+            if level == "warning" and reason:
+                add(reason)
+
+    warning_keys = {"warnings", "data_warning", "warning", "warnings_display"}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in warning_keys:
+                    add(value)
+                # issues 只在 OCR/核对结果里收集 warning 级条目，避免把 blocking 当提示。
+                elif key == "issues" and isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, dict) and str(item.get("level", "")).lower() == "warning":
+                            add(item.get("reason"))
+                else:
+                    walk(value)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                walk(item)
+
+    walk(executed)
+    return found
+```
+
+跨工具告警经此汇总，由 `orchestrator._answer_result` 附到顶层 `warnings`，`/chat` 与 `/chat/stream` 透传，前端 AI Copilot 以"数据提示"集中展示。
 
 ---
 
@@ -1766,68 +1940,96 @@ class SqlAdapter(WmsAdapter):
 ### 7.1 前端能力入口
 - AI Copilot 全局弹窗：`Web/src/App.vue` 挂载 `AiCopilotDialog`，`Web/src/layout/logo/index.vue` 顶栏机器人按钮打开。
 - 原生表单复用：AI 新增/修改弹的是前端原组件（`Web/src/views/wms/aiCopilot/index.vue` + `nativeFormRegistry.ts`）。
-- 建议中心三层结构：类型卡 → 同类表格弹窗 → 单条详情表单，业务身份去重。
+- 建议中心三层结构：类型卡 → 同类表格弹窗 → 单条详情表单，业务身份去重（跨天/跨仓身份规则）。
 
 ### 7.2 数字孪生页（`Web/src/views/wms/workbench/digitalTwin/`）
 - 工业级 3D 场景：`twinScene.ts` + 6 个建模模块（hall/racks/equipment/flow/materials/layout/textures）+ HDR 环境贴图。
 - 7 个业务 tab：仿真对比 / MAPF / 联合建模 / 硬件接口 / 视觉核验 / 单据核对 / ROI 看板。
 - 全局 AI Copilot 可在此页调全部 20 工具与审批/表单。
-- 数据来源四分法标注：真实 / 软件仿真 / 样例验证 / 未连接；详见本文档 7.2 节与《接口总览.md》。
+- 数据来源四分法标注：真实 / 软件仿真 / 样例验证 / 未连接。
 
 ### 7.3 接口总数
-AI 服务 36 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contract.json` 生成）、WMS 后端 279 个端点，前端统一从 `contract.generated.ts` 取 path。
+AI 服务 36 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contract.generated.ts` 取 path（契约真源 `config/api-contract.json`）。
 
 ---
 
-## 8. 配置驱动的通用性
+## 8. 配置驱动与通用性
 
-换一套 WMS 不改算法/业务代码，只改配置。15 份 YAML 配置：
+换一套 WMS 不改算法/业务代码，只改配置。18 份配置（含契约）：
 
 | 配置 | 用途 |
 |---|---|
+| `config/api-contract.json` | 接口与端点唯一机器可读真源 |
 | `adapters/admin_net_wms.yaml` | 表字段映射 + SQL 查询定义（换 WMS 核心） |
 | `entity_catalog.yaml` | 全菜单实体清单（29 个实体） |
-| `list_query_aliases.yaml` | 全菜单问法真源（"有哪些XX"识别） |
-| `intent_examples.yaml` | 意图分类样例（含 OPC UA 等工具） |
+| `list_query_aliases.yaml` | 全菜单问法真源（"有哪些 XX"识别） |
+| `intent_examples.yaml` | 意图分类样例与护栏 |
 | `form_definitions.yaml` | 28 类新增 + 27 类修改表单定义 |
 | `action_definitions.yaml` | 作业动作（收货/质检/上架/盘点等） |
 | `algorithm_params.yaml` | 算法参数唯一真源 |
+| `model_regression_matrix.yaml` | 模型升级回归矩阵（定锚问法） |
 | `field_labels.yaml` / `display_values.yaml` | 字段中文映射 / 展示值 |
 | `audit_schema.yaml` / `staleness_rules.yaml` | 审计表结构 / 过期巡检规则 |
 | `execution*.yaml` | 执行器配置（audit_only / api / sql） |
-| `ocr_fields.yaml` | 单据字段抽取正则 |
+| `ocr_fields.yaml` | 单据字段抽取正则与金额双容差 |
 
-换 WMS 步骤：写一份 `adapters/xxx.yaml`（照 `example_other_wms.yaml`）→ 改 `ADAPTER_CONFIG` 指向它 → 重启。算法引擎、工具注册、编排、前端全部复用。
+**换 WMS 步骤**：写一份 `adapters/xxx.yaml`（照 `example_other_wms.yaml`）→ 改 `ADAPTER_CONFIG` 指向它 → 重启。算法引擎、工具注册、编排、前端全部复用。
 
 ---
 
-## 9. 边界、数据来源与验证口径
+## 9. 安全、口径与验证
+
+> 按主题归纳全系统已知边界与口径。**真实状态以源码为准**；逐条审查修复与误报判定见《审查意见逐条核对结论.md》。
 
 ### 9.1 数据来源四分法（不冒充真实）
-- **真实**：业务库查询、审计库统计、WMS 3D 布局快照。
+- **真实**：业务库查询、审计库统计、WMS 3D 布局快照、WMS 后台推荐 API。
 - **软件仿真**：simulation 全系、MAPF、JOBASRP、AGV 命令（不写 WMS、不下发硬件）。
 - **样例验证**：视觉识别、OCR 三单（样例图片，非现场单据）。
 - **未连接**：OPC UA 设备信号（如实 `connected=false`）。
 
-### 9.2 硬边界（等待接真实硬件/数据）
+### 9.2 安全与权限
+| 边界 | 类别 | 口径 |
+|---|---|---|
+| 写库幂等 | 代码已落地 / 现场联调待执行 | 执行工单路径已接 header `Idempotency-Key` + 按建议读回（`executionIdempotency.supported=true`，scope=`wmsAiExecution.create`）；`refreshTotal`、直接波次/设备任务端点按原口径验收 |
+| 数据权限 | 已知边界 | 仅按 `warehouse_codes` 注入仓库维度过滤，无用户级行级隔离/角色继承，需后端鉴权兜底 |
+| 时区与日切 | 已知边界 | `WMS_DECISION_TIMEZONE` 管决策时刻；`occurred_at` 取 DB 字符串未做时区清洗，夜班跨日日切口径未定义 |
+| 防幻觉范围 | 已知边界 | 数字 + 业务编码 + 风险/严重度状态三层自动校验；中文专名替换不自动校验 |
+
+### 9.3 建模与口径取舍
+| 取舍 | 类别 | 口径 |
+|---|---|---|
+| MAPF 多层立库 | 设计取舍 | `(row,col)` 平面建图，仅同层平面 AGV；跨层提升机接力需现场评估投影冲突 |
+| 仿真站台缓冲 | 已知边界 | 零排队、无穷容量接入点，仅堆垛机排队产生拥堵；现场缓存上限未建模，完工时间偏乐观 |
+| 标定上限 | 已知边界 | `CALIBRATION_LIMITS` 防荒谬值，非物理合理性校验；真实性需现场验收 |
+| 多仓补货 | 保守取舍 | 跨仓失衡抬补货量到最大单仓缺口并引导先调拨；可能高于真实总需求 |
+| AuditOnlyExecutor | 设计取舍 | 审计状态机仍记 `executed`，但 ROI 按 `business_write=false` 排除，不作真实执行 |
+| 数字口径 | 口径说明 | "20 工具"是入口层约数；"14/14 PASS"是历史算法批次，与能力清单项数非同一统计口径 |
+
+### 9.4 硬边界（等待接真实硬件/数据）
 - 设备信号、AGV 硬件、现场摄像头：接口框架已就绪（第 6.7 节适配器），接硬件只换实现，不改孪生页和 3D 模型。
 - 视觉/OCR 识别率：样例验证不代表现场准确率。
-- ROI 真实收益：无执行前后成对基线时明确为空，仿真收益单独标注，不作为真实节省。
-- 预测外部因子（天气/市场）：用户选择暂不做。
+- ROI 真实收益：无执行前后成对基线时明确为空，仿真收益单独标注。
+- 预测外部因子（天气/市场）：暂不做。
+- 以上边界已转成可执行验收项（含样本量、通过阈值、证据与失败处置），见《现场验收checklist.md》。中文专名替换校验本期明确不做，触发条件与实现路径也写在该清单第 7 项。
+- 算法业务前提（预测区间、权重、阈值、路径距离、仿真/MAPF/JOBASRP 口径等）逐条列在《算法假设与业务确认清单.md》，必须由客户/业务专家确认后才能作为决策依据。
 
-### 9.3 验证结果
-- 全量 pytest `339 passed`；`vite build` 通过；历史算法工具实测批次 `14/14 PASS`（该数字不等于第 5 章能力清单项数，清单为 12 个业务算法 + 3 个仿真算法，后台融合推荐 2 项单列）；全菜单问答 `29/29 PASS`；建议去重 2800 次压测通过。
-- 数字孪生页浏览器实测 7 个 tab 全部通过，来源标注正确。
+### 9.5 验证结果
+- 全量 pytest `374 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）。
+- 执行幂等新增专项：同 key 回放返回原工单、写前按建议读回命中跳过写库、读回失败 fail-closed；后端 `Wms.Application` 双目标框架编译 0 error。
+- 历史批次实测：算法工具 `14/14 PASS`、全菜单问答 `29/29 PASS`、建议去重 2800 次压测。
+- 数字孪生页浏览器实测 7 个 tab 全部通过，数据来源标注正确。
+- 前端 `vite build` 通过；`git diff --check` 通过。
+- 模型升级回归矩阵：12 条定锚问法确定性校验 + 真实 LLM 命中率脚本（换模型手动执行，低于 85% 退出码 1）。
+- 算法回测：`scripts/algorithm_backtest.py` 可在本地库重复执行；报告区分留出验证/策略对比/敏感性/仿真冒烟，详见《算法回测报告.md》。本地样例留出期 `forecast_demand` WMAPE 79.1%、MAPE 89.0%；经验区间已按回测误差放大到 `[0.8, 20]`，覆盖率 100%，但这是经验包络而非统计置信区间，现场必须用真实历史重新标定。UI 文案已改为「波动下界（保守参考）」与「波动上界（极端参考，非预测精度）」，避免把上界当最高需求。
+- LLM 评测：20 条泛化问法在 14B 上实测主模型直选 14/20（70%）；按生产路由语义（仅无调用/非法名触发分类器）兜底后 19/20（95%），选错但合法的工具不纠正；意图集 12/12；防幻觉对抗集 10/10。20 条仅作趋势参考，不构成准确率保证；现场验收前需用客户 50-100 条真实问法重跑。详见《llm评测报告.md》。
 
-### 9.4 源码瑕疵披露
-- 本轮三轮代码审查意见的逐条核对、修复与未修项，见 `docs/审查意见逐条核对结论.md`。
-- `app/agent/render.py:735` 等处仍有空 docstring 残留（`""` 单独一行）：Python 合法但不规范，不影响功能，暂未清理以免扩大改动面。
-- 已知但未修的设计取舍：`AuditOnlyExecutor` 在审计状态机中仍记为 `executed`，但 ROI 已按 `business_write=false` 排除，不作为真实执行；统一的 `warnings` 收集与前端集中展示尚未实现，当前由各算法/适配器在结果里就地披露。
-- 并发容量说明：`asyncio.to_thread` 使用运行时默认线程池，未给 OCR/OPC UA/孪生接口单独配置 executor；高并发大屏场景可能排队，但不会造成数据错写。
+### 9.6 已知源码瑕疵
+- `app/agent/render.py` 等多处空 docstring 残留（`""` 单独一行）：Python 合法但不规范，不影响功能，未清理以免扩大改动面。
+- `asyncio.to_thread` 用运行时默认线程池，未给 OCR/OPC UA/孪生接口单独配置 executor；高并发大屏可能排队，但不会造成数据错写。
 
 ---
 
-## 附录：文档与代码索引
+## 10. 附录：文档与代码索引
 
 | 想查什么 | 去哪里 |
 |---|---|
@@ -1836,6 +2038,11 @@ AI 服务 36 个 AI 端点（见 `docs/接口总览.md`，由 `config/api-contra
 | 接口逐条定义 | `docs/接口总览.md`（契约真源 `config/api-contract.json`） |
 | 数字孪生接入与硬件替换点 | 本文档 7.2 节 + `app/twin/adapters.py` |
 | 仿真测试台 | 本文档 5.4 节 + `app/simulation/` |
-| 能力边界 | 本文档第 9 章 |
-| 审查修复记录 | `docs/审查意见逐条核对结论.md` |
-| 本文档代码片段来源 | `scripts/docgen/` 下两个脚本自动抽取。源码更新后重生成：`python extract_code.py '<spec>' > code_snippets.json` 再 `python build_doc.py`（中间 json 不入库） |
+| 安全与口径边界 | 本文档第 9 章 |
+| 现场验收方法/阈值/证据 | `docs/现场验收checklist.md` |
+| 算法业务前提确认 | `docs/算法假设与业务确认清单.md` |
+| 算法回测数据与指标 | `docs/算法回测报告.md`（脚本 `scripts/algorithm_backtest.py`） |
+| LLM 泛化/意图/对抗评测 | `docs/llm评测报告.md`（脚本 `scripts/llm_eval.py`） |
+| 不截断的核心算法源码 | `docs/核心算法完整源码.md`（生成器 `scripts/docgen/build_source_appendix.py`） |
+| 审查修复与误报判定 | `docs/审查意见逐条核对结论.md` |
+| 本文档代码片段来源 | `scripts/docgen/` 下两个脚本自动抽取；源码更新后：`python extract_code.py '<spec>' > code_snippets.json` 再 `python build_doc.py`（中间 json 不入库） |

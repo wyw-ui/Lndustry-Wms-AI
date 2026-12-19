@@ -21,6 +21,15 @@ from ..domain.models import Device, Location, OutboundOrder
 WAVE_STRATEGIES = ("AUTO", "SKU", "CATEGORY", "PRIORITY", "SAVINGS", "SEED")
 ROUTING_STRATEGIES = ("NEAREST", "S_SHAPE", "RETURN")
 
+# 现场标定参数的物理合理上限（防异常大值污染仿真分钟数）。
+# 取值为立库场景的物理上界：密集库格距 0.8-1.5m，托盘库 1-2m；高速 AGV ≤120m/min、
+# 人工拣选 ≤60m/min；单点拣选 30-120 秒。上限留一倍余量覆盖特殊设备，但拒绝明显失真值。
+CALIBRATION_LIMITS: dict[str, float] = {
+    "meters_per_grid": 10.0,       # 覆盖大型托盘库；超过 10m 不是常规库位格距
+    "walk_speed_m_per_min": 180.0,  # 覆盖高速 AGV；约 10.8km/h
+    "pick_minutes_per_stop": 15.0,  # 覆盖批量拣货 15 分钟
+}
+
 
 def _coords(locations: list[Location]) -> dict[str, tuple[float, float]]:
     result: dict[str, tuple[float, float]] = {}
@@ -82,6 +91,7 @@ def run_simulation(
     # 现场标定运行时覆盖：0/未提供表示沿用 algorithm_params.yaml，不写回配置文件。
     pick_params = dict(params.get("pick_path") or {})
     applied_calibration: dict[str, float] = {}
+    rejected_calibration: list[str] = []
     for key in ("meters_per_grid", "walk_speed_m_per_min", "pick_minutes_per_stop"):
         raw = (calibration or {}).get(key)
         if raw is None:
@@ -89,12 +99,22 @@ def run_simulation(
         try:
             value = float(raw)
         except (TypeError, ValueError):
+            rejected_calibration.append(f"{key} 非数值")
             continue
-        if value > 0:
-            pick_params[key] = value
-            applied_calibration[key] = value
+        limit = CALIBRATION_LIMITS.get(key)
+        if value <= 0:
+            rejected_calibration.append(f"{key} 必须大于 0")
+            continue
+        if limit is not None and value > limit:
+            rejected_calibration.append(f"{key}={value:g} 超过合理上限 {limit:g}")
+            continue
+        pick_params[key] = value
+        applied_calibration[key] = value
     assumptions: list[str] = [
         "任务在仿真 0 分钟同时到达（真实订单缺少到达时间字段）",
+        "站台/出入库口缓冲：真实数据无站台队列与缓存位字段，仿真将站台视为零排队、无穷容量接入点，"
+        "仅堆垛机资源排队产生拥堵；现场若存在站台缓存位上限或月台排队，本仿真未建模，"
+        "完工时间可能偏乐观，接真实设备信号后需补充站台缓冲约束再标定",
         "设备服务时间取 suggest_pick_path 的估算分钟数，需现场标定格距和速度后才有物理意义",
         "拥堵来自堆垛机资源排队，未叠加路径算法中的拥堵提示（避免重复计算）",
     ]
@@ -135,6 +155,12 @@ def run_simulation(
         },
     }
     warnings: list[str] = []
+    if rejected_calibration:
+        warnings.append(
+            "现场标定参数被拒绝（超出合理范围已忽略，沿用默认值）："
+            + "；".join(rejected_calibration)
+        )
+    data_source["calibration"]["rejected"] = rejected_calibration
     if not data_source["calibration"]["calibrated"]:
         warnings.append(
             "现场格距未标定，米数与完工分钟仅为相对估算；"
@@ -210,7 +236,13 @@ def run_simulation(
         breakdown_target = matched.code if matched else active_devices[0].code
     elif breakdown_duration > 0:
         warnings.append("本次只有 1 台堆垛机，停机后无设备可用，仿真不注入停机（避免全部任务无限等待）")
+    # 停机期间的实际并发由 down_devices 控制；资源槽保持全量设备数，
+    # 避免 SimPy Resource 容量固定导致设备恢复后仍被永久降容。
     effective_capacity = max(1, capacity - (1 if breakdown_target else 0))
+    assumptions.append(
+        "停机按具体设备编码生效：停机期间该设备不分配新任务，恢复后重新参与；"
+        "资源槽按全量设备数创建，实际并发由可用设备集合控制"
+    )
     data_source["active_device_codes"] = [item.code for item in active_devices]
     data_source["breakdown_device_resolved"] = breakdown_target or None
     device_type_counts: dict[str, int] = {}
@@ -261,14 +293,15 @@ def run_simulation(
         })
 
     env = simpy.Environment()
-    machines = simpy.Resource(env, capacity=effective_capacity)
+    machines = simpy.Resource(env, capacity=capacity)
     # 用 Store 管理具体 AGV 编号，保证同一编号不会被两个任务同时占用
     agv_store = simpy.Store(env, capacity=agv_count) if agv_count else None
     if agv_store is not None:
         for index in range(agv_count):
             agv_store.put(f"AGV-{index + 1}")
     device_busy = {item.code: False for item in active_devices}
-    down_devices: set[str] = {breakdown_target} if breakdown_target else set()
+    # 停机是未来事件：到达 breakdown_at_minute 前目标设备仍应参与任务分配。
+    down_devices: set[str] = set()
     timeline: list[dict[str, Any]] = []
     task_stats: list[dict[str, Any]] = []
 
@@ -390,14 +423,15 @@ def run_simulation(
         "total_wait_minutes": round(total_wait, 2),
         "avg_wait_minutes": round(total_wait / len(task_stats), 2) if task_stats else 0.0,
         "max_wait_minutes": round(max((s["wait"] for s in task_stats), default=0.0), 2),
-        "device_utilization": round(total_busy / (effective_capacity * makespan), 4) if makespan > 0 else 0.0,
+        "device_utilization": round(total_busy / (capacity * makespan), 4) if makespan > 0 else 0.0,
         "total_distance_grids": round(total_distance, 2) if total_distance is not None else None,
         "total_distance_meters": (
             round(total_distance * meters_per_grid, 2)
             if total_distance is not None and meters_per_grid > 0 else None
         ),
         "device_capacity": capacity,
-        "effective_device_capacity": effective_capacity,
+        "effective_device_capacity": capacity,
+        "breakdown_planning_capacity": effective_capacity,
         "virtual_agv_count": agv_count,
         "total_agv_wait_minutes": round(total_agv_wait, 2),
         "avg_agv_wait_minutes": round(total_agv_wait / len(task_stats), 2) if task_stats else 0.0,

@@ -19,7 +19,9 @@ from .ollama_client import OllamaClient, message_content
 from .render import (
     collect_warnings,
     customer_view_executed,
+    has_contradictory_status,
     render_customer_fallback,
+    has_hallucinated_entity,
     has_hallucinated_number,
     humanize_datetime,
     humanize_technical_values,
@@ -548,7 +550,11 @@ class Orchestrator:
         answer = message_content(follow_up) or json.dumps(executed, ensure_ascii=False)
 
 
-        if has_hallucinated_number(answer, executed):
+        if (
+            has_hallucinated_number(answer, executed)
+            or has_hallucinated_entity(answer, executed, allowed_text=question)
+            or has_contradictory_status(answer, executed, allowed_text=question)
+        ):
             answer = render_customer_fallback(executed)
 
 

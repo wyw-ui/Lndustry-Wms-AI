@@ -36,7 +36,7 @@ export const FIELD_LABELS: Record<string, string> = {
 	avg_cost: '平均费用', historical_on_time_rate: '历史准时率', plan_time: '计划时间',
 	actual_time: '实际时间', escalation: '处理建议', source_available: '来源仓可用量',
 	target_available: '目标仓可用量', avg_daily_demand: '日均需求', trend_pct: '趋势',
-	horizon_days: '预测周期', confidence_low: '置信下限', confidence_high: '置信上限',
+	horizon_days: '预测周期', confidence_low: '波动下界（保守参考）', confidence_high: '波动上界（极端参考，非预测精度）',
 	method_display: '计算方法', row_no: '排号', col_no: '列号', layer_no: '层号',
 	matched_strategies: '命中策略', risks: '风险提示', in_transit_basis: '在途依据',
 

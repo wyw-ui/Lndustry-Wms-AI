@@ -800,3 +800,66 @@ def test_sql_slow_query_emits_warning(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="app.adapters.sql_adapter"):
         adapter._fetchall("query_inventory", {})
     assert any("慢查询告警" in rec.message for rec in caplog.records)
+
+
+def test_entity_whitelist_blocks_hallucinated_sku_code():
+    from app.agent.render import has_hallucinated_entity
+
+    executed = [{"name": "query_inventory", "result": {"ok": True, "sku_code": "SKU-A1", "qty": 5}}]
+    # 工具结果里有 SKU-A1，回答里编造 SKU-ZZ99 → 拦截
+    assert has_hallucinated_entity("SKU-ZZ99 库存 5 件", executed) is True
+    # 合法编码放过
+    assert has_hallucinated_entity("SKU-A1 库存 5 件", executed) is False
+
+
+def test_entity_whitelist_allows_user_question_code():
+    from app.agent.render import has_hallucinated_entity
+
+    executed = [{"name": "query_inventory", "result": {"ok": True, "rows": []}}]
+    # 用户问题里自带的编码，工具查无结果但回答复述合法 → 不拦截
+    assert has_hallucinated_entity(
+        "SKU-A1 暂无库存", executed, allowed_text="查 SKU-A1 库存"
+    ) is False
+
+
+def test_entity_whitelist_does_not_hurt_chinese_and_display_values():
+    from app.agent.render import has_hallucinated_entity
+
+    executed = [{"name": "query_inventory", "result": {"ok": True, "type": "PALLET"}}]
+    # 纯中文状态、无分隔符展示值、纯数字都不匹配编码正则 → 不误伤
+    assert has_hallucinated_entity("库位类型 PALLET，共 3 条，已入库", executed) is False
+    assert has_hallucinated_entity("库存充足", executed) is False
+
+
+def test_entity_whitelist_multi_segment_location_code():
+    from app.agent.render import has_hallucinated_entity
+
+    executed = [{"name": "query_inventory", "result": {"ok": True, "location": "K01-02-03"}}]
+    assert has_hallucinated_entity("库位 K01-02-03 可用", executed) is False
+    assert has_hallucinated_entity("库位 K01-02-99 可用", executed) is True
+
+
+def test_status_contradiction_blocks_flipped_risk():
+    from app.agent.render import has_contradictory_status
+
+    executed = [{"name": "predict_stockout", "result": {"ok": True, "risk_level": "高"}}]
+    # 工具说高风险，回答改成「风险低」→ 拦截
+    assert has_contradictory_status("该物料风险低，可不处理", executed) is True
+    assert has_contradictory_status("风险为低，无需补货", executed) is True
+    # 工具口径「高风险」放过
+    assert has_contradictory_status("该物料高风险，需尽快补货", executed) is False
+
+
+def test_status_contradiction_avoids_false_positives():
+    from app.agent.render import has_contradictory_status
+
+    executed = [{"name": "detect_anomalies", "result": {"ok": True, "severity": "高"}}]
+    # 动词/程度前缀不是状态判定 → 不误伤
+    assert has_contradictory_status("已降低风险，情况改善", executed) is False
+    assert has_contradictory_status("较高风险已提示", executed) is False
+    # 无状态字段的工具结果 → 不校验
+    assert has_contradictory_status("库存 5 件", [{"result": {"ok": True, "qty": 5}}]) is False
+    # 用户问题里出现的值放过
+    assert has_contradictory_status(
+        "风险低", executed, allowed_text="风险低是什么意思"
+    ) is False

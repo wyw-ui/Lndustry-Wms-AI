@@ -135,7 +135,7 @@ def plan_mapf(
         }
 
     congestion = solution.congestion()
-    hotspots = sorted(
+    all_hotspots = sorted(
         (
             {
                 "grid": list(cell),
@@ -147,7 +147,9 @@ def plan_mapf(
         ),
         key=lambda item: item["pass_count"],
         reverse=True,
-    )[:10]
+    )
+    hotspots = all_hotspots[:10]
+    hotspots_truncated = max(0, len(all_hotspots) - len(hotspots))
 
     wait_steps = 0
     per_agent_wait: dict[str, int] = {}
@@ -164,6 +166,7 @@ def plan_mapf(
             "起点取真实库位平面格中前 N 个不同格作为 AGV 待命位，非真实 AGV 停车位",
             "prioritized 求无冲突路径；拥堵热区=多 AGV 经过同一平面格的次数",
             "等待步数为路径中原地停留次数，仅软件仿真，不是真实 AGV 遥测",
+            "拥堵热区最多展示前10个，其余数量见 hotspots_truncated",
         ],
         "solver": solver,
         "grid_size": [rows, cols],
@@ -175,6 +178,7 @@ def plan_mapf(
         "wait_steps_total": wait_steps,
         "wait_steps_per_agent": per_agent_wait,
         "congestion_hotspots": hotspots,
+        "hotspots_truncated": hotspots_truncated,
         "congested_cells": len([v for v in congestion.values() if v > 1]),
         "paths": {str(name): [list(cell) for cell in path] for name, path in solution.paths.items()},
         "goals": [

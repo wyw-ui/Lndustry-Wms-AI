@@ -177,9 +177,9 @@ same_loc = suggest_reslot(
 )
 check("4c 已在最优库位时不生成无效搬移建议",
       not same_loc.suggestions, f"suggestions={same_loc.suggestions}")
-check("4d 无效搬移被计入 warning",
-      any("未生成无效搬移建议" in w for w in same_loc.data_quality.warnings),
-      f"warnings={same_loc.data_quality.warnings}")
+check("4d 无效搬移被计入普通提示而非告警",
+      any("未生成无效搬移建议" in w for w in same_loc.data_quality.notes),
+      f"notes={same_loc.data_quality.notes}")
 result_no_current = suggest_reslot(
     [], reslot_skus, reslot_locations, top_n=1)
 check("4b 无流水时不硬编 50.0 收益",
@@ -442,7 +442,7 @@ check("10h 在途入库真正计入缺货判断",
       bool(transit_stockout)
       and Decimal(transit_stockout[0]["in_transit_qty"]) == Decimal("500.00")
       and Decimal(transit_stockout[0]["days_to_stockout"]) == Decimal("30.0")
-      and "已计入在途" in transit_stockout[0]["in_transit_note"],
+      and "已计入可用库存" in transit_stockout[0]["in_transit_note"],
       f"stockout={transit_stockout}")
 
 below_min_replenishment = suggest_replenishment(

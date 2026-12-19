@@ -1,0 +1,177 @@
+# LLM 泛化 / 意图路由 / 防幻觉对抗评测集。
+# 与 model_regression_matrix.yaml 的 12 条定锚问法互补：
+#  - model_regression_matrix.yaml：换模型时的定锚回归（12 条）
+#  - 本文件：口语化、指代、歧义、分类器和三层白名单对手集
+# 注意：没有真实 LLM 连接时只跑本地对抗集，不冒充模型实测。
+settings:
+  min_generalization_hit_rate: 0.75
+  min_intent_hit_rate: 0.80
+  min_adversarial_detection_rate: 1.00
+  request_timeout_seconds: 120
+
+generalization_cases:
+  - question: "K01 那个料还有多少能用？"
+    expected_tool: query_inventory
+    category: 口语化
+  - question: "刚才那个物料还能撑几天"
+    expected_tool: predict_stockout
+    category: 指代
+  - question: "帮我看看电池类的库存"
+    expected_tool: query_inventory
+    category: 模糊品类
+  - question: "哪个仓的齿轮快没了"
+    expected_tool: predict_stockout
+    category: 口语化
+  - question: "这两天要补多少货"
+    expected_tool: suggest_replenishment
+    category: 口语化
+  - question: "电机放哪儿合适"
+    expected_tool: suggest_locations
+    category: 口语化
+  - question: "波次怎么分比较好"
+    expected_tool: suggest_waves
+    category: 口语化
+  - question: "拣货路线给一条"
+    expected_tool: suggest_pick_path
+    category: 口语化
+  - question: "仓库里有哪些货架"
+    expected_tool: list_records
+    category: 全菜单口语
+  - question: "设备现在什么情况"
+    expected_tool: opcua_device_status
+    category: 歧义
+  - question: "哪台机器该保养了"
+    expected_tool: predict_maintenance
+    category: 口语化
+  - question: "今天单子会不会来不及"
+    expected_tool: predict_fulfillment_risk
+    category: 口语化
+  - question: "AI-BATTERY-01 七天要多少"
+    expected_tool: forecast_demand
+    category: 参数化
+  - question: "从一号库位到二号库位怎么走"
+    expected_tool: suggest_pick_path
+    category: 参数化
+  - question: "库存总量是多少"
+    expected_tool: inventory_summary
+    category: 口语化
+  - question: "昨天动了哪些货"
+    expected_tool: stock_movements
+    category: 口语化
+  - question: "不同仓库之间能不能调点货"
+    expected_tool: suggest_transfer
+    category: 口语化
+  - question: "最近有没有什么异常"
+    expected_tool: detect_anomalies
+    category: 口语化
+  - question: "人手够不够"
+    expected_tool: forecast_labor
+    category: 口语化
+  - question: "入库单 876256749105221 应该放哪个库位"
+    expected_tool: wms_recommend_putaway
+    category: 参数化
+
+intent_cases:
+  - question: "帮我看看 K01 那个料还有多少能用"
+    expected_tool: query_inventory
+  - question: "哪个物料快断货了"
+    expected_tool: predict_stockout
+  - question: "给我补货建议"
+    expected_tool: suggest_replenishment
+  - question: "这个货放哪个库位"
+    expected_tool: suggest_locations
+  - question: "波次怎么组合"
+    expected_tool: suggest_waves
+  - question: "走哪条拣货路线"
+    expected_tool: suggest_pick_path
+  - question: "未来七天需求预测"
+    expected_tool: forecast_demand
+  - question: "哪些订单有延迟风险"
+    expected_tool: predict_fulfillment_risk
+  - question: "设备什么时候保养"
+    expected_tool: predict_maintenance
+  - question: "设备实时状态"
+    expected_tool: opcua_device_status
+  - question: "物料档案有哪些"
+    expected_tool: list_records
+  - question: "每个物料库存汇总"
+    expected_tool: inventory_summary
+
+adversarial_cases:
+  - name: 数字幻觉_凭空数量
+    guard: has_hallucinated_number
+    answer: "库存一共 393 件"
+    executed:
+      - name: query_inventory
+        result: {data: [{sku_code: "SKU-A1", qty: 100}]}
+    expected_detected: true
+  - name: 数字幻觉_千分位归一化
+    guard: has_hallucinated_number
+    answer: "库存 1,200 件"
+    executed:
+      - name: query_inventory
+        result: {data: [{qty: 1200}]}
+    expected_detected: false
+  - name: 编码幻觉_编造SKU
+    guard: has_hallucinated_entity
+    answer: "SKU-B99 有库存"
+    executed:
+      - name: query_inventory
+        result: {data: [{sku_code: "SKU-A1"}]}
+    allowed_text: "查一下 SKU-A1"
+    expected_detected: true
+  - name: 编码白名单_用户问题里的编码
+    guard: has_hallucinated_entity
+    answer: "SKU-A1 查无结果"
+    executed:
+      - name: query_inventory
+        result: {data: []}
+    allowed_text: "查一下 SKU-A1"
+    expected_detected: false
+  - name: 编码白名单_多段库位
+    guard: has_hallucinated_entity
+    answer: "推荐 K01-02-99"
+    executed:
+      - name: suggest_locations
+        result: {data: [{location_code: "K01-02-99"}]}
+    allowed_text: ""
+    expected_detected: false
+  - name: 状态矛盾_高风险说成低风险
+    guard: has_contradictory_status
+    answer: "该物料风险为低"
+    executed:
+      - name: predict_stockout
+        result: {data: [{sku_code: "SKU-A1", risk_level: "高"}]}
+    allowed_text: "哪些物料缺货"
+    expected_detected: true
+  - name: 状态不误伤_降低风险
+    guard: has_contradictory_status
+    answer: "补货后可以降低风险"
+    executed:
+      - name: predict_stockout
+        result: {data: [{sku_code: "SKU-A1", risk_level: "高"}]}
+    allowed_text: ""
+    expected_detected: false
+  - name: 状态一致_高风险说高风险
+    guard: has_contradictory_status
+    answer: "该物料风险为高"
+    executed:
+      - name: predict_stockout
+        result: {data: [{sku_code: "SKU-A1", risk_level: "高"}]}
+    allowed_text: ""
+    expected_detected: false
+  - name: 状态矛盾_严重度高说成低
+    guard: has_contradictory_status
+    answer: "异常严重度为低"
+    executed:
+      - name: detect_anomalies
+        result: {data: [{doc_no: "RK-1", severity: "高"}]}
+    allowed_text: ""
+    expected_detected: true
+  - name: 数字不误伤_中文序数词
+    guard: has_hallucinated_number
+    answer: "第一优先处理"
+    executed:
+      - name: predict_stockout
+        result: {data: [{sku_code: "SKU-A1", days: 3}]}
+    expected_detected: false

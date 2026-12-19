@@ -161,3 +161,55 @@ def test_twin_vision_endpoint_rejects_unknown_scene():
 
     data = asyncio.run(twin_vision(TwinVisionInput(image_path="x.png", scene="bogus")))
     assert data["ok"] is False
+
+
+def test_calibration_rejects_out_of_range_values():
+    """现场标定异常大值被硬护栏拒绝，沿用默认值并写 warning。"""
+    from app.simulation.engine import run_simulation
+
+    adapter = _adapter()
+    orders = adapter.pending_outbound_orders()
+    locations = adapter.list_locations()
+    devices = adapter.device_records()
+    result = run_simulation(
+        orders=orders, locations=locations, devices=devices,
+        calibration={
+            "meters_per_grid": 99999.0,   # 超过 100
+            "walk_speed_m_per_min": 2.0,   # 合法
+            "pick_minutes_per_stop": -5.0,  # 非正
+        },
+    )
+    ds = result["data_source"]["calibration"]
+    rejected = " ".join(ds.get("rejected") or [])
+    assert "meters_per_grid" in rejected
+    assert "pick_minutes_per_stop" in rejected
+    assert "walk_speed_m_per_min" not in rejected
+    assert any("现场标定参数被拒绝" in w for w in result.get("warnings", []))
+    # 合法的 walk_speed 被采用
+    assert ds["walk_speed_m_per_min"] == 2.0
+
+
+def test_simulation_assumptions_disclose_station_buffer():
+    """站台缓冲未建模必须在 assumptions 明确披露，不能让完工时间看起来无条件可信。"""
+    from app.simulation.engine import run_simulation
+
+    adapter = _adapter()
+    result = run_simulation(orders=adapter.pending_outbound_orders(), locations=adapter.list_locations(), devices=adapter.device_records())
+    assumptions = " ".join(result["data_source"]["assumptions"])
+    assert "站台" in assumptions
+    assert "未建模" in assumptions or "零排队" in assumptions
+
+
+def test_calibration_rejects_plausible_but_unphysical_value():
+    """看起来合理但超出物理上界的值（格距 50m）被拒，防止「合理但错误」的标定污染仿真。"""
+    from app.simulation.engine import run_simulation
+
+    adapter = _adapter()
+    result = run_simulation(
+        orders=adapter.pending_outbound_orders(),
+        locations=adapter.list_locations(),
+        devices=adapter.device_records(),
+        calibration={"meters_per_grid": 50.0},
+    )
+    rejected = " ".join(result["data_source"]["calibration"].get("rejected") or [])
+    assert "meters_per_grid" in rejected

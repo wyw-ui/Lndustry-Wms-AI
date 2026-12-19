@@ -1,7 +1,7 @@
 // ============================================================================
 // 本文件由 wms-ai-agent/scripts/generate_contract_clients.py 自动生成，请勿手改。
 // 唯一真源：wms-ai-agent/config/api-contract.json
-// 契约版本：1.0.4 / 更新于 2026-12-19T03:30:00Z
+// 契约版本：1.0.6 / 更新于 2026-12-19T06:10:00Z
 // 改接口只改 api-contract.json，然后执行 pnpm run sync-api-contract。
 // ============================================================================
 
@@ -326,6 +326,7 @@ export const WMS_ENDPOINTS = {
   "wmsTask.fail": { path: "/api/wmsTask/fail", method: "POST", auth: "bearer", risk: "write" } as const,
   "wmsTask.retry": { path: "/api/wmsTask/retry", method: "POST", auth: "bearer", risk: "write" } as const,
   "wmsAiExecution.create": { path: "/api/wmsAiExecution/order", method: "POST", auth: "bearer", risk: "write" } as const,
+  "wmsAiExecution.bySuggestion": { path: "/api/wmsAiExecution/bySuggestion", method: "GET", auth: "bearer", risk: "read" } as const,
 } as const;
 
 /** createCrudApi 使用的 6 个标准端点分组，避免每个基础资料模块重复写路径 */
@@ -360,7 +361,7 @@ export const WMS_CRUD_GROUPS = {
   "wmsZone": { page: WMS_ENDPOINTS["wmsZone.page"], detail: WMS_ENDPOINTS["wmsZone.detail"], list: WMS_ENDPOINTS["wmsZone.list"], add: WMS_ENDPOINTS["wmsZone.add"], update: WMS_ENDPOINTS["wmsZone.update"], delete: WMS_ENDPOINTS["wmsZone.delete"] } as const,
 } as const;
 
-export const API_CONTRACT_VERSION = "1.0.4";
+export const API_CONTRACT_VERSION = "1.0.6";
 
 /** 把 /suggestions/{suggestion_id} 这类路径模板替换为真实值 */
 export function bindPath(

@@ -55,7 +55,7 @@ def forecast_demand(
     trend_min = _dec(cfg.get("trend_min", -0.9))
     trend_max = _dec(cfg.get("trend_max", 2.0))
     low_pct = _dec(cfg.get("confidence_low_pct", 0.8))
-    high_pct = _dec(cfg.get("confidence_high_pct", 1.2))
+    high_pct = _dec(cfg.get("confidence_high_pct", 20.0))
     season_period = max(1, int(cfg.get("seasonal_period_days", 7) or 7))
     min_season_samples = max(2, int(cfg.get("min_seasonal_samples", 14) or 14))
     seasonal_blend = _dec(cfg.get("seasonal_blend", 0.4))
@@ -108,45 +108,58 @@ def forecast_demand(
                 "按完整日期窗口补零 + 前后半段移动平均 + 平滑趋势"
                 f"（分母 max(early, early_floor={early_floor})，钳制 [{trend_min},{trend_max}]，区间 [{low_pct},{high_pct}]）"
             )
+            if early <= early_floor:
+                method_core += f"；历史基线过低，趋势已钳制到 {trend_max}，可能低估新品爆发"
 
         blended = average * (Decimal("1") + trend)
         forecast = blended * Decimal(horizon)
 
         active_days = [day for day in dates if daily[day] > 0]
+        # 有记录日期（含显式零出库）才作为季节样本；补零但无记录的日期视为「无记录」。
+        recorded_days = set(dates)
+        season_sample_days = [day for day in full_dates if day in recorded_days]
         seasonal_missing_slots: list[int] = []
-        if len(active_days) >= min_season_samples and season_period > 1:
-            active_total = sum((daily[day] for day in active_days), Decimal("0"))
-            active_avg = active_total / Decimal(len(active_days))
-            active_by_slot: dict[int, list[Decimal]] = defaultdict(list)
-            for day in active_days:
-                active_by_slot[day.weekday() % season_period].append(daily[day])
-            if active_avg > 0:
+        if len(season_sample_days) >= min_season_samples and season_period > 1:
+            season_total = sum((filled[day] for day in season_sample_days), Decimal("0"))
+            season_avg = season_total / Decimal(len(season_sample_days))
+            season_by_slot: dict[int, list[Decimal]] = defaultdict(list)
+            for day in season_sample_days:
+                # 以窗口首日为相位基准，支持 7 天以外的季节周期。
+                season_by_slot[(day - first_day).days % season_period].append(filled[day])
+            if season_avg > 0:
                 factors: dict[int, Decimal] = {}
                 for slot in range(season_period):
-                    bucket = active_by_slot.get(slot, [])
+                    bucket = season_by_slot.get(slot, [])
                     if bucket:
                         bucket_avg = sum(bucket, Decimal("0")) / Decimal(len(bucket))
-                        factor = bucket_avg / active_avg
-                        factors[slot] = max(Decimal("0.2"), min(factor, Decimal("3.0")))
+                        factor = bucket_avg / season_avg
+                        # 有记录且明确为零的槽位必须保留 0，不能按中性 1.0 高估。
+                        factors[slot] = (
+                            Decimal("0") if factor == 0
+                            else max(Decimal("0.2"), min(factor, Decimal("3.0")))
+                        )
                     else:
                         factors[slot] = Decimal("1")
                         seasonal_missing_slots.append(slot)
                 seasonal_total = Decimal("0")
                 future_day = last_day + timedelta(days=1)
                 for _ in range(horizon):
-                    seasonal_total += blended * factors[future_day.weekday() % season_period]
+                    seasonal_total += blended * factors[(future_day - first_day).days % season_period]
                     future_day += timedelta(days=1)
                 forecast = forecast * (Decimal("1") - seasonal_blend) + seasonal_total * seasonal_blend
                 method_core += (
-                    f" + {season_period}日季节基线（{len(active_days)}个有效出库日，"
-                    f"混合权重 {seasonal_blend}"
+                    f" + {season_period}日季节基线（{len(season_sample_days)}个有记录样本日，"
+                    f"其中{len(active_days)}个有出库，混合权重 {seasonal_blend}"
                 )
                 if seasonal_missing_slots:
-                    method_core += f"，{len(seasonal_missing_slots)}个无样本日按中性系数1.0处理"
+                    method_core += f"，{len(seasonal_missing_slots)}个无记录槽按中性系数1.0处理"
                 method_core += "）"
 
         low = forecast * low_pct
         high = forecast * high_pct
+        method_core += (
+            "；区间为经验包络（下界保守、上界仅作极端波动参考），不是预测精度或置信区间"
+        )
         results.append(
             {
                 "sku_id": sku_id,
@@ -162,7 +175,10 @@ def forecast_demand(
                 "confidence_low": str(low.quantize(Decimal("0.01"))),
                 "confidence_high": str(high.quantize(Decimal("0.01"))),
                 "method": method_core,
-                "method_display": "依据历史出库量、近期趋势和周季节波动估算，并给出可能范围；仅供备货参考。",
+                "method_display": (
+                    "依据历史出库量、近期趋势和周季节波动估算；区间为经验包络，"
+                    "下界是保守参考、上界仅作极端波动提示，不是预测精度；仅供人工复核。"
+                ),
             }
         )
     results.sort(key=lambda item: Decimal(item["forecast_qty"]), reverse=True)
@@ -174,6 +190,16 @@ def _in_transit_summary(
     params: dict[str, Any] | None,
     as_of: datetime | None = None,
 ) -> dict[int, dict[str, Any]]:
+    """汇总在途入库，返回 {sku_id: {qty, arrival_days, buckets, docs, estimated_count}}。
+
+    显式契约：`arrival_days` 恒为非 None 整数天数；`buckets` 按到货日分组，
+    每项含 qty / arrival_days / estimated_count / docs。当单据无预约到货日
+    （expect_time is None）时回填 `default_arrival_days`（默认 3，最小 0），
+    并置 `estimated_count += 1`，doc 中标注「按默认到货天数估算」。
+    `arrival_days` 仅为最早到货日展示字段，下游必须用 `_counted_transit_in_window`
+    按 buckets 分桶扣减，不能把整批在途都当成最早到货日可用。
+    若未来允许「不估算」路径（如 default=0 表示未知），必须同步改下游保守分支。
+    """
     cfg = params or {}
     raw_statuses = cfg.get("in_transit_statuses", [1, 2])
     transit_statuses = {int(value) for value in raw_statuses if str(value).strip() != ""}
@@ -197,19 +223,56 @@ def _in_transit_summary(
             {
                 "qty": Decimal("0"),
                 "arrival_days": arrival_days,
+                "buckets": {},
                 "docs": [],
                 "estimated_count": 0,
             },
         )
+        bucket = row["buckets"].setdefault(
+            arrival_days,
+            {"qty": Decimal("0"), "estimated_count": 0, "docs": []},
+        )
         row["qty"] += qty
+        # 兼容字段：保留最早到货日供展示，但下游必须按 buckets 分桶扣减。
         row["arrival_days"] = min(row["arrival_days"], arrival_days)
+        bucket["qty"] += qty
         if estimated:
             row["estimated_count"] += 1
-        row["docs"].append(
+            bucket["estimated_count"] += 1
+        doc = (
             f"{receipt.order_no}：{qty.quantize(Decimal('0.01'))}件/{arrival_days}天"
             + ("（按默认到货天数估算）" if estimated else "")
         )
+        row["docs"].append(doc)
+        bucket["docs"].append(doc)
+    for row in result.values():
+        row["buckets"] = [
+            {
+                "qty": bucket["qty"],
+                "arrival_days": days,
+                "estimated_count": bucket["estimated_count"],
+                "docs": bucket["docs"],
+            }
+            for days, bucket in sorted(row["buckets"].items())
+        ]
     return result
+
+
+def _counted_transit_in_window(
+    info: dict[str, Any] | None,
+    cutoff_days: Decimal,
+) -> tuple[Decimal, list[dict[str, Any]]]:
+    """按到货日分桶扣减在途；只计入 cutoff_days 内到货的数量。"""
+    if not info:
+        return Decimal("0"), []
+    counted = Decimal("0")
+    applied: list[dict[str, Any]] = []
+    for bucket in info.get("buckets") or []:
+        days = int(bucket["arrival_days"])
+        if days <= cutoff_days:
+            counted += bucket["qty"]
+            applied.append(bucket)
+    return counted, applied
 
 
 def _in_transit_by_warehouse(
@@ -245,6 +308,53 @@ def _in_transit_by_warehouse(
     return result
 
 
+def _warehouse_shortage_details(
+    sku_id: int,
+    inventory: list[InventoryItem],
+    warnings: list[StockWarning],
+) -> list[tuple[str, Decimal]]:
+    """跨仓单仓缺口：返回 [(描述, 缺口量)]，只统计有该仓预警阈值的仓。
+
+    全局按 SKU 聚合会掩盖「总量够、但某仓低于安全库存」的情况（客户验收会质疑）。
+    """
+    stock_by_wh: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    warehouses: set[str] = set()
+    for item in inventory:
+        if item.sku_id != sku_id:
+            continue
+        wh = item.warehouse_code or "UNKNOWN"
+        warehouses.add(wh)
+        stock_by_wh[wh] += item.available_qty
+    if len(warehouses) < 2:
+        return []
+    min_by_wh: dict[str, Decimal] = {}
+    for warning in warnings:
+        if warning.sku_id == sku_id and warning.warehouse_code:
+            current = min_by_wh.get(warning.warehouse_code)
+            if current is None or warning.min_stock > current:
+                min_by_wh[warning.warehouse_code] = warning.min_stock
+    details: list[tuple[str, Decimal]] = []
+    for wh in sorted(warehouses):
+        threshold = min_by_wh.get(wh)
+        if threshold is not None and threshold > 0 and stock_by_wh[wh] < threshold:
+            gap = threshold - stock_by_wh[wh]
+            details.append((
+                f"{wh} 仓可用 {stock_by_wh[wh].quantize(Decimal('0.01'))}"
+                f" 低于该仓安全库存 {threshold.quantize(Decimal('0.01'))}，缺口 {gap.quantize(Decimal('0.01'))}",
+                gap,
+            ))
+    return details
+
+
+def _warehouse_shortages(
+    sku_id: int,
+    inventory: list[InventoryItem],
+    warnings: list[StockWarning],
+) -> list[str]:
+    """跨仓单仓缺口描述列表（供披露与 warnings 用）。"""
+    return [text for text, _gap in _warehouse_shortage_details(sku_id, inventory, warnings)]
+
+
 def predict_stockout(
     forecasts: list[dict[str, Any]],
     inventory: list[InventoryItem],
@@ -256,6 +366,9 @@ def predict_stockout(
 ) -> list[dict[str, Any]]:
     ""
     horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))
+    cfg = params or {}
+    risk_high_days = Decimal(str(cfg.get("risk_high_days", 7)))
+    risk_medium_days = Decimal(str(cfg.get("risk_medium_days", 14)))
     warning_by_sku: dict[int, list[StockWarning]] = defaultdict(list)
     for warning in warnings:
         warning_by_sku[warning.sku_id].append(warning)
@@ -278,49 +391,94 @@ def predict_stockout(
             f"（其中 {estimated_count} 单无预约到货日，按默认 {arrival_text} 天估算）"
             if estimated_count else ""
         )
-        if daily > 0 and info and Decimal(arrival_days or 0) <= on_hand_days:
-            days_left = (available + in_transit_qty) / daily
-            effective_available = available + in_transit_qty
+        # 保守分支：arrival_days 为 None 表示到货时间未知，不计入可用库存。
+        # 正常路径下 _in_transit_summary 契约保证非 None（estimated 时回填 default_days）。
+        # 多笔在途按到货日分桶，只计入可售天数内到货的部分，不再用最早到货日代表整批。
+        arrival_known = arrival_days is not None
+        counted_transit, applied_buckets = _counted_transit_in_window(info, on_hand_days)
+        if daily > 0 and info and arrival_known and counted_transit > 0:
+            days_left = (available + counted_transit) / daily
+            effective_available = available + counted_transit
+            bucket_text = "、".join(
+                f"{bucket['qty'].quantize(Decimal('0.01'))}件/{bucket['arrival_days']}天"
+                for bucket in applied_buckets
+            )
             transit_note = (
-                f"已计入在途 {in_transit_qty.quantize(Decimal('0.01'))} 件，"
-                f"预计 {arrival_text} 天到货，到货前库存可支撑{estimate_note}"
+                f"在途 {in_transit_qty.quantize(Decimal('0.01'))} 件中，"
+                f"仅 {counted_transit.quantize(Decimal('0.01'))} 件在可售期内到货（{bucket_text}），"
+                f"已计入可用库存{estimate_note}"
             )
         else:
             days_left = on_hand_days
             effective_available = available
             if info:
+                reason = (
+                    "到货时间未知，保守不计入可用库存"
+                    if not arrival_known
+                    else f"可售期内无到货（最早 {arrival_text} 天），短期风险未解除"
+                )
                 transit_note = (
-                    f"在途 {in_transit_qty.quantize(Decimal('0.01'))} 件预计 {arrival_text} 天到货，"
-                    f"晚于当前可售天数，短期风险未解除{estimate_note}"
+                    f"在途 {in_transit_qty.quantize(Decimal('0.01'))} 件预计最早 {arrival_text} 天到货，"
+                    f"{reason}{estimate_note}"
                 )
             else:
                 transit_note = "无在途入库单据"
 
         threshold = warning_by_sku.get(sku_id) or []
         min_stock = min((row.min_stock for row in threshold), default=Decimal("0"))
-        risk = (
-            "高" if days_left < 7 or effective_available < min_stock
-            else ("中" if days_left < 14 else "低")
+        shortages = _warehouse_shortages(sku_id, inventory, warnings)
+        if shortages:
+            risk = "高"
+        else:
+            risk = (
+                "高" if days_left < risk_high_days or effective_available < min_stock
+                else ("中" if days_left < risk_medium_days else "低")
+            )
+        shortage_note = (
+            "；单仓缺口：" + "；".join(shortages) + "（全局聚合可能掩盖单仓不足）"
+            if shortages else ""
         )
-        results.append(
-            {
-                "sku_code": forecast["sku_code"],
-                "available_qty": str(available.quantize(Decimal("0.01"))),
-                "in_transit_qty": str(in_transit_qty.quantize(Decimal("0.01"))),
-                "effective_available_qty": str(effective_available.quantize(Decimal("0.01"))),
-                "in_transit_arrival_days": arrival_days,
-                "avg_daily_demand": str(daily),
-                "days_to_stockout": str(days_left.quantize(Decimal("0.1"))),
-                "horizon_days": horizon_days,
-                "risk_level": risk,
-                "threshold_min_stock": str(min_stock),
-                "in_transit_note": transit_note,
-                "reason": (
-                    f"现货可支撑 {on_hand_days.quantize(Decimal('0.1'))} 天；"
-                    f"{transit_note}；综合可支撑 {days_left.quantize(Decimal('0.1'))} 天；预警阈值 {min_stock}"
-                ),
-            }
-        )
+        result_row = {
+            "sku_code": forecast["sku_code"],
+            "available_qty": str(available.quantize(Decimal("0.01"))),
+            "in_transit_qty": str(in_transit_qty.quantize(Decimal("0.01"))),
+            "effective_available_qty": str(effective_available.quantize(Decimal("0.01"))),
+            "in_transit_arrival_days": arrival_days,
+            "in_transit_buckets": [
+                {
+                    "arrival_days": bucket["arrival_days"],
+                    "qty": str(bucket["qty"].quantize(Decimal("0.01"))),
+                    "estimated_count": bucket["estimated_count"],
+                }
+                for bucket in ((info or {}).get("buckets") or [])
+            ],
+            "risk_thresholds_days": {
+                "high": str(risk_high_days),
+                "medium": str(risk_medium_days),
+            },
+            "avg_daily_demand": str(daily),
+            "days_to_stockout": str(days_left.quantize(Decimal("0.1"))),
+            "horizon_days": horizon_days,
+            "risk_level": risk,
+            "threshold_min_stock": str(min_stock),
+            "in_transit_note": transit_note,
+            "warehouse_shortages": shortages,
+            "reason": (
+                f"现货可支撑 {on_hand_days.quantize(Decimal('0.1'))} 天；"
+                f"{transit_note}；综合可支撑 {days_left.quantize(Decimal('0.1'))} 天；预警阈值 {min_stock}"
+                f"{shortage_note}"
+            ),
+        }
+        if estimated_count > 0:
+            result_row["warnings"] = [
+                f"SKU {forecast['sku_code']} 有 {estimated_count} 单在途无预约到货日，"
+                f"按默认 {arrival_text} 天估算，实际到货时间以采购确认为准"
+            ]
+        if shortages:
+            result_row.setdefault("warnings", []).extend(
+                f"SKU {forecast['sku_code']} {item}" for item in shortages
+            )
+        results.append(result_row)
     results.sort(key=lambda item: Decimal(item["days_to_stockout"]))
     return results
 
@@ -364,11 +522,14 @@ def suggest_replenishment(
         in_transit_qty = info["qty"] if info else Decimal("0")
         arrival_days = info["arrival_days"] if info else None
         arrival_text = "未知" if arrival_days is None else str(arrival_days)
-        counted_transit = (
-            in_transit_qty
-            if info and Decimal(arrival_days if arrival_days is not None else cover_days) <= cover_days
-            else Decimal("0")
-        )
+        # 与 predict_stockout 口径统一：arrival_days is None 表示到货时间未知，保守不计入在途。
+        # 正常路径下 _in_transit_summary 契约保证非 None（estimated 时回填 default_days），
+        # 此处防御上游「不估算」路径，避免 `None or cover_days` 把未知到货当成立即到货（宁少补货的反向风险）。
+        arrival_known = arrival_days is not None
+        counted_transit, applied_buckets = _counted_transit_in_window(info, cover_days)
+        if not arrival_known:
+            counted_transit = Decimal("0")
+            applied_buckets = []
         effective_available = available + counted_transit
         target = daily * cover_days
         suggested = max(Decimal("0"), target - effective_available)
@@ -395,9 +556,14 @@ def suggest_replenishment(
             if estimated_count else ""
         )
         if counted_transit > 0:
+            bucket_text = "、".join(
+                f"{bucket['qty'].quantize(Decimal('0.01'))}件/{bucket['arrival_days']}天"
+                for bucket in applied_buckets
+            )
             transit_note = (
-                f"已扣减在途 {counted_transit.quantize(Decimal('0.01'))}，"
-                f"预计到货 {arrival_text} 天{estimate_note}"
+                f"在途 {in_transit_qty.quantize(Decimal('0.01'))} 件中，"
+                f"仅 {counted_transit.quantize(Decimal('0.01'))} 件在补货窗口内到货（{bucket_text}），"
+                f"已扣减{estimate_note}"
             )
         elif in_transit_qty > 0:
             transit_note = (
@@ -405,23 +571,59 @@ def suggest_replenishment(
             )
         else:
             transit_note = "无在途入库单据"
-        results.append(
-            {
-                "sku_code": forecast["sku_code"],
-                "suggested_qty": str(suggested.quantize(Decimal("0.01"))),
-                "available_qty": str(available.quantize(Decimal("0.01"))),
-                "effective_available_qty": str(effective_available.quantize(Decimal("0.01"))),
-                "in_transit_qty": str(in_transit_qty.quantize(Decimal("0.01"))),
-                "in_transit_arrival_days": arrival_days,
-                "in_transit_note": transit_note,
-                "forecast_window_qty": str(target.quantize(Decimal("0.01"))),
-                "lead_time_days": lead_time_days,
-                "trigger": trigger,
-                "threshold_min_stock": str(min_stock),
-                "warning_note": "" if warning else "无预警阈值记录，安全库存按0处理",
-                "warehouse_code": warning_scope,
-            }
+        shortage_details = _warehouse_shortage_details(sku_id, inventory, warnings)
+        shortages = [text for text, _gap in shortage_details]
+        if shortages and single_warehouse is None:
+            # 跨仓全局聚合掩盖单仓缺口：trigger 升级并把补货量抬到至少覆盖最大单仓缺口，
+            # 避免「总量够 → 不补货 → 缺货仓继续缺」的错误结论。
+            trigger = "单仓缺口（全局聚合掩盖）"
+            max_gap = max((gap for _text, gap in shortage_details), default=Decimal("0"))
+            suggested = max(suggested, max_gap)
+        shortage_note = (
+            "；单仓缺口：" + "；".join(shortages) if shortages else ""
         )
+        result_row = {
+            "sku_code": forecast["sku_code"],
+            "suggested_qty": str(suggested.quantize(Decimal("0.01"))),
+            "available_qty": str(available.quantize(Decimal("0.01"))),
+            "effective_available_qty": str(effective_available.quantize(Decimal("0.01"))),
+            "in_transit_qty": str(in_transit_qty.quantize(Decimal("0.01"))),
+            "in_transit_arrival_days": arrival_days,
+            "in_transit_buckets": [
+                {
+                    "arrival_days": bucket["arrival_days"],
+                    "qty": str(bucket["qty"].quantize(Decimal("0.01"))),
+                    "estimated_count": bucket["estimated_count"],
+                }
+                for bucket in ((info or {}).get("buckets") or [])
+            ],
+            "in_transit_note": transit_note + shortage_note,
+            "forecast_window_qty": str(target.quantize(Decimal("0.01"))),
+            "lead_time_days": lead_time_days,
+            "trigger": trigger,
+            "threshold_min_stock": str(min_stock),
+            "warning_note": "" if warning else "无预警阈值记录，安全库存按0处理",
+            "warehouse_code": warning_scope,
+            "warehouse_shortages": shortages,
+        }
+        if shortages and single_warehouse is None:
+            # 立库多仓正确策略是「先调拨，后补货」：直接抬全局补货量会加剧总库存过剩，
+            # 且补来的货未必落到缺货仓。此处给出可调拨引导（不改补货量主口径，保守可回退）。
+            result_row["transfer_hint"] = (
+                "检测到跨仓失衡，建议先执行跨仓调拨（suggest_transfer）将富余仓库存调至缺口仓，"
+                "再根据调拨后缺口决定补货量；当前补货量已按最大单仓缺口抬升，可能高于真实总需求"
+            )
+            result_row.setdefault("warnings", []).append(result_row["transfer_hint"])
+        if estimated_count > 0:
+            result_row["warnings"] = [
+                f"SKU {forecast['sku_code']} 有 {estimated_count} 单在途无预约到货日，"
+                f"按默认 {arrival_text} 天估算，实际到货时间以采购确认为准"
+            ]
+        if shortages:
+            result_row.setdefault("warnings", []).extend(
+                f"SKU {forecast['sku_code']} {item}" for item in shortages
+            )
+        results.append(result_row)
     results.sort(key=lambda item: Decimal(item["suggested_qty"]), reverse=True)
     return results
 
@@ -558,7 +760,8 @@ def suggest_transfer(
                 f"建议调拨 {qty.quantize(Decimal('0.01'))}",
                 "in_transit_basis": (
                     f"同物料在途入库已扣减 {counted_target_transit.quantize(Decimal('0.01'))}，"
-                    f"预计到货 {transit_arrival} 天；未带物料信息的未完成任务仅提示：{', '.join(related_tasks) or '无'}"
+                    f"预计到货 {transit_arrival} 天；当前数据模型无任务物料字段，"
+                    f"以下为全局在途任务前3条，与当前物料无关，仅供参考：{', '.join(related_tasks) or '无'}"
                 ),
             }
         )
@@ -618,8 +821,12 @@ def forecast_labor(
         "forecast_orders": round(daily_orders * horizon, 2),
         "forecast_tasks": round(daily_tasks * horizon, 2),
         "forecast_labor_hours": round(labor_hours * horizon, 2),
-        "suggested_headcount": max(1, round(labor_hours / shift_hours, 1)) if labor_hours > 0 else 0,
+        "suggested_headcount": round(labor_hours / shift_hours, 1) if labor_hours > 0 else 0,
         "no_demand_note": "当前样本无历史工作量，不建议排班" if labor_hours <= 0 else "",
+        "headcount_note": (
+            "此处为日均人力当量（可小于1），不是排班人数；实际排班需按班次向上取整"
+            if labor_hours > 0 else ""
+        ),
         "horizon_days": horizon,
         "weight_source": "config/algorithm_params.yaml（业务经验值，后续可 OLS 校准）",
         "pick_line_source": (
@@ -767,7 +974,8 @@ def detect_anomalies(
             continue
         seen_findings.add(key)
         unique_findings.append(finding)
-    return unique_findings[:50]
+    # 不在算法层静默截断：由工具层统一分页并输出 total_count / truncated。
+    return unique_findings
 
 
 def predict_fulfillment_risk(
@@ -1003,6 +1211,15 @@ def suggest_pick_path(
         }
 
     points = [code for code in dict.fromkeys(pick_codes) if code in coords]
+    if pick_codes and not points:
+        return {
+            "ok": False,
+            "error": f"指定的 {len(pick_codes)} 个拣货库位均无可用坐标，未生成路径；请核对库位编码或坐标维护",
+            "wave_no": wave_no or "全部待拣任务",
+            "routing_strategy": str(routing_strategy or "NEAREST").upper(),
+            "ordered_locations": [],
+            "stop_count": 0,
+        }
     if not points:
         points = sorted(coords)[:5]
     anchor, anchor_note = _pick_zone_anchor(locations)

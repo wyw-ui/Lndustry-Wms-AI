@@ -174,6 +174,19 @@ def _similarity(seed: OutboundOrder, candidate: OutboundOrder, strategy: str) ->
     return 0.5 * overlap + 0.3 * categories + priority_bonus
 
 
+def _record_skip(
+    skipped_out: list[dict[str, Any]] | None,
+    order_no: str,
+    reason: str,
+) -> None:
+    """记录跳单原因，避免贪心多轮扫描时重复写同一业务键。"""
+    if skipped_out is None:
+        return
+    row = {"order_no": order_no, "reason": reason}
+    if row not in skipped_out:
+        skipped_out.append(row)
+
+
 def _greedy_batches(
     orders: list[OutboundOrder],
     cap: dict[str, Any],
@@ -194,8 +207,7 @@ def _greedy_batches(
         if seed_metrics[0] > cap["max_quantity"] or (
             check_volume and seed_metrics[1] > cap["max_volume_cm3"]
         ) or (check_weight and seed_metrics[2] > cap["max_weight_kg"]):
-            if skipped_out is not None:
-                skipped_out.append({"order_no": seed.order_no, "reason": "单订单自身超容量上限"})
+            _record_skip(skipped_out, seed.order_no, "单订单自身超容量上限")
         while len(cluster) < cap["max_orders"] and remaining:
             scored: list[tuple[float, int, OutboundOrder]] = []
             for index, candidate in enumerate(remaining):
@@ -203,10 +215,7 @@ def _greedy_batches(
                     cluster_metrics, _metrics(candidate), cap, check_volume, check_weight
                 )
                 if not ok:
-                    if skipped_out is not None:
-                        skipped_out.append(
-                            {"order_no": candidate.order_no, "reason": reason or "超容量上限"}
-                        )
+                    _record_skip(skipped_out, candidate.order_no, reason or "超容量上限")
                     continue
                 scored.append((_similarity(seed, candidate, strategy), index, candidate))
             if not scored:
@@ -293,10 +302,7 @@ def _savings_batches(
                 break
             left_metrics.append(m)
         if not ok:
-            if skipped_out is not None:
-                skipped_out.append(
-                    {"order_no": remaining[j].order_no, "reason": reason or "超容量上限"}
-                )
+            _record_skip(skipped_out, remaining[j].order_no, reason or "超容量上限")
             continue
         parent[rj] = ri
 
@@ -479,13 +485,11 @@ def suggest_waves(
         for order in warehouse_orders:
             over_reason = _self_over_capacity_reason(order, cap, has_volume, has_weight)
             if over_reason:
-                if skipped_out is not None:
-                    skipped_out.append(
-                        {
-                            "order_no": order.order_no,
-                            "reason": f"订单自身超出单波容量：{over_reason}，需人工拆单",
-                        }
-                    )
+                _record_skip(
+                    skipped_out,
+                    order.order_no,
+                    f"订单自身超出单波容量：{over_reason}，需人工拆单",
+                )
                 continue
             eligible_orders.append(order)
         if len(eligible_orders) < len(warehouse_orders):

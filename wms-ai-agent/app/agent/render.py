@@ -66,6 +66,97 @@ def has_hallucinated_number(answer: str, executed: list[dict[str, Any]]) -> bool
     return bool(missing_values)
 
 
+# 业务编码 token：含字母与连字符/下划线分隔的编码（SKU-A1 / K01-02-03 / RK-2024-001）。
+# 刻意不匹配纯中文状态、PALLET/PICK 这类无分隔符展示值、纯数字（由数字白名单负责），
+# 以降低误伤正常中文归纳的风险。
+_ENTITY_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z][A-Za-z0-9_]*(?:[-_][A-Za-z0-9]+)+(?![A-Za-z0-9_])"
+)
+
+
+def has_hallucinated_entity(
+    answer: str,
+    executed: list[dict[str, Any]],
+    allowed_text: str = "",
+) -> bool:
+    """实体白名单兜底：回答中出现的业务编码必须在工具结果或用户问题里存在。
+
+    只检查带分隔符的编码 token，避免误伤中文状态枚举与展示值。
+    `allowed_text` 传入用户原始问题，避免用户自己给出的编码（工具可能查无结果）被误判。
+    """
+    if not answer:
+        return False
+    answer_codes = _ENTITY_CODE_RE.findall(str(answer))
+    if not answer_codes:
+        return False
+    corpus = json.dumps(executed, ensure_ascii=False, default=str) + "\n" + str(allowed_text or "")
+    allowed = {code.lower() for code in _ENTITY_CODE_RE.findall(corpus)}
+    return any(code.lower() not in allowed for code in answer_codes)
+
+
+# 状态枚举字段与其中文标签词（用于第二层防幻觉：拦截「高风险」被说成「低风险」这类篡改）。
+_STATUS_FIELDS: dict[str, tuple[str, ...]] = {
+    "risk_level": ("风险", "风险等级"),
+    "severity": ("严重度", "严重程度"),
+}
+_STATUS_VALUES: tuple[str, ...] = ("高", "中", "低", "严重")
+# 「低风险」前的动词/程度字（降低风险、较高风险）不是状态判定，排除误伤。
+_STATUS_VALUE_PREFIX_BLOCK = "降低增减提升过偏较相降很极"
+
+_STATUS_LABEL_RE = {
+    label: re.compile(rf"{label}\s*(?:为|是)?\s*[:：]?\s*([高中低严重]{{1,2}})")
+    for labels in _STATUS_FIELDS.values() for label in labels
+}
+
+
+def _collect_status_values(obj: Any, field: str, out: set[str]) -> None:
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key == field and isinstance(value, str) and value.strip():
+                out.add(value.strip())
+            _collect_status_values(value, field, out)
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_status_values(item, field, out)
+
+
+def has_contradictory_status(
+    answer: str,
+    executed: list[dict[str, Any]],
+    allowed_text: str = "",
+) -> bool:
+    """第二层防幻觉：拦截回答里的风险/严重度状态词与工具结果相反（高风险被说成低风险）。
+
+    保守策略：仅当工具结果里 risk_level/severity 有确定取值集合、回答以「风险为低」
+    「严重度高」等明确形式写出一个不在工具集合、也不在用户问题里的值时才拦截。
+    「降低风险」「较高风险」等动词/程度前缀已排除。中文专名替换（上海仓→北京仓）
+    误伤风险过高，不在自动校验范围，作为已知边界在文档披露。
+    """
+    if not answer:
+        return False
+    allowed_text = allowed_text or ""
+    for field, labels in _STATUS_FIELDS.items():
+        tool_values: set[str] = set()
+        _collect_status_values(executed, field, tool_values)
+        if not tool_values:
+            continue
+        for label in labels:
+            pattern = _STATUS_LABEL_RE.get(label)
+            if pattern is None:
+                continue
+            for match in pattern.finditer(answer):
+                value = match.group(1)
+                if value not in _STATUS_VALUES:
+                    continue
+                if value in tool_values or value in allowed_text:
+                    continue
+                start = match.start(1)
+                if start > 0 and answer[start - 1] in _STATUS_VALUE_PREFIX_BLOCK:
+                    continue
+                return True
+    return False
+
+
 
 
 _FIELD_LABELS = {

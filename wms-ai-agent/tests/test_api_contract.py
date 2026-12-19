@@ -58,3 +58,28 @@ def test_interface_overview_doc_exists() -> None:
     assert "api-contract.json" in text
     assert "/api/wmsWave/addWave" in text
     assert "AI 建议类型 → 真实写入映射" in text
+
+
+def test_execution_idempotency_is_landed_for_work_order_scope() -> None:
+    """契约 1.0.6：执行工单写入已落地 header + 按建议读回，非幂等端点明确排除。"""
+    contract = load_api_contract()
+    item = contract.get("executionIdempotency")
+    assert item is not None
+    assert item["supported"] is True
+    assert "wmsAiExecution.create" in item["scope"]
+    assert "Idempotency-Key" in item["strategy"]
+    assert item["acceptanceCriteria"]
+    assert len(item["requiredWhenSupported"]) >= 2
+    assert "wmsAiExecution.bySuggestion" in contract["services"]["wms"]["endpoints"]
+    assert any(
+        x["scope"] == "wmsInventory.refreshTotal" for x in item["unsupportedScopes"]
+    )
+
+
+def test_execution_config_exposes_idempotency_lookup_only_for_work_order() -> None:
+    config = ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.yaml", "api")
+    create = config.api_idempotency_config("forecast_demand")
+    assert create["enabled"] is True
+    assert create["lookup"]["path"] == "/api/wmsAiExecution/bySuggestion"
+    # refreshTotal 不在 apply_contract_refs，不得误纳入读回承诺。
+    assert config.api_idempotency_config("suggest_replenishment") == {}

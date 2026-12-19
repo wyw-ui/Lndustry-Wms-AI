@@ -373,6 +373,12 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 routing_strategy=str(routing_strategy or "NEAREST").upper(),
                 params=algorithm_section("pick_path"),
             )
+            if result.get("ok") is False:
+                return ToolResult(
+                    ok=False,
+                    tool="suggest_pick_path",
+                    error=str(result.get("error") or "拣货路径输入无效"),
+                ).model_dump()
             stop_count = int(result.get("stop_count") or 0)
             return ToolResult(
                 ok=True,

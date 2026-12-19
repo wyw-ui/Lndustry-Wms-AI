@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.0.4",
-  "updatedAt": "2026-12-19T03:30:00Z",
+  "schemaVersion": "1.0.6",
+  "updatedAt": "2026-12-19T06:10:00Z",
   "sourceOfTruth": true,
   "description": "WMS AI 产品对外接口的唯一机器可读契约。前端生成 contract.generated.ts，后端 ExecutionConfig 解析 contract_ref。修改接口只改本文件。",
   "bases": {
@@ -3501,7 +3501,17 @@
           "caller": [
             "Web/src/views/wms/aiCopilot/index.vue"
           ],
-          "description": "AI 建议确认后生成的执行工单；幂等键 idemKey，重复确认返回原工单；后端 WmsAiExecutionService.CreateOrder（动态API去 Create 前缀后路由为 /order）"
+          "description": "AI 建议确认后生成的执行工单；幂等键取 header Idempotency-Key（优先）或 body idemKey，重复确认返回原工单；后端 WmsAiExecutionService.CreateOrder（动态API去 Create 前缀后路由为 /order）"
+        },
+        "wmsAiExecution.bySuggestion": {
+          "path": "/api/wmsAiExecution/bySuggestion",
+          "method": "GET",
+          "auth": "bearer",
+          "risk": "read",
+          "caller": [
+            "wms-ai-agent/app/audit/executor.py"
+          ],
+          "description": "按 AI 建议ID只读查询已生成的执行工单；后端 WmsAiExecutionService.BySuggestion。用于 AI 真实写库前读回，命中则不重复写。"
         }
       }
     }
@@ -3577,6 +3587,30 @@
       "businessWrite": "生成拣货路径执行单（待处理）",
       "idempotency": "idemKey=suggestionId:actionType:waveNo"
     }
+  },
+  "executionIdempotency": {
+    "supported": true,
+    "scope": [
+      "wmsAiExecution.create"
+    ],
+    "strategy": "Idempotency-Key header + by-suggestion readback（两者都已落地）",
+    "description": "针对 AI 建议执行工单写入路径，后端已有唯一键 idem_key + 本次新增 header 支持与按建议只读查单；可覆盖「首次写成功但响应超时记 failed」的跨系统场景。",
+    "aiSideGuard": "ApiExecutor 写库前先查 business_write=true 留痕，再按 suggestion_id 读回后端执行工单；命中则回放原工单，不再重复写",
+    "requiredWhenSupported": [
+      "Idempotency-Key header 同 key 重放返回首次结果",
+      "或提供按 suggestion_id 查业务单据是否已生成的只读接口"
+    ],
+    "acceptanceCriteria": "已验收：CreateOrder 接受 header Idempotency-Key 并以 uk_wms_ai_execution_idem 唯一键返回原工单；BySuggestion 只读接口可按建议ID查单；ApiExecutor 写前读回命中则跳过写库。",
+    "unsupportedScopes": [
+      {
+        "scope": "wmsInventory.refreshTotal",
+        "reason": "覆盖重算非幂等空操作，调用前必须备份 wms_inventory；未纳入本次通用幂等承诺，仍按原有 precheck/snapshot 口径执行"
+      },
+      {
+        "scope": "wmsWave.addWave / wmsRack3D.createTask",
+        "reason": "已有各自业务级幂等（按订单/任务/库位去重），但未接统一 Idempotency-Key，按原业务口径验收"
+      }
+    ]
   },
   "notes": [
     "AI 服务默认 audit_only，不会自动写业务库；真实写库由前端持已登录 token 调 WMS API。",

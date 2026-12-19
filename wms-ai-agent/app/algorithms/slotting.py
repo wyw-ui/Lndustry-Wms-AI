@@ -120,7 +120,7 @@ def suggest_locations(
             risks.append("库位容积缺失，未做容积校验")
 
         if location.row_no is None or location.col_no is None:
-            risks.append("坐标缺失，无法计算距离")
+            risks.append("坐标缺失，无法计算距离；距离按999惩罚，不参与就近判定")
             distance = 999.0
         else:
             distance = (
@@ -147,7 +147,8 @@ def suggest_locations(
             matched.append("AFFINITY_RULE")
 
         if fefo_enabled:
-            matched.append("FEFO")
+            # 当前输入没有批次到期日，不能把「条件满足」误标成已执行 FEFO 排序。
+            risks.append("FEFO 未接入批次到期日，未按效期排序")
         else:
             risks.append("FEFO 不可用：缺少保质期或批次数据")
 
@@ -159,19 +160,17 @@ def suggest_locations(
             coi_component = float(coi or Decimal("0")) * coi_weight
             score = (
                 100.0
-                - min(distance, 80.0)
+                - distance
                 - coi_component
                 + affinity_bonus * len(related_here)
                 - _risk_penalty(risks)
             )
             matched.append("COI")
         else:
-            score = 100.0 - min(distance, 80.0)
+            score = 100.0 - distance
             score += affinity_bonus * len(same_category)
             score += 5.0 * len(related_here)
             score -= _risk_penalty(risks)
-            if normalized_strategy in {"NEAREST", "WEIGHT", "VOLUME", "CATEGORY"}:
-                score += 5.0
 
         results.append(
             SlotSuggestion(

@@ -1,0 +1,26 @@
+# 算法回测配置：区分「留出验证」「策略对比」「敏感性分析」「仿真冒烟」。
+# 注意：本地样例数据只能证明流程可复跑，不能替代客户真实数据回测与业务验收。
+settings:
+  forecast_horizon_days: 14
+  max_movements: 5000
+  top_n: 5
+  report_date: "2026-12-19"
+
+wave_strategies: [AUTO, SKU, CATEGORY, PRIORITY, SAVINGS, SEED]
+pick_path_strategies: [NEAREST, S_SHAPE, RETURN]
+
+sensitivity:
+  slotting:
+    affinity_bonus: [0.0, 8.0, 16.0]
+    coi_weight: [0.0, 0.001, 0.005]
+  reslot:
+    heavy_weight_kg: [10.0, 20.0, 40.0]
+    layer_penalty: [0.0, 2.0, 5.0]
+  fulfillment:
+    high_delay_hours: [12.0, 24.0, 48.0]
+
+simulation:
+  seeds: [42, 43, 44]
+  agv_count: 3
+  mapf_agv_count: 3
+  jobasrp_iterations: [0, 40]

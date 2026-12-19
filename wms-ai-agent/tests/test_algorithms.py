@@ -99,7 +99,8 @@ def test_slotting_flags_overweight_missing_dims_and_fefo():
     )
     assert any("超重" in risk for risk in result[0].risks)
     assert any("尺寸缺失" in risk for risk in result[0].risks)
-    assert "FEFO" in result[0].matched_strategies
+    assert any("未按效期排序" in risk for risk in result[0].risks)
+    assert "FEFO" not in result[0].matched_strategies
 
 
 def _movements(days: int = 60, count: int = 40) -> list[StockMovement]:

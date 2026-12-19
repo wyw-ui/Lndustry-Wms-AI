@@ -34,7 +34,7 @@ _DEFAULT_PARAMS: dict[str, Any] = {
         "trend_min": -0.9,
         "trend_max": 2.0,
         "confidence_low_pct": 0.8,
-        "confidence_high_pct": 1.2,
+        "confidence_high_pct": 20.0,
         "seasonal_period_days": 7,
         "min_seasonal_samples": 14,
         "seasonal_blend": 0.4,

@@ -1,0 +1,422 @@
+{
+  "config": {
+    "settings": {
+      "forecast_horizon_days": 14,
+      "max_movements": 5000,
+      "top_n": 5,
+      "report_date": "2026-12-19"
+    },
+    "wave_strategies": [
+      "AUTO",
+      "SKU",
+      "CATEGORY",
+      "PRIORITY",
+      "SAVINGS",
+      "SEED"
+    ],
+    "pick_path_strategies": [
+      "NEAREST",
+      "S_SHAPE",
+      "RETURN"
+    ],
+    "sensitivity": {
+      "slotting": {
+        "affinity_bonus": [
+          0.0,
+          8.0,
+          16.0
+        ],
+        "coi_weight": [
+          0.0,
+          0.001,
+          0.005
+        ]
+      },
+      "reslot": {
+        "heavy_weight_kg": [
+          10.0,
+          20.0,
+          40.0
+        ],
+        "layer_penalty": [
+          0.0,
+          2.0,
+          5.0
+        ]
+      },
+      "fulfillment": {
+        "high_delay_hours": [
+          12.0,
+          24.0,
+          48.0
+        ]
+      }
+    },
+    "simulation": {
+      "seeds": [
+        42,
+        43,
+        44
+      ],
+      "agv_count": 3,
+      "mapf_agv_count": 3,
+      "jobasrp_iterations": [
+        0,
+        40
+      ]
+    }
+  },
+  "data": {
+    "adapter": "admin_net_wms",
+    "database": "admin_wms_biz",
+    "movements_total": 131,
+    "movements_train": 63,
+    "movements_holdout": 68,
+    "cutoff": "2026-11-27",
+    "max_day": "2026-12-11",
+    "skus": 11,
+    "locations": 128,
+    "orders": 6,
+    "inventory_rows": 14,
+    "warnings": 5,
+    "receipts": 20,
+    "tasks": 13,
+    "devices": 6,
+    "fulfillment_orders": 22
+  },
+  "sections": {
+    "forecast_demand": {
+      "kind": "holdout",
+      "wape": 0.7910503865635831,
+      "mape": 0.8898100570453013,
+      "coverage": 1.0,
+      "interval_low_pct": 0.8,
+      "interval_high_pct": 20.0,
+      "rows": [
+        [
+          "AI-GEAR-01",
+          "105.76",
+          "645.00",
+          "83.6%",
+          "是",
+          45
+        ],
+        [
+          "AI-BATTERY-01",
+          "99.53",
+          "882.00",
+          "88.7%",
+          "是",
+          45
+        ],
+        [
+          "AI-MOTOR-01",
+          "93.48",
+          "1739.00",
+          "94.6%",
+          "是",
+          45
+        ]
+      ],
+      "sample_count": 3
+    },
+    "stockout_replenishment": {
+      "kind": "decision_replay",
+      "stockout_count": 3,
+      "replenishment_count": 3,
+      "estimated_arrivals": 7
+    },
+    "waves": {
+      "kind": "strategy_compare",
+      "rows": [
+        [
+          "AUTO",
+          2,
+          6,
+          "17.50",
+          1
+        ],
+        [
+          "SKU",
+          2,
+          6,
+          "17.50",
+          1
+        ],
+        [
+          "CATEGORY",
+          2,
+          6,
+          "17.50",
+          1
+        ],
+        [
+          "PRIORITY",
+          2,
+          6,
+          "17.50",
+          1
+        ],
+        [
+          "SAVINGS",
+          2,
+          6,
+          "17.50",
+          1
+        ],
+        [
+          "SEED",
+          2,
+          6,
+          "17.50",
+          1
+        ]
+      ]
+    },
+    "slotting": {
+      "kind": "sensitivity",
+      "rows": [
+        [
+          0.0,
+          0.0,
+          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "0/5"
+        ],
+        [
+          0.0,
+          0.001,
+          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "0/5"
+        ],
+        [
+          0.0,
+          0.005,
+          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "0/5"
+        ],
+        [
+          8.0,
+          0.0,
+          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "0/5"
+        ],
+        [
+          8.0,
+          0.001,
+          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "0/5"
+        ],
+        [
+          8.0,
+          0.005,
+          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "0/5"
+        ],
+        [
+          16.0,
+          0.0,
+          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "0/5"
+        ],
+        [
+          16.0,
+          0.001,
+          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "0/5"
+        ],
+        [
+          16.0,
+          0.005,
+          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "0/5"
+        ]
+      ]
+    },
+    "reslot": {
+      "kind": "sensitivity",
+      "rows": [
+        [
+          10.0,
+          0.0,
+          5,
+          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
+          "high"
+        ],
+        [
+          10.0,
+          2.0,
+          5,
+          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
+          "high"
+        ],
+        [
+          10.0,
+          5.0,
+          5,
+          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
+          "high"
+        ],
+        [
+          20.0,
+          0.0,
+          5,
+          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
+          "high"
+        ],
+        [
+          20.0,
+          2.0,
+          5,
+          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
+          "high"
+        ],
+        [
+          20.0,
+          5.0,
+          5,
+          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
+          "high"
+        ],
+        [
+          40.0,
+          0.0,
+          5,
+          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
+          "high"
+        ],
+        [
+          40.0,
+          2.0,
+          5,
+          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
+          "high"
+        ],
+        [
+          40.0,
+          5.0,
+          5,
+          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
+          "high"
+        ]
+      ]
+    },
+    "pick_path": {
+      "kind": "formula_audit",
+      "rows": [
+        [
+          "NEAREST",
+          2,
+          3.92,
+          "坐标格",
+          9.9,
+          "启发式就近取货，未强制巷道单向遍历，可能存在局部回头路，建议结合前置区复核；拥堵和设备状态按配置权重处理；耗时公式：(距离(坐标格)×1.5 + 停留点数×2分钟；未标定格距，仅供"
+        ],
+        [
+          "S_SHAPE",
+          2,
+          1.0,
+          "坐标格",
+          5.5,
+          "布局感知巷道遍历（按列分组巷道，组内按行顺序或蛇形前进），减少跨巷道回头；拥堵和设备状态按配置权重处理；耗时公式：(距离(坐标格)×1.5 + 停留点数×2分钟；未标定格距，仅供相"
+        ],
+        [
+          "RETURN",
+          2,
+          1.0,
+          "坐标格",
+          5.5,
+          "布局感知巷道遍历（按列分组巷道，组内按行顺序或蛇形前进），减少跨巷道回头；拥堵和设备状态按配置权重处理；耗时公式：(距离(坐标格)×1.5 + 停留点数×2分钟；未标定格距，仅供相"
+        ]
+      ]
+    },
+    "fulfillment_labor": {
+      "kind": "sensitivity",
+      "risk_rows": [
+        [
+          12.0,
+          2,
+          2
+        ],
+        [
+          24.0,
+          2,
+          2
+        ],
+        [
+          48.0,
+          2,
+          2
+        ]
+      ],
+      "labor": {
+        "warehouse_code": "全部仓",
+        "history_days": 1,
+        "order_history_days": 0,
+        "task_history_days": 0,
+        "avg_orders_per_day": 0.0,
+        "avg_tasks_per_day": 0.0,
+        "avg_pick_lines_per_day": 0.0,
+        "forecast_orders": 0.0,
+        "forecast_tasks": 0.0,
+        "forecast_labor_hours": 0.0,
+        "suggested_headcount": 0,
+        "no_demand_note": "当前样本无历史工作量，不建议排班",
+        "headcount_note": "",
+        "horizon_days": 14,
+        "weight_source": "config/algorithm_params.yaml（业务经验值，后续可 OLS 校准）",
+        "pick_line_source": "未接真实拣选行字段，本版不计入",
+        "method": "历史日均订单×0.35 + 任务×0.5 + 拣选行×0.0（人时），按班次 8 小时折算；拣选行未接真实字段，本版不计入"
+      }
+    },
+    "simulation": {
+      "kind": "smoke",
+      "sim_rows": [
+        [
+          42,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
+        ],
+        [
+          43,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
+        ],
+        [
+          44,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
+        ]
+      ],
+      "mapf": {
+        "ok": true,
+        "valid": true,
+        "agent_count": 2,
+        "makespan": 3,
+        "error": null
+      },
+      "jobasrp_rows": [
+        [
+          0,
+          true,
+          2,
+          "8.00"
+        ],
+        [
+          40,
+          true,
+          2,
+          "8.00"
+        ]
+      ]
+    }
+  }
+}

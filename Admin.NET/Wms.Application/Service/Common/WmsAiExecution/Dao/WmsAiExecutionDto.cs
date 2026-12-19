@@ -5,8 +5,10 @@ namespace Wms.Application;
 /// <summary>AI 建议确认执行工单创建入参</summary>
 public class WmsAiExecutionCreateDto
 {
-    /// <summary>幂等键：suggestionId:executionType:业务键，重复提交返回原工单</summary>
-    [Required(ErrorMessage = "幂等键不能为空")]
+    /// <summary>
+    /// 幂等键：suggestionId:executionType:业务键，重复提交返回原工单。
+    /// 契约 1.0.6 起可用 header Idempotency-Key 代替；两者都为空时服务端拒绝。
+    /// </summary>
     [MaxLength(128)]
     public string IdemKey { get; set; } = "";
 

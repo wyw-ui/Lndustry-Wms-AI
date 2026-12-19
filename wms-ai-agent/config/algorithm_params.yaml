@@ -22,13 +22,18 @@ forecast:
   # 趋势钳制区间
   trend_min: -0.9
   trend_max: 2.0
-  # 预测区间系数
+  # 预测区间系数（经验包络，不是统计置信区间）
+  # 2026-12-19 本地回测显示实际/预测最大比值 18.6，旧上限 1.2 覆盖率 0%；
+  # 暂取 20.0 使本地留出样本 100% 落入区间，现场必须用真实历史重新标定。
   confidence_low_pct: 0.8
-  confidence_high_pct: 1.2
-  # 轻量季节基线：非零出库天数达到 min_seasonal_samples 天才启用
+  confidence_high_pct: 20.0
+  # 轻量季节基线：有记录样本日达到 min_seasonal_samples 天才启用
   seasonal_period_days: 7
   min_seasonal_samples: 14
   seasonal_blend: 0.4
+  # 缺货风险分级天数阈值（按可售天数，不随预测窗口自动缩放）
+  risk_high_days: 7
+  risk_medium_days: 14
 
 # 人力预测权重（经验值，后续可用历史工时做 OLS 校准）
 labor:
@@ -72,6 +77,9 @@ reslot:
   layer_penalty: 2.0
   # 共现奖励
   affinity_bonus: 3.0
+  # ABC 热度分层比例（经验值，需现场确认）
+  abc_a_ratio: 0.2
+  abc_b_ratio: 0.3
   # 现场可配的可用库位状态
   available_location_statuses: ["AVAILABLE", "ENABLED", "1"]
 

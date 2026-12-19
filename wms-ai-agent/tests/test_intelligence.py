@@ -96,7 +96,8 @@ def test_labor_forecast_and_empty():
     orders = [FulfillmentOrder(id=i, order_no=f"O{i}", created_at=BASE + timedelta(days=i)) for i in range(7)]
     tasks = [TaskRecord(id=i, task_no=f"T{i}", sort_order=2, created_at=BASE) for i in range(7)]
     result = forecast_labor(orders, tasks, days=7)
-    assert result["forecast_labor_hours"] > 0 and result["suggested_headcount"] >= 1
+    assert result["forecast_labor_hours"] > 0 and result["suggested_headcount"] > 0
+    assert "人力当量" in result["headcount_note"]
     empty = forecast_labor([], [], days=7)
     assert empty["avg_orders_per_day"] == 0 and empty["suggested_headcount"] == 0
 
@@ -144,3 +145,105 @@ def test_pick_path_and_fallback():
     assert result["estimated_minutes"]["unit"] == "分钟"
     fallback = suggest_pick_path(None, locations, [], [])
     assert fallback["stop_count"] >= 1
+
+
+def test_warehouse_shortage_not_hidden_by_global_aggregate():
+    """跨仓全局总量充足但单仓低于安全库存：必须识别单仓缺口并升级风险/补货量。"""
+    from app.algorithms.intelligence import _warehouse_shortage_details
+
+    inv = [
+        InventoryItem(sku_id=1, sku_code="sku1", warehouse_id=1, warehouse_code="ck1", available_qty=Decimal("100")),
+        InventoryItem(sku_id=1, sku_code="sku1", warehouse_id=2, warehouse_code="ck2", available_qty=Decimal("2")),
+    ]
+    wh_warnings = [
+        StockWarning(id=1, sku_id=1, sku_code="sku1", warehouse_code="ck1", min_stock=Decimal("5")),
+        StockWarning(id=2, sku_id=1, sku_code="sku1", warehouse_code="ck2", min_stock=Decimal("10")),
+    ]
+    details = _warehouse_shortage_details(1, inv, wh_warnings)
+    assert len(details) == 1
+    assert "ck2" in details[0][0]
+    assert details[0][1] == Decimal("8")
+
+    # 单仓场景不触发（无跨仓掩盖问题）
+    single = [InventoryItem(sku_id=1, warehouse_id=1, warehouse_code="ck1", available_qty=Decimal("1"))]
+    assert _warehouse_shortage_details(1, single, wh_warnings) == []
+
+
+def test_replenishment_raises_qty_for_single_warehouse_gap():
+    """跨仓单仓缺口时补货量至少覆盖最大缺口，trigger 标注。"""
+    inv = [
+        InventoryItem(sku_id=1, sku_code="sku1", warehouse_id=1, warehouse_code="ck1", available_qty=Decimal("100")),
+        InventoryItem(sku_id=1, sku_code="sku1", warehouse_id=2, warehouse_code="ck2", available_qty=Decimal("2")),
+    ]
+    wh_warnings = [
+        StockWarning(id=1, sku_id=1, sku_code="sku1", warehouse_code="ck1", min_stock=Decimal("5")),
+        StockWarning(id=2, sku_id=1, sku_code="sku1", warehouse_code="ck2", min_stock=Decimal("10")),
+    ]
+    forecasts = [{"sku_id": 1, "sku_code": "sku1", "avg_daily_demand": "0.01"}]
+    result = suggest_replenishment(forecasts, inv, wh_warnings)
+    assert result[0]["trigger"] == "单仓缺口（全局聚合掩盖）"
+    assert Decimal(result[0]["suggested_qty"]) >= Decimal("8")
+    assert any("ck2" in note for note in result[0].get("warnings", []))
+
+
+def test_estimated_in_transit_goes_to_warnings():
+    """无预约到货日的在途估算走统一 warnings 汇总。"""
+    receipts = [
+        InboundReceipt(
+            id=1, order_no="RK-1", sku_id=1, expect_qty=Decimal("50"),
+            recv_qty=Decimal("0"), order_status=1, expect_time=None,
+        )
+    ]
+    forecasts = [{"sku_id": 1, "sku_code": "sku1", "avg_daily_demand": "10"}]
+    inv = [InventoryItem(sku_id=1, warehouse_id=1, warehouse_code="ck1", available_qty=Decimal("5"))]
+    result = predict_stockout(forecasts, inv, [], receipts=receipts)
+    assert result[0].get("warnings")
+    assert any("估算" in w for w in result[0]["warnings"])
+
+
+def test_predict_stockout_conservative_when_arrival_days_none(monkeypatch):
+    """上游违约返回 arrival_days=None 时保守不计入在途，不把未知到货当立即到货。"""
+    import app.algorithms.intelligence as intel
+
+    def broken_summary(_receipts, _params, as_of=None):
+        return {1: {"qty": Decimal("100"), "arrival_days": None, "docs": [], "estimated_count": 1}}
+
+    monkeypatch.setattr(intel, "_in_transit_summary", broken_summary)
+    forecasts = [{"sku_id": 1, "sku_code": "sku1", "avg_daily_demand": "10"}]
+    inv = [InventoryItem(sku_id=1, warehouse_id=1, warehouse_code="ck1", available_qty=Decimal("5"))]
+    result = intel.predict_stockout(forecasts, inv, [])
+    # 现货仅 5 件、日均 10 → 0.5 天可支撑；100 件在途因到货未知不计入 → 不变成 10.5 天
+    assert Decimal(result[0]["effective_available_qty"]) == Decimal("5")
+    assert Decimal(result[0]["days_to_stockout"]) == Decimal("0.5")
+    assert "到货时间未知" in result[0]["in_transit_note"]
+
+
+def test_replenishment_transfer_hint_on_cross_warehouse_gap():
+    """跨仓失衡时给出先调拨后补货引导，避免抬全局补货量加剧总库存过剩。"""
+    inv = [
+        InventoryItem(sku_id=1, sku_code="sku1", warehouse_id=1, warehouse_code="ck1", available_qty=Decimal("100")),
+        InventoryItem(sku_id=1, sku_code="sku1", warehouse_id=2, warehouse_code="ck2", available_qty=Decimal("2")),
+    ]
+    wh_warnings = [
+        StockWarning(id=1, sku_id=1, sku_code="sku1", warehouse_code="ck1", min_stock=Decimal("5")),
+        StockWarning(id=2, sku_id=1, sku_code="sku1", warehouse_code="ck2", min_stock=Decimal("10")),
+    ]
+    forecasts = [{"sku_id": 1, "sku_code": "sku1", "avg_daily_demand": "0.01"}]
+    result = suggest_replenishment(forecasts, inv, wh_warnings)
+    assert "suggest_transfer" in result[0].get("transfer_hint", "")
+
+
+def test_replenishment_conservative_when_arrival_days_none(monkeypatch):
+    """补货侧与 predict_stockout 口径统一：到货日未知时保守不计入在途（宁多补货）。"""
+    import app.algorithms.intelligence as intel
+
+    def broken_summary(_receipts, _params, as_of=None):
+        return {1: {"qty": Decimal("100"), "arrival_days": None, "docs": [], "estimated_count": 1}}
+
+    monkeypatch.setattr(intel, "_in_transit_summary", broken_summary)
+    forecasts = [{"sku_id": 1, "sku_code": "sku1", "avg_daily_demand": "10"}]
+    inv = [InventoryItem(sku_id=1, warehouse_id=1, warehouse_code="ck1", available_qty=Decimal("5"))]
+    result = intel.suggest_replenishment(forecasts, inv, [])
+    # 现货 5 + 在途 100 若计入则 effective=105；未知到货保守不计入 → effective=5
+    assert Decimal(result[0]["effective_available_qty"]) == Decimal("5")
+    assert Decimal(result[0]["in_transit_qty"]) == Decimal("100")

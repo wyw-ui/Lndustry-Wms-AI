@@ -184,6 +184,7 @@
 							</el-tab-pane>
 							<el-tab-pane label="MAPF" name="mapf">
 								<el-button size="small" class="ctrl-full" :loading="mapfRunning" @click="runMapf">规划无冲突路径</el-button>
+								<div class="ctrl-hint">适用边界：仅同层平面 AGV 调度；多层立库跨层（提升机接力）场景需现场评估投影冲突，平面去重可能合并不同层目标</div>
 								<div v-if="mapf?.ok" class="ctrl-kv"><span>完工步数</span><b>{{ mapf.makespan }}</b></div>
 								<div v-if="mapf?.ok" class="ctrl-kv"><span>拥堵格</span><b>{{ mapf.congested_cells }}</b></div>
 								<div v-if="mapf" class="ctrl-source">来源：{{ sourceText(mapf.data_source) }}</div>

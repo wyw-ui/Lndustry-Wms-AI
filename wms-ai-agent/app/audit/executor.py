@@ -6,6 +6,8 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Mapping
 
 import httpx
@@ -40,6 +42,101 @@ def _extract(data: Any, path: str) -> Any:
         else:
             return None
     return current
+
+
+def _jsonable(value: Any) -> Any:
+    """把审计建议里的 Decimal/日期等转成 httpx.json 可序列化的结构。"""
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return value
+
+
+def _first_value(source: Any, paths: tuple[str, ...]) -> Any:
+    for path in paths:
+        value = _extract(source, path)
+        if value not in (None, "", 0, [], {}):
+            return value
+    return None
+
+
+_IDEM_BUSINESS_PATHS = (
+    "input_params.sku_code",
+    "input_params.skuCode",
+    "input_params.item_code",
+    "input_params.material_code",
+    "content.sku_code",
+    "content.item_code",
+    "input_params.device_code",
+    "input_params.deviceCode",
+    "input_params.order_no",
+    "input_params.orderNo",
+    "input_params.wave_no",
+    "input_params.waveNo",
+    "input_params.doc_no",
+)
+
+
+def _execution_idem_key(suggestion: Mapping[str, Any], suggestion_type: str) -> str:
+    """契约口径：suggestionId:executionType:业务键，总长不超过后端 128 列。"""
+    suggestion_id = suggestion.get("id") or ""
+    business_key = _first_value(suggestion, _IDEM_BUSINESS_PATHS) or ""
+    return f"{suggestion_id}:{suggestion_type}:{business_key}"[:128]
+
+
+def _execution_order_body(
+    suggestion: Mapping[str, Any], suggestion_type: str, idem_key: str
+) -> dict[str, Any]:
+    """为 wmsAiExecution.create 构造后端 DTO；未配置 body_template 时兜底。"""
+    raw_id = suggestion.get("id")
+    try:
+        suggestion_id = int(raw_id)
+    except (TypeError, ValueError):
+        suggestion_id = 0
+    warehouse_id = _first_value(
+        suggestion, ("input_params.warehouse_id", "input_params.warehouseId")
+    )
+    qty = _first_value(
+        suggestion,
+        ("content.suggested_qty", "content.qty", "input_params.qty", "input_params.quantity"),
+    )
+    payload = _first_value(suggestion, ("content", "payload")) or suggestion
+    return _jsonable(
+        {
+            "idemKey": idem_key,
+            "suggestionId": suggestion_id,
+            "suggestionType": suggestion_type,
+            "executionType": suggestion_type,
+            "warehouseId": warehouse_id,
+            "skuCode": _first_value(suggestion, _IDEM_BUSINESS_PATHS),
+            "qty": qty,
+            "payload": payload,
+            "createdBy": "AI Copilot",
+            "remark": f"AI 建议 {suggestion_type} 的执行工单（幂等键 {idem_key}）",
+        }
+    )
+
+
+def _existing_orders(payload: Any) -> list[dict[str, Any]]:
+    """兼容 Admin.NET 的 {code,result} 与直接数组两种响应。"""
+    if isinstance(payload, list):
+        return [dict(item) for item in payload if isinstance(item, Mapping)]
+    if not isinstance(payload, Mapping):
+        return []
+    result = payload.get("result", payload.get("data"))
+    if isinstance(result, list):
+        return [dict(item) for item in result if isinstance(item, Mapping)]
+    if isinstance(result, Mapping):
+        for key in ("records", "items", "list", "data"):
+            rows = result.get(key)
+            if isinstance(rows, list):
+                return [dict(item) for item in rows if isinstance(item, Mapping)]
+    return []
 
 
 class BaseExecutor:
@@ -302,6 +399,58 @@ class ApiExecutor(BaseExecutor):
         self.config = config
         self.store = store
 
+    @staticmethod
+    def _business_write_result(payload: Any) -> dict[str, Any] | None:
+        """从 execution_result / trace 里识别一次真实写库成功的结果。"""
+        if not isinstance(payload, Mapping):
+            return None
+        detail = payload.get("detail") if isinstance(payload.get("detail"), Mapping) else payload
+        if detail.get("business_write") is True:
+            return dict(payload)
+        # mark_execution 记入 approval_log 的 shape: {"from","to","result":{...}}
+        result = payload.get("result")
+        if isinstance(result, Mapping):
+            result_detail = result.get("detail")
+            if isinstance(result_detail, Mapping) and result_detail.get("business_write") is True:
+                return dict(result)
+        return None
+
+    def _already_written(self, suggestion: Mapping[str, Any]) -> dict[str, Any] | None:
+        """幂等护栏：查该建议是否已有一次 business_write 成功的执行留痕。
+
+        针对「写库成功但响应超时 → outcome=failed → 人工 retry → 重复写业务库」，
+        在真正发起写请求前拦截。判定来源二选一（任一命中即拦截）：
+          1. suggestion 自身的 execution_result（mark_execution 写入，retry 不清空）；
+          2. 审计日志里该建议的 execution_traces（含 result.detail.business_write）。
+
+        降级契约：无 store / 查询异常 / 字段缺失时不阻断执行（保持无审计存储的离线用法可用）；
+        仅当明确读到成功写库留痕时才拦截，避免误挡首次执行。
+        """
+        # 来源 1：suggestion 自带的历史执行结果（不依赖 store，最可靠）。
+        hit = self._business_write_result(suggestion.get("execution_result"))
+        if hit is not None:
+            return hit
+
+        # 来源 2：审计 trace。
+        if self.store is None:
+            return None
+        suggestion_id = suggestion.get("id")
+        if suggestion_id is None:
+            return None
+        try:
+            traces = self.store.execution_traces(int(suggestion_id))
+        except Exception:
+            return None
+        for trace in traces or []:
+            if not isinstance(trace, Mapping):
+                continue
+            hit = self._business_write_result(trace) or self._business_write_result(
+                trace.get("detail")
+            )
+            if hit is not None:
+                return hit
+        return None
+
     def execute(self, suggestion: Mapping[str, Any]) -> ExecutionOutcome:
         base_url = self.config.api_base_url
         if not base_url:
@@ -345,9 +494,22 @@ class ApiExecutor(BaseExecutor):
         template = endpoint.get("body_template")
         body = _resolve_template(template, suggestion) if template is not None else None
 
+        idem_config = self.config.api_idempotency_config(suggestion_type)
+        idem_key = ""
+        if idem_config:
+            idem_key = _execution_idem_key(suggestion, suggestion_type)
+            header_name = str(idem_config.get("header") or "Idempotency-Key")
+            # 执行工单端点未写 body_template 时由执行器按契约 DTO 兜底构造。
+            if body is None and endpoint.get("contract_ref") in (
+                idem_config.get("apply_contract_refs") or []
+            ):
+                body = _execution_order_body(suggestion, suggestion_type, idem_key)
+
         headers: dict[str, str] = {}
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        if idem_key:
+            headers[str(idem_config.get("header") or "Idempotency-Key")] = idem_key
         request_url = str(httpx.URL(url, params=params))
         common = {
             "business_write": False,
@@ -389,6 +551,90 @@ class ApiExecutor(BaseExecutor):
                     "request": printable_request,
                 },
             )
+
+        # 幂等拦截：真实写库前确认该建议没有已成功的执行留痕，防止超时 retry 重复写业务库。
+        prior_write = self._already_written(suggestion)
+        if prior_write is not None:
+            return ExecutionOutcome(
+                status="failed",
+                message="该建议已成功执行过真实写库，拒绝重复执行；请核实业务结果，勿直接重试",
+                detail={
+                    **common,
+                    "business_write": False,
+                    "idempotent_block": True,
+                    "prior_execution": {
+                        "status": prior_write.get("status"),
+                        "http_status": prior_write.get("http_status"),
+                        "body_code": prior_write.get("body_code"),
+                    },
+                    "precheck": precheck_detail,
+                },
+            )
+
+        # 后端读回：按 suggestion_id 查执行工单。命中说明上次写库已成功，本次只回放，不再写。
+        if idem_config:
+            lookup = idem_config.get("lookup")
+            if not isinstance(lookup, Mapping):
+                return ExecutionOutcome(
+                    status="failed",
+                    message="幂等配置缺少 lookup 读回端点，拒绝写业务库",
+                    detail={**common, "business_write": False, "precheck": precheck_detail},
+                )
+            lookup_path = str(lookup.get("path") or lookup.get("url") or "").strip()
+            if not lookup_path:
+                return ExecutionOutcome(
+                    status="failed",
+                    message="幂等读回端点路径为空，拒绝写业务库",
+                    detail={**common, "business_write": False, "precheck": precheck_detail},
+                )
+            lookup_url = f"{base_url}/{lookup_path.lstrip('/')}"
+            lookup_params = _resolve_template(lookup.get("query_params") or {}, suggestion)
+            if not isinstance(lookup_params, dict):
+                lookup_params = {}
+            try:
+                lookup_response = httpx.request(
+                    str(lookup.get("http_method") or "GET").upper(),
+                    lookup_url,
+                    params=lookup_params,
+                    headers=headers,
+                    timeout=self.config.api_timeout,
+                    trust_env=False,
+                )
+                lookup_response.raise_for_status()
+                existing = _existing_orders(lookup_response.json())
+            except Exception as exc:
+                return ExecutionOutcome(
+                    status="failed",
+                    message=f"幂等读回失败，已拒绝写业务库: {exc}",
+                    detail={
+                        **common,
+                        "business_write": False,
+                        "idempotency_key": idem_key,
+                        "lookup_url": str(httpx.URL(lookup_url, params=lookup_params)),
+                        "error": str(exc),
+                        "precheck": precheck_detail,
+                    },
+                )
+            if existing:
+                order = existing[0]
+                return ExecutionOutcome(
+                    status="executed",
+                    message="该建议已有执行工单，已回放原工单，未重复写业务库",
+                    detail={
+                        **common,
+                        "business_write": False,
+                        "idempotent_replay": True,
+                        "idempotency_key": idem_key,
+                        "lookup_url": str(httpx.URL(lookup_url, params=lookup_params)),
+                        "existing_order": {
+                            "id": order.get("id"),
+                            "order_no": order.get("orderNo") or order.get("order_no"),
+                            "status": order.get("status"),
+                            "suggestion_id": order.get("suggestionId") or order.get("suggestion_id"),
+                        },
+                        "precheck": precheck_detail,
+                    },
+                )
 
         snapshot_detail: dict[str, Any] = {"taken": False, "reason": "not_configured"}
         snapshot_config = self.config.api_snapshot_config(suggestion_type)

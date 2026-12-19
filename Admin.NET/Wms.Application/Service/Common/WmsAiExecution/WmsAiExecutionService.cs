@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Wms.Application;
 
@@ -12,6 +13,8 @@ namespace Wms.Application;
 ///   因此用本接口把这些确认动作统一落为真实、可追溯、幂等的执行工单。
 ///
 /// 【幂等】idem_key 唯一；重复确认返回同一张工单，且不产生新行。
+/// 【契约 1.0.6】支持 header Idempotency-Key（优先）+ body idemKey；另提供按建议ID只读查单，
+/// 供 AI 执行器在真实写库前读回，覆盖「写成功但响应超时」场景。
 /// </summary>
 [ApiDescriptionSettings(WmsConst.GroupName)]
 public class WmsAiExecutionService : IDynamicApiController, ITransient
@@ -25,9 +28,12 @@ public class WmsAiExecutionService : IDynamicApiController, ITransient
 
     [HttpPost]
     [DisplayName("创建AI建议执行工单")]
-    public async Task<WmsAiExecutionVo> CreateOrder(WmsAiExecutionCreateDto input)
+    public async Task<WmsAiExecutionVo> CreateOrder(
+        WmsAiExecutionCreateDto input,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey = null)
     {
-        var idemKey = (input.IdemKey ?? "").Trim();
+        // 标准 header 优先；body 的 IdemKey 兼容既有前端调用。
+        var idemKey = (idempotencyKey ?? input.IdemKey ?? "").Trim();
         if (idemKey.Length == 0) throw Oops.Oh("幂等键不能为空");
         if (input.SuggestionId <= 0) throw Oops.Oh("AI建议ID无效");
 
@@ -66,6 +72,26 @@ public class WmsAiExecutionService : IDynamicApiController, ITransient
             throw;
         }
         return Map(entity);
+    }
+
+    /// <summary>
+    /// 按 AI 建议ID只读查询已生成的执行工单（契约 1.0.6）。
+    /// AI 执行器真实写库前调用：命中说明上一次写已成功，本次只回放原工单，不再重复写。
+    /// </summary>
+    [HttpGet]
+    [DisplayName("按AI建议查询执行工单")]
+    public async Task<List<WmsAiExecutionVo>> BySuggestion(
+        [FromQuery] long suggestionId,
+        [FromQuery] string? executionType = null)
+    {
+        if (suggestionId <= 0) throw Oops.Oh("AI建议ID无效");
+
+        var query = _rep.AsQueryable().Where(x => x.SuggestionId == suggestionId);
+        var type = (executionType ?? "").Trim();
+        if (type.Length > 0) query = query.Where(x => x.ExecutionType == type);
+
+        var rows = await query.OrderByDescending(x => x.Id).Take(50).ToListAsync();
+        return rows.Select(Map).ToList();
     }
 
     private static string Trim(string? value, int max) =>

@@ -195,6 +195,24 @@ class ExecutionConfig:
             "where": {str(key): value for key, value in where.items()},
         }
 
+    def api_idempotency_config(self, suggestion_type: str) -> dict[str, Any]:
+        """契约 1.0.6：返回该建议类型适用的幂等配置。
+
+        仅当端点 contract_ref 命中 apply_contract_refs 时启用，避免把
+        refreshTotal 等非幂等端点误纳入读回/header 承诺。
+        """
+        api = self.raw.get("api") or {}
+        item = api.get("idempotency")
+        if not isinstance(item, dict):
+            return {}
+        refs = item.get("apply_contract_refs") or []
+        endpoint = self.api_endpoint_config(suggestion_type)
+        if not bool(item.get("enabled", False)):
+            return {}
+        if refs and endpoint.get("contract_ref") not in refs:
+            return {}
+        return dict(item)
+
     @property
     def snapshot_enabled(self) -> bool:
         ""
