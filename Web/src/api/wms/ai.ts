@@ -48,6 +48,7 @@ export interface AiChatResponse {
 	resolved_question?: string;
 	answer: string;
 	tool_calls: AiToolCall[];
+	warnings?: string[];
 	mode: string;
 	adapter?: string;
 	suggestions?: any[];

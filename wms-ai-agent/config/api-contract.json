@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.0.3",
-  "updatedAt": "2026-12-19T03:05:00Z",
+  "schemaVersion": "1.0.4",
+  "updatedAt": "2026-12-19T03:30:00Z",
   "sourceOfTruth": true,
   "description": "WMS AI 产品对外接口的唯一机器可读契约。前端生成 contract.generated.ts，后端 ExecutionConfig 解析 contract_ref。修改接口只改本文件。",
   "bases": {
@@ -48,7 +48,8 @@
           "caller": [
             "Web/src/api/wms/ai.ts",
             "3D 立体库 AI 浮窗"
-          ]
+          ],
+          "description": "；响应顶层 warnings 汇总跨工具告警供集中提示"
         },
         "forms.list": {
           "path": "/forms",
@@ -219,7 +220,7 @@
           "caller": [
             "Web/src/api/wms/ai.ts"
           ],
-          "description": "SSE 阶段进度：理解问题/查询数据/整理答案，最后返回与 /chat 相同结构"
+          "description": "SSE 阶段进度：理解问题/查询数据/整理答案，最后返回与 /chat 相同结构；响应顶层 warnings 汇总跨工具告警供集中提示"
         },
         "simulation.scenarios": {
           "path": "/simulation/scenarios",

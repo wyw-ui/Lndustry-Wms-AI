@@ -714,6 +714,7 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
         "answer": result["answer"],
         "mode": result["mode"],
         "tool_calls": result["tool_calls"],
+        "warnings": result.get("warnings", []),
         "adapter": app.state.adapter.config.name,
         "suggestions": suggestions,
     }
@@ -785,6 +786,7 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
                 "answer": result["answer"],
                 "mode": result["mode"],
                 "tool_calls": result["tool_calls"],
+                "warnings": result.get("warnings", []),
                 "adapter": app.state.adapter.config.name,
                 "suggestions": suggestions,
             }

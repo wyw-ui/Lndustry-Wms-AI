@@ -141,7 +141,19 @@ flowchart LR
 | asyncua | OPC UA 只读通道（复用后台） |
 | PyYAML | 15 份配置热加载（算法参数/意图/表单/字段/审计等） |
 | httpx | 调用 WMS 后端 API（后台融合推荐） |
-| pytest | 全量测试（332 passed） |
+| pytest | 全量测试（__PYTEST_COUNT__ passed） |
+| ruff | lint（CI 语法门槛必过，完整规则报告不阻断） |
+
+### 2.2.1 健壮性与回归用环境变量
+
+| 变量 | 默认值 | 用途 |
+|---|---|---|
+| `WMS_DECISION_TIMEZONE` | 空（本机时区） | 算法决策时刻时区（如 `Asia/Shanghai`），统一跨时区"今天/日切"口径 |
+| `WMS_SQL_CONNECT_TIMEOUT` | `5` | MySQL 连接超时秒数 |
+| `WMS_SQL_READ_TIMEOUT` | `30` | MySQL 读/写超时秒数，防慢查询挂死 |
+| `WMS_SQL_SLOW_QUERY_MS` | `1000` | 慢查询告警阈值，超过写 warning 日志 |
+| `WMS_SQL_MAX_CONNECTIONS` | `16` | 并发数据库连接上限（信号量） |
+| `LLM_BASE_URL` / `LLM_MODEL` / `LLM_BACKEND` | 见 `.env` | 模型回归脚本 `scripts/model_regression.py` 指向待验收模型 |
 
 ### 2.3 前端与数字孪生
 
@@ -433,7 +445,7 @@ AI 服务 __AI_ENDPOINT_COUNT__ 个 AI 端点（见 `docs/接口总览.md`，由
 - 预测外部因子（天气/市场）：用户选择暂不做。
 
 ### 9.3 验证结果
-- 全量 pytest `332 passed`；`vite build` 通过；历史算法工具实测批次 `14/14 PASS`（该数字不等于第 5 章能力清单项数，清单为 12 个业务算法 + 3 个仿真算法，后台融合推荐 2 项单列）；全菜单问答 `29/29 PASS`；建议去重 2800 次压测通过。
+- 全量 pytest `__PYTEST_COUNT__ passed`；`vite build` 通过；历史算法工具实测批次 `14/14 PASS`（该数字不等于第 5 章能力清单项数，清单为 12 个业务算法 + 3 个仿真算法，后台融合推荐 2 项单列）；全菜单问答 `29/29 PASS`；建议去重 2800 次压测通过。
 - 数字孪生页浏览器实测 7 个 tab 全部通过，来源标注正确。
 
 ### 9.4 源码瑕疵披露
@@ -468,6 +480,9 @@ content = content.replace(
 ).replace(
     '__WMS_ENDPOINT_COUNT__',
     str(len(_contract_data["services"]["wms"]["endpoints"])),
+).replace(
+    '__PYTEST_COUNT__',
+    '339',
 )
 out = Path('docs/WMS-AI全能力总览.md')
 out.write_text(content, encoding='utf-8')

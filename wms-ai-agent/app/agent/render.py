@@ -796,6 +796,52 @@ def customer_view_value(value: Any) -> Any:
     return value
 
 
+def collect_warnings(executed: list[dict[str, Any]]) -> list[str]:
+    """跨工具统一收集告警，供 UI 集中展示。
+
+    各算法散布在 warnings / data_warning / issues 等字段中，字段形状不一
+    （字符串、字符串数组、OCR issues 字典数组）。这里做递归扫描 + 去重 +
+    保持出现顺序，不修改任何工具原始返回；无告警时返回空列表。
+    """
+    found: list[str] = []
+
+    def add(value: Any) -> None:
+        if isinstance(value, str):
+            text = value.strip()
+            if text and text not in found:
+                found.append(text)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                add(item)
+        elif isinstance(value, dict):
+            # OCR issues: {"level": "warning", "reason": "..."}
+            level = str(value.get("level", "")).lower()
+            reason = value.get("reason") or value.get("message") or value.get("text")
+            if level == "warning" and reason:
+                add(reason)
+
+    warning_keys = {"warnings", "data_warning", "warning", "warnings_display"}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in warning_keys:
+                    add(value)
+                # issues 只在 OCR/核对结果里收集 warning 级条目，避免把 blocking 当提示。
+                elif key == "issues" and isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, dict) and str(item.get("level", "")).lower() == "warning":
+                            add(item.get("reason"))
+                else:
+                    walk(value)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                walk(item)
+
+    walk(executed)
+    return found
+
+
 def customer_view_executed(executed: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Build the LLM customer view; technical fields and tool identity are removed."""
     views: list[dict[str, Any]] = []

@@ -17,6 +17,7 @@ from ..tools.registry import ToolRegistry
 from .intent_router import resolve_intent
 from .ollama_client import OllamaClient, message_content
 from .render import (
+    collect_warnings,
     customer_view_executed,
     render_customer_fallback,
     has_hallucinated_number,
@@ -76,6 +77,17 @@ SYSTEM_PROMPT = (
 _INTENT_HINT = _intent_examples_hint()
 if _INTENT_HINT:
     SYSTEM_PROMPT += "\n典型问法映射（内部参考，不要向用户复述）：\n" + _INTENT_HINT
+
+
+def _answer_result(answer: str, executed: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    """统一结果出口：附带跨工具告警，供 UI 集中提示（不改动既有字段）。"""
+    return {
+        "answer": answer,
+        "tool_calls": executed,
+        "mode": "native",
+        "warnings": collect_warnings(executed),
+        **extra,
+    }
 
 
 EXTRACT_PROMPT = (
@@ -519,12 +531,9 @@ class Orchestrator:
 
         deterministic = render_query_answer(executed)
         if deterministic is not None:
-
-            return {
-                "answer": _sanitize_public_answer(humanize_datetime(deterministic)),
-                "tool_calls": executed,
-                "mode": "native",
-            }
+            return _answer_result(
+                _sanitize_public_answer(humanize_datetime(deterministic)), executed
+            )
 
         emit("summarize", "正在整理成客户能看懂的答案…")
         follow_up = await self.client.chat(
@@ -547,4 +556,4 @@ class Orchestrator:
 
         answer = humanize_datetime(answer)
         answer = _sanitize_public_answer(answer)
-        return {"answer": answer, "tool_calls": executed, "mode": "native"}
+        return _answer_result(answer, executed)

@@ -4,6 +4,8 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
+import time
 from contextvars import ContextVar
 from datetime import datetime
 from decimal import Decimal
@@ -41,6 +43,25 @@ query_scope_var: ContextVar[dict[str, Any]] = ContextVar("wms_query_scope", defa
 _TOKEN_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\}")
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _MAX_DEPTH = 6
+
+# 数据库健壮性：连接/读超时防止慢查询挂死事件循环；慢查询写日志便于现场告警采集。
+_SQL_CONNECT_TIMEOUT = max(1, int(os.environ.get("WMS_SQL_CONNECT_TIMEOUT", "5")))
+_SQL_READ_TIMEOUT = max(1, int(os.environ.get("WMS_SQL_READ_TIMEOUT", "30")))
+_SQL_SLOW_MS = max(0, int(os.environ.get("WMS_SQL_SLOW_QUERY_MS", "1000")))
+# 并发连接上限：每查询新建连接的模式下限制同时打开的 MySQL 连接数，防止突发请求打爆数据库连接数。
+_SQL_MAX_CONNECTIONS = max(1, int(os.environ.get("WMS_SQL_MAX_CONNECTIONS", "16")))
+_connection_semaphore = threading.BoundedSemaphore(_SQL_MAX_CONNECTIONS)
+
+
+def _connection_kwargs(base: Mapping[str, Any]) -> dict[str, Any]:
+    """复制连接参数并注入超时；调用方显式给出的超时值优先。"""
+    kwargs = dict(base)
+    kwargs.setdefault("charset", "utf8mb4")
+    kwargs.setdefault("cursorclass", DictCursor)
+    kwargs.setdefault("connect_timeout", _SQL_CONNECT_TIMEOUT)
+    kwargs.setdefault("read_timeout", _SQL_READ_TIMEOUT)
+    kwargs.setdefault("write_timeout", _SQL_READ_TIMEOUT)
+    return kwargs
 
 
 def _ident(name: str) -> str:
@@ -244,21 +265,32 @@ class SqlAdapter(WmsAdapter):
     
     def _fetchall(self, query_name: str, filters: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
         sql, params = self.build_sql(query_name, filters)
-        kwargs = dict(self.connection_kwargs)
-        kwargs.setdefault("charset", "utf8mb4")
-        kwargs.setdefault("cursorclass", DictCursor)
-        try:
-            connection = pymysql.connect(**kwargs)
-        except Exception as exc:  
-            raise AdapterError(f"连接数据源失败: {exc}") from exc
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(sql, params)
-                return list(cursor.fetchall())
-        except Exception as exc:
-            raise AdapterError(f"查询 {query_name} 执行失败: {exc}") from exc
-        finally:
-            connection.close()
+        kwargs = _connection_kwargs(self.connection_kwargs)
+        with _connection_semaphore:
+            try:
+                connection = pymysql.connect(**kwargs)
+            except Exception as exc:
+                raise AdapterError(f"连接数据源失败: {exc}") from exc
+            try:
+                with connection.cursor() as cursor:
+                    started = time.perf_counter()
+                    try:
+                        cursor.execute(sql, params)
+                        rows = list(cursor.fetchall())
+                    finally:
+                        elapsed_ms = (time.perf_counter() - started) * 1000
+                        if elapsed_ms >= _SQL_SLOW_MS:
+                            logger.warning(
+                                "慢查询告警: 查询=%s 耗时=%.0fms 阈值=%dms 参数个数=%d",
+                                query_name, elapsed_ms, _SQL_SLOW_MS, len(params),
+                            )
+                    return rows
+            except AdapterError:
+                raise
+            except Exception as exc:
+                raise AdapterError(f"查询 {query_name} 执行失败: {exc}") from exc
+            finally:
+                connection.close()
 
     
     def query_inventory(
@@ -703,8 +735,7 @@ class SqlAdapter(WmsAdapter):
         return list(result.values())
 
     def health_check(self) -> bool:
-        kwargs = dict(self.connection_kwargs)
-        kwargs.setdefault("charset", "utf8mb4")
+        kwargs = _connection_kwargs(self.connection_kwargs)
         connection = pymysql.connect(**kwargs)
         try:
             with connection.cursor() as cursor:

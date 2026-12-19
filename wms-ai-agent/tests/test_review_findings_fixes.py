@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from app.audit.state import (
     transition,
 )
 from app.algorithms.params import section
+from app.config import load_adapter
 from app.analytics.roi import compute_roi
 from app.algorithms.intelligence import (
     detect_anomalies,
@@ -706,3 +708,95 @@ def test_opcua_endpoint_string_no_longer_marks_simulation(monkeypatch):
     wms_token_var.set("")
     # 端点含 simulation 字样但后台未显式声明 → 不再误判为仿真。
     assert OpcUaSignalAdapter().read_status()["source"] == "real"
+
+
+def test_collect_warnings_gathers_shapes_and_dedupes():
+    """统一告警管道：字符串/数组/data_warning/OCR issues 都能收集，且去重保序。"""
+    from app.agent.render import collect_warnings
+
+    executed = [
+        {
+            "name": "forecast",
+            "result": {
+                "ok": True,
+                "data": {
+                    "warnings": ["样本不足", "有未来日期被过滤"],
+                    "data_warning": "缺重量字段",
+                },
+            },
+        },
+        {
+            "name": "reconcile",
+            "result": {
+                "ok": True,
+                "data": {
+                    "issues": [
+                        {"level": "warning", "reason": "字段缺失需复核"},
+                        {"level": "blocking", "reason": "不应被当作提示"},
+                    ]
+                },
+            },
+        },
+        {
+            "name": "wave",
+            "result": {"ok": True, "data": {"warnings": ["样本不足"]}},
+        },
+    ]
+    warnings = collect_warnings(executed)
+    assert warnings == ["样本不足", "有未来日期被过滤", "缺重量字段", "字段缺失需复核"]
+    assert "不应被当作提示" not in warnings
+
+
+def test_collect_warnings_empty_when_none():
+    from app.agent.render import collect_warnings
+
+    assert collect_warnings([]) == []
+    assert collect_warnings([{"result": {"ok": True, "data": {}}}]) == []
+
+
+def test_sql_connection_kwargs_inject_timeouts(monkeypatch):
+    """SQL 健壮性：每次连接都带连接/读/写超时，且调用方显式值优先。"""
+    from app.adapters import sql_adapter
+
+    captured: dict[str, Any] = {}
+
+    class FakeCursor:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, sql, params): captured["executed"] = True
+        def fetchall(self): return []
+
+    class FakeConn:
+        def cursor(self): return FakeCursor()
+        def close(self): captured["closed"] = True
+
+    monkeypatch.setattr(sql_adapter.pymysql, "connect", lambda **kw: (captured.update(kw), FakeConn())[1])
+    adapter = sql_adapter.SqlAdapter(load_adapter(), connection_kwargs={"host": "x", "read_timeout": 99})
+    adapter._fetchall("query_inventory", {})
+    assert captured["connect_timeout"] >= 1
+    assert captured["read_timeout"] == 99  # 显式值优先
+    assert captured["write_timeout"] >= 1
+    assert captured["executed"] is True and captured["closed"] is True
+
+
+def test_sql_slow_query_emits_warning(monkeypatch, caplog):
+    """慢查询超过阈值时写 warning 日志，供现场告警采集。"""
+    import logging
+    from app.adapters import sql_adapter
+
+    class FakeCursor:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, sql, params): time.sleep(0.01)
+        def fetchall(self): return []
+
+    class FakeConn:
+        def cursor(self): return FakeCursor()
+        def close(self): pass
+
+    monkeypatch.setattr(sql_adapter.pymysql, "connect", lambda **kw: FakeConn())
+    monkeypatch.setattr(sql_adapter, "_SQL_SLOW_MS", 1)
+    adapter = sql_adapter.SqlAdapter(load_adapter(), connection_kwargs={"host": "x"})
+    with caplog.at_level(logging.WARNING, logger="app.adapters.sql_adapter"):
+        adapter._fetchall("query_inventory", {})
+    assert any("慢查询告警" in rec.message for rec in caplog.records)

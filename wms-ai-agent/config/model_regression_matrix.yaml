@@ -1,0 +1,53 @@
+# 模型升级回归矩阵：换模型/换版本后必跑的定锚问法。
+#
+# 两类校验：
+# 1) 确定性回归（纯本地，无模型）：tests/test_model_regression_matrix.py
+#    校验每条问法在护栏/关键词层面仍映射到预期工具，防配置漂移。
+# 2) 真实模型回归（可选，需真实 LLM）：scripts/model_regression.py
+#    把同一批问法发给 LLM_BASE_URL 指向的模型，统计工具选择命中率。
+#    用法：LLM_BASE_URL=http://192.168.3.23:11435 python scripts/model_regression.py
+#
+# 维护原则：每次发现模型答错一类问题，就在这里补一条，防止升级后回归。
+settings:
+  # 真实模型回归的最低命中率（低于此值视为新模型不可用）。
+  min_tool_hit_rate: 0.85
+  # 单次请求超时秒数。
+  request_timeout_seconds: 120
+
+cases:
+  - question: "查一下物料 SKU-A1 的库存"
+    expected_tool: query_inventory
+    category: 查询
+  - question: "仓库里现在还有多少货"
+    expected_tool: inventory_summary
+    category: 查询
+  - question: "昨天入库哪些物料"
+    expected_tool: stock_movements
+    category: 查询
+  - question: "物料档案都有哪些"
+    expected_tool: list_records
+    category: 全菜单
+  - question: "仓库配置了什么"
+    expected_tool: list_records
+    category: 全菜单
+  - question: "波次配置有哪些"
+    expected_tool: list_records
+    category: 全菜单
+  - question: "每个物料各有多少库存"
+    expected_tool: query_inventory
+    category: 查询
+  - question: "物料 SKU-A1 应该放在哪个库位"
+    expected_tool: suggest_locations
+    category: 算法
+  - question: "生成波次建议"
+    expected_tool: suggest_waves
+    category: 算法
+  - question: "预测 SKU-A1 未来7天需求"
+    expected_tool: forecast_demand
+    category: 算法
+  - question: "哪些物料快要缺货了"
+    expected_tool: predict_stockout
+    category: 算法
+  - question: "给我拣货路径建议"
+    expected_tool: suggest_pick_path
+    category: 算法

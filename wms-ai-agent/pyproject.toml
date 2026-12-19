@@ -29,3 +29,19 @@ include = ["app*"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = ["scripts/docgen/code_snippets.json"]
+
+[tool.ruff.lint]
+# 保守规则集：只抓确定性问题（语法/未使用导入/可变默认/异常处理），
+# 不强制重构既有代码风格，避免为过 lint 引入行为变更。
+select = ["E4", "E7", "E9", "F", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# 测试里允许断言布尔字面量、允许未使用导入（部分用于类型提示/条件跳过）。
+"tests/*" = ["F401", "E712"]
+# 文档生成脚本用 json.dumps 打印，B 规则对其无意义。
+"scripts/docgen/*" = ["B"]

@@ -65,6 +65,10 @@
 								<div v-if="m.table.footer" class="copilot__answer-footer">{{ m.table.footer }}</div>
 							</template>
 							<div v-else class="copilot__text" :class="{ 'is-error': m.error }">{{ humanizeAnswer(m.text, m.toolCalls) }}</div>
+							<div v-if="m.warnings && m.warnings.length && !m.pending" class="copilot__warnings">
+								<div class="copilot__warnings-title">数据提示</div>
+								<div v-for="(w, wi) in m.warnings" :key="wi" class="copilot__warning-item">⚠ {{ w }}</div>
+							</div>
 							<div v-if="m.pending" class="copilot__thinking"><i></i><i></i><i></i> {{ m.stageText || '正在理解您的问题…' }}</div>
 							<div v-if="m.toolCalls.length && !m.pending && !m.error" class="copilot__tools-min">
 								<i></i>已核对 {{ m.toolCalls.length }} 项真实数据
@@ -726,6 +730,7 @@ type ChatMessage = {
 	toolCalls: AiToolCall[];
 	table?: AnswerTable | null;
 	mode?: string;
+	warnings?: string[];
 	time: string;
 	pending?: boolean;
 	stageText?: string;
@@ -2293,6 +2298,9 @@ async function sendMessage(preset?: string) {
 			: [];
 		aiMsg.table = buildAnswerTable(aiMsg.text, aiMsg.toolCalls);
 		aiMsg.mode = data?.mode;
+		aiMsg.warnings = Array.isArray(data?.warnings)
+			? data.warnings.map((w: any) => String(w)).filter((w: string) => w.trim())
+			: [];
 		aiMsg.pending = false;
 		if (aiMsg.toolCalls.length) void loadSuggestions(true);
 	} catch (e: any) {
@@ -5881,6 +5889,24 @@ onBeforeUnmount(() => {
 	color: #f5c26b;
 	font-size: 10px;
 	line-height: 1.6;
+}
+.copilot__warnings {
+	margin-top: 8px;
+	padding: 7px 10px;
+	border-radius: 7px;
+	background: rgba(245, 173, 24, 0.07);
+	border: 1px solid rgba(245, 173, 24, 0.22);
+	color: #f5c26b;
+	font-size: 11px;
+	line-height: 1.7;
+}
+.copilot__warnings-title {
+	font-weight: 600;
+	margin-bottom: 3px;
+	letter-spacing: 0.5px;
+}
+.copilot__warning-item {
+	padding-left: 2px;
 }
 .copilot__raw-toggle {
 	margin: 6px 0 2px;

@@ -1,7 +1,7 @@
 // ============================================================================
 // 本文件由 wms-ai-agent/scripts/generate_contract_clients.py 自动生成，请勿手改。
 // 唯一真源：wms-ai-agent/config/api-contract.json
-// 契约版本：1.0.3 / 更新于 2026-12-19T03:05:00Z
+// 契约版本：1.0.4 / 更新于 2026-12-19T03:30:00Z
 // 改接口只改 api-contract.json，然后执行 pnpm run sync-api-contract。
 // ============================================================================
 
@@ -360,7 +360,7 @@ export const WMS_CRUD_GROUPS = {
   "wmsZone": { page: WMS_ENDPOINTS["wmsZone.page"], detail: WMS_ENDPOINTS["wmsZone.detail"], list: WMS_ENDPOINTS["wmsZone.list"], add: WMS_ENDPOINTS["wmsZone.add"], update: WMS_ENDPOINTS["wmsZone.update"], delete: WMS_ENDPOINTS["wmsZone.delete"] } as const,
 } as const;
 
-export const API_CONTRACT_VERSION = "1.0.3";
+export const API_CONTRACT_VERSION = "1.0.4";
 
 /** 把 /suggestions/{suggestion_id} 这类路径模板替换为真实值 */
 export function bindPath(
