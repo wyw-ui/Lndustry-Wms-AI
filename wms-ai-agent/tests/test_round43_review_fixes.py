@@ -104,7 +104,9 @@ def test_q1_n1_frontend_gate_scope_and_ci_semantics():
     assert "--base" in gate and "gitBaseChangedFiles" in gate
     assert "gitTrackedChangedFiles" in gate and "untracked-files=all" not in gate
     assert "ESLINT_DEBT_DUE" in gate and "ESLINT=SKIPPED" in gate and "lint_clean=" in gate
-    assert "eslintCurrent" in gate and "eslintBaseline" in gate and "--stdin-filename" in gate
+    # 第 62 轮：基线 ESLint 由逐文件 CLI --stdin 改为单进程 Node API lintText（规则等价、大提交不线性放大）
+    assert "eslintCurrent" in gate and "eslintBaseline" in gate
+    assert "engine.lintText(old, { filePath: path.resolve(WEB_ROOT, rel) })" in gate
     assert "--base" in workflow and "fetch-depth: 0" in workflow
     assert pkg["devDependencies"]["typescript"].startswith("~6."), "TS 6 应锁定以恢复 typescript-eslint"
 
