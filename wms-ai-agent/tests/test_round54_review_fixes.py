@@ -223,7 +223,7 @@ def test_s36_deployment_freshness_detects_stale_package():
     assert result["checked_files"] >= 20
     assert result["matching_files"] + len(result["missing_in_package"]) + len(result["stale_files"]) == result["checked_files"]
     assert result["ok"] == result["package_contains_current_code"]
-    # 第 60 轮：当前最新包已重打包并 25/25 PASS；本测试改为验证「陈旧包可检出」而非硬编码「永远过期」
+    # 第 60/63 轮：当前最新包已重打包并全量关键文件 PASS；本测试改为验证「陈旧包可检出」而非硬编码「永远过期」
     if result["ok"]:
         assert result["matching_files"] == result["checked_files"]
         assert result["next_action"] == "deploy_package_is_current"

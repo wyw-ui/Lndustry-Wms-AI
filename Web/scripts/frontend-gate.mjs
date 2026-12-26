@@ -391,6 +391,14 @@ try {
   exitCode = 1;
   console.error(`[frontend-gate] FAIL_CLOSED: ${err.message}`);
 } finally {
-  cleanup();
+  try {
+    cleanup();
+  } catch (err) {
+    exitCode = 1;
+    console.error(`[frontend-gate] FAIL_CLOSED_CLEANUP: ${err?.message || err}`);
+  }
 }
-})().finally(() => process.exit(exitCode));
+})().catch((err) => {
+  exitCode = 1;
+  console.error(`[frontend-gate] FAIL_CLOSED_UNHANDLED: ${err?.message || err}`);
+}).finally(() => process.exit(exitCode));

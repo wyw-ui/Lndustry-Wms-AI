@@ -1898,7 +1898,6 @@ async def simulation_scenarios() -> dict[str, Any]:
     }
 
 
-@app.post("/simulation/run")
 def _simulation_extra_kwargs(scenario: Any) -> dict[str, Any]:
     """P2-3/P2-4：站台容量与到达时间参数透传（缺省保持基线）。"""
     return {
@@ -1909,6 +1908,7 @@ def _simulation_extra_kwargs(scenario: Any) -> dict[str, Any]:
     }
 
 
+@app.post("/simulation/run")
 async def simulation_run(payload: SimulationRunRequest, http_request: Request) -> dict[str, Any]:
     adapter = getattr(http_request.app.state, "adapter", None)
     if adapter is None:

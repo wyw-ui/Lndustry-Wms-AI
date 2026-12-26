@@ -32,18 +32,27 @@ def _live_snippets() -> dict[str, dict[str, dict]]:
         os.chdir(prev)
 
 
-def test_m2_freshness_pass_and_release_gate_live_state():
-    """第 1 项：M-2 一键包实测 PASS，release-gate 机器状态与 G-1~G-5 阻断可见。"""
+def test_m2_freshness_and_release_gate_live_state():
+    """第 1 项：M-2 关键清单覆盖核心入口；未重打包时阻断可见，release-gate 默认禁发。"""
     from app.release_gate import load_release_gate
-    from scripts.check_deployment_freshness import check
+    from scripts.check_deployment_freshness import CRITICAL_RELATIVE_PATHS, check
 
     fresh = check()
-    assert fresh["ok"] is True and fresh["package_contains_current_code"] is True
-    assert fresh["checked_files"] == 25 and fresh["matching_files"] == 25
-    assert not fresh["missing_in_package"] and not fresh["stale_files"]
+    assert fresh["package_exists"] is True
+    assert len(CRITICAL_RELATIVE_PATHS) >= 40
+    assert "wms-ai-agent/app/main.py" in CRITICAL_RELATIVE_PATHS
+    assert fresh["checked_files"] == len(CRITICAL_RELATIVE_PATHS)
+    assert fresh["matching_files"] + len(fresh["missing_in_package"]) + len(fresh["stale_files"]) == fresh["checked_files"]
+    if fresh["ok"]:
+        assert fresh["matching_files"] == fresh["checked_files"]
+        assert not fresh["missing_in_package"] and not fresh["stale_files"]
+    else:
+        changed = {x["path"] for x in fresh["stale_files"] + fresh["missing_in_package"]}
+        assert "wms-ai-agent/app/main.py" in changed
+        assert fresh["next_action"] == "rebuild_release_package_before_deployment_or_sync_files_after_deploy"
     state = load_release_gate()
     assert state["release_allowed"] is False
-    assert state["machine_blocker_ids"] == []
+    assert ("M-2" in state["machine_blocker_ids"]) == (not fresh["ok"])
     assert state["blockers"] == ["G-1", "G-2", "G-3", "G-4", "G-5"]
     assert state["auth_scope"]["auth_mode"] == "single_service_account"
 

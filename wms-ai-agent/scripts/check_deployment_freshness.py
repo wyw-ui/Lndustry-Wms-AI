@@ -27,13 +27,27 @@ RELEASE_DIR = REPO / "release"
 ZIP_PREFIX = "WMS-AI-AllInOne/"
 
 # 部署后影响运行/契约/门禁的关键文件（相对仓库根；均为 ASCII 路径，规避旧包中文名编码差异）
+# OCR 审查修复：原 25 项漏掉 FastAPI 入口 app/main.py、执行器、状态机、算法/仿真核心与
+# 单账号/执行配置，导致一键包核心入口过期仍会返回 M-2=PASSED；现纳入全部核心运行时文件。
 CRITICAL_RELATIVE_PATHS = [
+    "wms-ai-agent/app/main.py",
+    "wms-ai-agent/app/audit/executor.py",
+    "wms-ai-agent/app/audit/state.py",
+    "wms-ai-agent/app/algorithms/intelligence.py",
+    "wms-ai-agent/app/algorithms/params.py",
+    "wms-ai-agent/app/algorithms/wave.py",
+    "wms-ai-agent/app/simulation/engine.py",
+    "wms-ai-agent/app/simulation/mapf.py",
+    "wms-ai-agent/app/twin/adapters.py",
+    "wms-ai-agent/app/forecast/ml_forecast.py",
     "wms-ai-agent/app/analytics/closure_feedback.py",
     "wms-ai-agent/app/analytics/objective.py",
     "wms-ai-agent/app/analytics/significance.py",
     "wms-ai-agent/app/tools/algorithm_tools.py",
     "wms-ai-agent/app/security.py",
     "wms-ai-agent/app/release_gate.py",
+    "wms-ai-agent/config/auth_scope.yaml",
+    "wms-ai-agent/config/execution.yaml",
     "wms-ai-agent/config/closure_feedback_schema.yaml",
     "wms-ai-agent/config/closure_feedback_contract_lock.json",
     "wms-ai-agent/config/agent_quality_eval.yaml",
@@ -44,15 +58,20 @@ CRITICAL_RELATIVE_PATHS = [
     "wms-ai-agent/scripts/agent_quality_eval.py",
     "wms-ai-agent/scripts/check_algorithm_contract.py",
     "wms-ai-agent/scripts/check_startup_configs.py",
+    "wms-ai-agent/scripts/check_deployment_freshness.py",
+    "wms-ai-agent/scripts/check_executor_endpoints.py",
     "wms-ai-agent/docs/Agent质量评估报告.md",
     "wms-ai-agent/docs/现场验收checklist.md",
     "wms-ai-agent/docs/前端技术债清单.md",
     "wms-ai-agent/docs/WMS-AI全能力总览.md",
+    "wms-ai-agent/docs/审查意见逐条核对结论.md",
     "Web/src/utils/decisionGuard.ts",
     "Web/scripts/frontend-gate-lib.mjs",
     "Web/scripts/frontend-gate.mjs",
     "Web/scripts/frontend-gate-selfcheck.mjs",
+    "Web/scripts/check_frontend_debt_zero.mjs",
     "Web/scripts/smoke-decision-guard.mjs",
+    "Web/scripts/smoke-blocking-excluded.mjs",
 ]
 
 

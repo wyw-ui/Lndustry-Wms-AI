@@ -121,8 +121,7 @@ export function deriveDecisionGuard(toolCalls: AiToolCallLike[] | null | undefin
 		}
 		// P1-G：suggest_reslot 0 建议 + input_quality_confidence=1.00 强提示
 		if (tool === 'suggest_reslot') {
-			const dq = (data && typeof data === 'object' ? (data as Record<string, any>).data_quality : null)
-				|| (typeof data === 'object' && data !== null && 'data_quality' in data ? (data as any).data_quality : null);
+			const dq = data && typeof data === 'object' ? (data as Record<string, any>).data_quality : null;
 			if (dq && typeof dq === 'object') {
 				const warning = dq.interpretation_warning
 					|| 'input_quality_confidence 是输入数据质量经验分档，不是推荐正确率或统计置信度；0 建议 + 1.00 仅表示输入数据完整但样本不足/无满足规则的建议，须现场逐条验收。';
