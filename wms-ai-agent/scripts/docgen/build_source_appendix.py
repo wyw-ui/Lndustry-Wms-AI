@@ -11,8 +11,10 @@ OUTPUT = ROOT / "docs" / "核心算法完整源码.md"
 SPEC: dict[str, list[str]] = {
     "app/algorithms/wave.py": [
         "_distance", "_order_distance", "_capacity_ok", "_similarity",
+        "_self_over_capacity_reason", "self_over_capacity_order_ids",
         "_greedy_batches", "_savings_batches", "_seed_batches", "suggest_waves",
     ],
+    "app/analytics/objective.py": ["wave_objective"],
     "app/algorithms/slotting.py": ["_sku_volume", "_risk_penalty", "suggest_locations"],
     "app/algorithms/reslot.py": ["_distance", "suggest_reslot"],
     "app/algorithms/intelligence.py": [
@@ -33,6 +35,7 @@ SPEC: dict[str, list[str]] = {
 
 TITLES = {
     "app/algorithms/wave.py": "波次组合算法",
+    "app/analytics/objective.py": "波次收益函数（漏单口径与权重）",
     "app/algorithms/slotting.py": "库位分配算法",
     "app/algorithms/reslot.py": "货位重排算法",
     "app/algorithms/intelligence.py": "预测/风险/路径算法",

@@ -8,7 +8,7 @@
 import VueJsonPretty from 'vue-json-pretty';
 import 'vue-json-pretty/lib/styles.css';
 
-var props = defineProps({
+var _props = defineProps({
 	graphData: Object,
 });
 </script>

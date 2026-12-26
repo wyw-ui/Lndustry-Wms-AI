@@ -6,7 +6,6 @@ import pinia from '/@/stores/index';
 import { storeToRefs } from 'pinia';
 import { useThemeConfig } from '/@/stores/themeConfig';
 //import { i18n } from '/@/i18n/index';
-import { Local } from '/@/utils/storage';
 import { verifyUrl } from '/@/utils/toolsValidate';
 
 // 引入组件
@@ -33,7 +32,7 @@ export function useTitle() {
 	const stores = useThemeConfig(pinia);
 	const { themeConfig } = storeToRefs(stores);
 	nextTick(() => {
-		let webTitle = '';
+		let webTitle: string;
 		let globalTitle: string = themeConfig.value.globalTitle;
 		const { path, meta } = router.currentRoute.value;
 		if (path === '/login') {
@@ -41,7 +40,7 @@ export function useTitle() {
 		} else {
 			webTitle = setTagsViewNameI18n(router.currentRoute.value);
 		}
-		document.title = `${webTitle} - ${globalTitle}` || globalTitle;
+		document.title = webTitle ? `${webTitle} - ${globalTitle}` : globalTitle;
 	});
 }
 
@@ -51,10 +50,10 @@ export function useTitle() {
  * @returns 返回当前 tagsViewName 名称
  */
 export function setTagsViewNameI18n(item: any) {
-	let tagsViewName: string = '';
+	let tagsViewName: string;
 	const { query, params, meta } = item;
 	// 修复tagsViewName匹配到其他含下列单词的路由
-	const pattern = /^\{("(zh-cn|en|zh-tw)":"[^,]+",?){1,3}}$/;
+	const _pattern = /^\{("(zh-cn|en|zh-tw)":"[^,]+",?){1,3}}$/;
 	if (query?.tagsViewName || params?.tagsViewName) {
 		tagsViewName = query?.tagsViewName || params?.tagsViewName;
 	} else {
@@ -107,7 +106,7 @@ export function deepClone(obj: EmptyObjectType) {
 	let newObj: EmptyObjectType;
 	try {
 		newObj = obj.push ? [] : {};
-	} catch (error) {
+	} catch (_error) {
 		newObj = {};
 	}
 	for (let attr in obj) {

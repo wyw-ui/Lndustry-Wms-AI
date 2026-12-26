@@ -14,6 +14,13 @@ from app.audit.store import AuditStore
 from app.config import BASE_DIR, load_dotenv
 
 
+class NoTraceStore:
+    """api 模式执行测试必须提供可用审计存储，否则幂等护栏 fail-closed。"""
+
+    def execution_traces(self, suggestion_id):
+        return []
+
+
 @pytest.fixture
 def audit_db():
     load_dotenv()
@@ -37,13 +44,11 @@ def audit_db():
                 cursor.execute(
                     f"DELETE FROM `{schema.table('approval_log')}` "
                     f"WHERE `{schema.column('approval_log', 'suggestion_id')}` = %s",
-                    (suggestion_id,),
-                )
+                    (suggestion_id,))
                 cursor.execute(
                     f"DELETE FROM `{schema.table('suggestion')}` "
                     f"WHERE `{schema.column('suggestion', 'id')}` = %s",
-                    (suggestion_id,),
-                )
+                    (suggestion_id,))
     finally:
         connection.close()
 
@@ -89,7 +94,7 @@ def test_create_approve_execute_log_full_chain(audit_db):
     config = load_execution_config()
     assert config.mode == "audit_only"
     executor = AuditOnlyExecutor(config)
-    outcome = executor.execute(approved)
+    outcome = executor.execute(approved, override_token="test-approver-token")
     assert outcome.status == "executed"
     assert outcome.detail["business_write"] is False
 
@@ -128,8 +133,7 @@ def test_mark_execution_requires_approved(audit_db):
 
 def test_audit_only_executor_returns_executed_without_business_write():
     outcome = AuditOnlyExecutor(load_execution_config()).execute(
-        {"id": 1, "suggestion_type": "suggest_waves"}
-    )
+        {"id": 1, "suggestion_type": "suggest_waves"}, override_token="test-approver-token")
     assert outcome.status == "executed"
     assert outcome.detail["business_write"] is False
 
@@ -141,9 +145,8 @@ def test_api_executor_reports_failure_when_unreachable(monkeypatch):
         raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr("app.audit.executor.httpx.request", fail)
-    outcome = ApiExecutor(config).execute(
-        {"id": 2, "suggestion_type": "suggest_replenishment", "content": {}}
-    )
+    outcome = ApiExecutor(config, NoTraceStore()).execute(
+        {"id": 2, "suggestion_type": "suggest_replenishment", "content": {}}, override_token="test-approver-token")
     assert outcome.status == "failed"
     assert "connection refused" in outcome.message
     assert outcome.detail["business_write"] is False
@@ -152,7 +155,6 @@ def test_api_executor_reports_failure_when_unreachable(monkeypatch):
 def test_sql_executor_refuses_unmapped_type():
     config = load_execution_config("sql")
     outcome = SqlExecutor(config).execute(
-        {"id": 3, "suggestion_type": "unit_test_suggestion", "content": {}}
-    )
+        {"id": 3, "suggestion_type": "unit_test_suggestion", "content": {}}, override_token="test-approver-token")
     assert outcome.status == "failed"
     assert "禁止写业务库" in outcome.message

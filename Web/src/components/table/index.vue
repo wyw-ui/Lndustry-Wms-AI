@@ -461,7 +461,7 @@ const getTableData = () => {
 const setTableData = (data: Array<EmptyObjectType>, add: boolean = false) => {
 	if (add) {
 		// 追加, 去重
-		var repeat = false;
+		var repeat: boolean;
 		for (let newItem of data) {
 			repeat = false;
 			for (let item of state.data) {

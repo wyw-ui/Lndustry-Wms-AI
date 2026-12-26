@@ -51,3 +51,27 @@ cases:
   - question: "给我拣货路径建议"
     expected_tool: suggest_pick_path
     category: 算法
+  - question: "设备多久没保养了，哪些该保养"
+    expected_tool: predict_maintenance
+    category: 算法
+  - question: "分析一下异常任务"
+    expected_tool: detect_anomalies
+    category: 算法
+  - question: "预测未来7天需要多少工时"
+    expected_tool: forecast_labor
+    category: 算法
+  - question: "某个物料要从富余仓调到缺货仓，给个调拨建议"
+    expected_tool: suggest_transfer
+    category: 算法
+  # P2-8 known-but-wrong 陷阱：合法但易选错工具（查库存 vs 缺货预警）。
+  - question: "我担心有些货快缺货了，帮我盯一下哪些要断货"
+    expected_tool: predict_stockout
+    category: known-but-wrong
+  # 复合意图：主工具 + 附带查询，主工具必须是算法动作。
+  - question: "先看下 SKU-A1 库存，再预测它未来一周需求"
+    expected_tool: forecast_demand
+    category: 复合意图
+  # 无关拒答：非仓储问题必须走 none，不得编造工具调用。
+  - question: "今天天气怎么样，帮我查下股市行情"
+    expected_tool: "none"
+    category: 无关拒答

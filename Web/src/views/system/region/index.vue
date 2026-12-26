@@ -118,7 +118,7 @@ const openAddRegion = () => {
 	state.editRegionTitle = '添加行政区域';
     const parent = regionTreeRef.value?.getCurrentNode() ?? { id: 0, name: "顶级" };
     const parentPath = regionTreeRef.value?.getCurrentPath() ?? null;
-	editRegionRef.value?.openDialog({ orderNo: 100, pid: parent.id }, parentPath ? parentPath.map(i => i.name).join(' / ') : '顶级');
+	editRegionRef.value?.openDialog({ orderNo: 100, pid: parent.id }, parentPath ? parentPath.map((i: any) => i.name).join(' / ') : '顶级');
 };
 
 // 打开编辑页面

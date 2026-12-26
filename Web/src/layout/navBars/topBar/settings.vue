@@ -485,7 +485,7 @@ const onColorPickerChange = () => {
 };
 // 2、菜单 / 顶栏
 const onBgColorPickerChange = (bg: string) => {
-	document.documentElement.style.setProperty(`--next-bg-${bg}`, themeConfig.value[bg]);
+	document.documentElement.style.setProperty(`--next-bg-${bg}`, (themeConfig.value as Record<string, any>)[bg]);
 	if (bg === 'menuBar') {
 		document.documentElement.style.setProperty(`--next-bg-menuBar-light-1`, getLightColor(getThemeConfig.value.menuBar, 0.05));
 	}
@@ -707,7 +707,7 @@ onMounted(() => {
 			onColumnsMenuHeightChange();
 			// 语言国际化
 			if (Local.get('themeConfig')) {
-				window.$changeLang(Local.get('themeConfig').globalI18n)
+				window.$changeLang?.(Local.get('themeConfig').globalI18n)
 			}
 			// 初始化菜单样式等
 			initSetStyle();

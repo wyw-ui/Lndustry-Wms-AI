@@ -91,14 +91,16 @@ export function createTwinMaterials(tex: TwinTextures) {
 		// ===== 建筑 =====
 		floor: std({
 			map: tex.floor,
-			color: 0xcdd4db,
+			color: 0xffffff,
 			roughnessMap: tex.floorRough,
-			roughness: 0.78,
+			roughness: 1.0,
 			metalness: 0.05,
-			envMapIntensity: 0.7,
+			envMapIntensity: 0.5,
+			side: THREE.DoubleSide,
 		}),
-		wall: std({ map: tex.wall, color: 0xe4e9ee, roughness: 0.82, metalness: 0.08, envMapIntensity: 0.45 }),
-		roof: std({ map: tex.roof, color: 0xe8edf1, roughness: 0.78, metalness: 0.12, envMapIntensity: 0.4 }),
+		wall: std({ map: tex.wall, color: 0xffffff, roughness: 0.82, metalness: 0.08, envMapIntensity: 0.45, side: THREE.DoubleSide }),
+		// 屋面法线朝下：仅从室内可见（单面），相机从厂房上方看时不会整屏遮挡成灰格
+		roof: std({ map: tex.roof, color: 0xffffff, roughness: 0.78, metalness: 0.12, envMapIntensity: 0.4 }),
 		concrete: std({ map: tex.roughNoise, color: 0x9aa3ab, roughness: 0.92, metalness: 0.02 }),
 		columnSteel: painted(0x9ba8b6, 0.5, 0.42),
 		trussSteel: painted(0x7f8c9a, 0.55, 0.45),

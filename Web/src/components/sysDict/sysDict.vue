@@ -64,7 +64,7 @@ const props = defineProps({
    */
   onItemFilter: {
     type: Function as PropType<(dict: DictItem) => boolean>,
-    default: (dict: DictItem) => true,
+    default: (_dict: DictItem) => true,
   },
   /**
    * 字典项显示内容格式化函数

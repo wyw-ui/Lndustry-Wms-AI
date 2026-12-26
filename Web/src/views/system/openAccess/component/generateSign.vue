@@ -63,7 +63,7 @@ import { getAPI } from '/@/utils/axios-utils';
 import { SysOpenAccessApi } from '/@/api-services/api';
 import { GenerateSignatureInput, HttpMethodEnum } from '/@/api-services/models';
 
-const emits = defineEmits(['handleQuery']);
+const _emits = defineEmits(['handleQuery']);
 const ruleFormRef = ref();
 const state = reactive({
 	isShowDialog: false,
@@ -90,17 +90,19 @@ watch([() => state.ruleForm.method, () => state.ruleForm.url, () => state.ruleFo
 // 打开弹窗
 const openDialog = (row: any) => {
 	state.ruleForm = {
-		accessKey: row?.accessKey,
-		accessSecret: row?.accessSecret,
+		accessKey: row?.accessKey ?? '',
+		accessSecret: row?.accessSecret ?? '',
 		method: HttpMethodEnum.NUMBER_0,
 		url: '',
+		timestamp: Date.now(),
+		nonce: Math.random().toString(36).slice(2, 10),
 	};
 	state.isShowDialog = true;
 	ruleFormRef.value?.resetFields();
 };
 
 /** 生成密钥 */
-const createSecret = async () => {
+const _createSecret = async () => {
 	var res = await getAPI(SysOpenAccessApi).apiSysOpenAccessSecretPost();
 	state.ruleForm.accessSecret = res.data.result!;
 };

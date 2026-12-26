@@ -49,7 +49,7 @@ import { dayjs, ElMessageBox, ElMessage } from 'element-plus';
 
 import { getAPI } from '/@/utils/axios-utils';
 import { SysScheduleApi } from '/@/api-services/api';
-import { SysSchedule, UpdateScheduleInput } from '/@/api-services/models';
+import { SysSchedule } from '/@/api-services/models';
 
 const props = defineProps({
 	title: String,

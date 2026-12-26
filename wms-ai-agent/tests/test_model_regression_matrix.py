@@ -30,6 +30,7 @@ def _registered_tool_names() -> set[str]:
     """矩阵里的 expected_tool 必须是真实存在过的工具名（从 intent_examples 键 + 常见内置工具取并集）。"""
     examples = _load(INTENT_PATH).get("tools") or {}
     names = {str(k) for k in examples.keys()}
+    names.add("none")  # 无关拒答用例的期望工具：分类器应输出 none
     names |= {
         "query_inventory", "inventory_summary", "stock_movements", "list_records",
         "suggest_waves", "suggest_locations", "suggest_reslot", "suggest_pick_path",

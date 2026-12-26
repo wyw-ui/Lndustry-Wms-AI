@@ -1,0 +1,4 @@
+# 运行时现场标定值（由 POST /calibration 落库；真源口径见 config/calibration.yaml）。
+# 只写入经过合理性校验的真实测量值；空值/0 表示沿用未标定降级口径。
+version: 1
+values: {}

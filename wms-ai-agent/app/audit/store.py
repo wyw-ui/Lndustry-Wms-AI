@@ -1,24 +1,54 @@
-""
 from __future__ import annotations
 
 import json
 import os
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Mapping
 
 import pymysql
+import yaml
 from pymysql.cursors import DictCursor
 
 from .config import AuditSchema, ExecutionConfig
 from .identity import identity_hash as _identity_hash
-from .state import AuditConflict, AuditNotFound, transition
+from .state import AuditConflict, AuditNotFound, RetryExhausted, transition
 
 _JSON_FIELDS = {"input_params", "content", "execution_result", "rows_json"}
 
 
 EXECUTION_TRACE_ACTION = "execution_trace"
 EXECUTION_TRACE_STATUSES = frozenset({"approved", "executed"})
+
+
+def load_retry_policy() -> dict[str, float]:
+    """P3-12：执行重试上限与指数退避参数真源 config/execution.yaml。"""
+    path = Path(__file__).resolve().parents[2] / "config" / "execution.yaml"
+    raw: dict[str, Any] = {}
+    try:
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if isinstance(loaded, dict) and isinstance(loaded.get("retry_policy"), dict):
+            raw = loaded["retry_policy"]
+    except Exception:  # noqa: BLE001
+        raw = {}
+    try:
+        max_retries = int(os.environ.get("AI_RETRY_MAX", raw.get("max_retries", 3)))
+    except (TypeError, ValueError):
+        max_retries = 3
+    try:
+        base = float(os.environ.get("AI_RETRY_BACKOFF_BASE_SECONDS", raw.get("backoff_base_seconds", 30)))
+    except (TypeError, ValueError):
+        base = 30.0
+    try:
+        ceiling = float(os.environ.get("AI_RETRY_BACKOFF_MAX_SECONDS", raw.get("backoff_max_seconds", 600)))
+    except (TypeError, ValueError):
+        ceiling = 600.0
+    return {
+        "max_retries": max(0, max_retries),
+        "backoff_base_seconds": max(0.0, base),
+        "backoff_max_seconds": max(0.0, ceiling),
+    }
 
 
 def _ident(name: str) -> str:
@@ -59,7 +89,7 @@ class AuditStore:
                     "DEFAULT CHARSET utf8mb4"
                 )
                 cursor.execute(f"USE {_ident(self.schema.database)}")
-                for logical in ("suggestion", "approval_log", "snapshot"):
+                for logical in ("suggestion", "approval_log", "snapshot", "executor_dedup", "calibration"):
                     cursor.execute(
                         self.schema.ddl[logical].format(
                             table=_ident(self.schema.table(logical))
@@ -155,6 +185,90 @@ class AuditStore:
         return int(cursor.lastrowid)
 
     
+    def get_executor_dedup(self, suggestion_id: int) -> list[dict]:
+        """P0-C：跨实例/重启查询执行器写去重留痕。"""
+        connection = pymysql.connect(**self._root_kwargs(self.schema.database))
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT * FROM {_ident(self.schema.table('executor_dedup'))} "
+                    f"WHERE {_ident(self.schema.column('executor_dedup', 'suggestion_id'))} = %s",
+                    (suggestion_id,),
+                )
+                return list(cursor.fetchall() or [])
+        finally:
+            connection.close()
+
+    def put_executor_dedup(
+        self, suggestion_id: int, digest: str, status: str
+    ) -> None:
+        """P0-C：写前登记 uncertain / 写后更新 written 或 failed_business。"""
+        now = datetime.now()
+        connection = pymysql.connect(**self._root_kwargs(self.schema.database))
+        try:
+            with connection.cursor() as cursor:
+                table = _ident(self.schema.table("executor_dedup"))
+                cursor.execute(
+                    f"INSERT INTO {table} ("
+                    f"{self._columns('executor_dedup', 'suggestion_id', 'digest', 'status', 'created_at', 'updated_at')}"
+                    ") VALUES (%s, %s, %s, %s, %s) "
+                    "ON DUPLICATE KEY UPDATE "
+                    f"{_ident(self.schema.column('executor_dedup', 'status'))}=VALUES("
+                    f"{_ident(self.schema.column('executor_dedup', 'status'))}), "
+                    f"{_ident(self.schema.column('executor_dedup', 'updated_at'))}=VALUES("
+                    f"{_ident(self.schema.column('executor_dedup', 'updated_at'))})",
+                    (suggestion_id, digest, status, now, now),
+                )
+            connection.commit()
+        finally:
+            connection.close()
+
+    def get_calibration_values(self) -> dict[str, float]:
+        """P3-B：跨实例读取审计库中的现场标定真源。"""
+        connection = pymysql.connect(**self._root_kwargs(self.schema.database))
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT * FROM {_ident(self.schema.table('calibration'))}"
+                )
+                return {
+                    str(row[self.schema.column("calibration", "param_key")]): float(
+                        row[self.schema.column("calibration", "param_value")]
+                    )
+                    for row in (cursor.fetchall() or [])
+                }
+        finally:
+            connection.close()
+
+    def put_calibration_values(
+        self, values: Mapping[str, float | int], actor: str, evidence: Any = None
+    ) -> None:
+        """P3-B：把现场标定值写入审计库，所有实例共用同一份真源。"""
+        now = datetime.now()
+        connection = pymysql.connect(**self._root_kwargs(self.schema.database))
+        try:
+            with connection.cursor() as cursor:
+                table = _ident(self.schema.table("calibration"))
+                for key, value in values.items():
+                    cursor.execute(
+                        f"INSERT INTO {table} ("
+                        f"{self._columns('calibration', 'param_key', 'param_value', 'saved_at', 'saved_by', 'evidence_json')}"
+                        ") VALUES (%s, %s, %s, %s, %s) "
+                        "ON DUPLICATE KEY UPDATE "
+                        f"{_ident(self.schema.column('calibration', 'param_value'))}=VALUES("
+                        f"{_ident(self.schema.column('calibration', 'param_value'))}), "
+                        f"{_ident(self.schema.column('calibration', 'saved_at'))}=VALUES("
+                        f"{_ident(self.schema.column('calibration', 'saved_at'))}), "
+                        f"{_ident(self.schema.column('calibration', 'saved_by'))}=VALUES("
+                        f"{_ident(self.schema.column('calibration', 'saved_by'))}), "
+                        f"{_ident(self.schema.column('calibration', 'evidence_json'))}=VALUES("
+                        f"{_ident(self.schema.column('calibration', 'evidence_json'))})",
+                        (key, value, now, actor, _dump(evidence)),
+                    )
+            connection.commit()
+        finally:
+            connection.close()
+
     def get(self, suggestion_id: int) -> dict | None:
         connection = pymysql.connect(**self._root_kwargs(self.schema.database))
         try:
@@ -339,6 +453,7 @@ class AuditStore:
         actor: str,
         detail_field: str,
         detail_value: str,
+        approver_verified: str | None = None,
     ) -> dict:
         next_status = transition("pending", action)
         connection = pymysql.connect(
@@ -380,12 +495,23 @@ class AuditStore:
                         f"WHERE {_ident(self.schema.column('suggestion', 'id'))}=%s",
                         (next_status, actor, now, detail_value, now, suggestion_id),
                     )
+                # P0-4：自述与认证身份分字段留痕；当前单账号口径 approver_verified 为空，
+                # 仅作现场知情记录，明确标注不可信，不满足 GMP/FDA 21 CFR Part 11 等合规审计。
                 self._log(
                     cursor,
                     suggestion_id,
                     action,
                     actor,
-                    {"from": current.get("status"), "to": next_status, detail_field: detail_value},
+                    {
+                        "from": current.get("status"),
+                        "to": next_status,
+                        detail_field: detail_value,
+                        "approver_claimed": actor,
+                        "approver_verified": approver_verified,
+                        "approval_identity_status": (
+                            "verified" if approver_verified else "unverified_claimed_only"
+                        ),
+                    },
                 )
             connection.commit()
         except Exception:
@@ -395,16 +521,32 @@ class AuditStore:
             connection.close()
         return self.get(suggestion_id) or {}
 
-    def approve(self, suggestion_id: int, approver: str, note: str) -> dict:
-        return self._approve_or_reject(suggestion_id, "approve", approver, "note", note)
+    def approve(
+        self, suggestion_id: int, approver: str, note: str,
+        approver_verified: str | None = None,
+    ) -> dict:
+        return self._approve_or_reject(
+            suggestion_id, "approve", approver, "note", note, approver_verified
+        )
 
-    def reject(self, suggestion_id: int, approver: str, reason: str) -> dict:
-        return self._approve_or_reject(suggestion_id, "reject", approver, "reason", reason)
+    def reject(
+        self, suggestion_id: int, approver: str, reason: str,
+        approver_verified: str | None = None,
+    ) -> dict:
+        return self._approve_or_reject(
+            suggestion_id, "reject", approver, "reason", reason, approver_verified
+        )
 
     def _transition_status(
         self, suggestion_id: int, action: str, actor: str, note: str = ""
     ) -> dict:
-        """cancel/retry 只推进审计状态并留痕，不触碰业务快照。"""
+        """cancel/retry/claim 只推进审计状态并留痕，不触碰业务快照。
+
+        P1-6 多实例并发控制：在 autocommit=False 事务内先 SELECT ... FOR UPDATE
+        拿行锁，再按 prev_status 条件 UPDATE 并核对受影响行数；两个实例同时 claim
+        同一条 approved 建议时，只有一个能拿到锁并推进 approved→executing，
+        另一个在锁释放后读到 executing 并由 transition 拒绝，杜绝竞态双写。
+        """
         connection = pymysql.connect(
             **{**self._root_kwargs(self.schema.database), "autocommit": False}
         )
@@ -427,9 +569,14 @@ class AuditStore:
                     f"UPDATE {table} SET "
                     f"{_ident(self.schema.column('suggestion', 'status'))}=%s, "
                     f"{_ident(self.schema.column('suggestion', 'updated_at'))}=%s "
-                    f"WHERE {_ident(self.schema.column('suggestion', 'id'))}=%s",
-                    (next_status, now, suggestion_id),
+                    f"WHERE {_ident(self.schema.column('suggestion', 'id'))}=%s "
+                    f"AND {_ident(self.schema.column('suggestion', 'status'))}=%s",
+                    (next_status, now, suggestion_id, previous),
                 )
+                if cursor.rowcount != 1:
+                    raise AuditConflict(
+                        f"状态并发变更冲突：{suggestion_id} 预期 {previous}，受影响行数 {cursor.rowcount}"
+                    )
                 self._log(
                     cursor,
                     suggestion_id,
@@ -454,9 +601,98 @@ class AuditStore:
         """撤销审批：approved/pending → cancelled，未执行，不做快照回滚。"""
         return self._transition_status(suggestion_id, "cancel", actor, note)
 
+    def claim_execution(self, suggestion_id: int) -> dict:
+        """approved → executing 原子占位；占位后 cancel 被拒绝，避免执行中被撤销。"""
+        return self._transition_status(
+            suggestion_id, "claim", "system:executor", "开始执行，锁定状态"
+        )
+
     def retry(self, suggestion_id: int, actor: str, note: str = "") -> dict:
-        """失败后回到 pending，必须重新人工审批才能再次执行。"""
-        return self._transition_status(suggestion_id, "retry", actor, note)
+        """P3-12：失败后回到 pending，必须重新人工审批；重试次数上限+指数退避，超限转人工。"""
+        policy = load_retry_policy()
+        max_retries = int(policy["max_retries"])
+        base = float(policy["backoff_base_seconds"])
+        ceiling = float(policy["backoff_max_seconds"])
+        connection = pymysql.connect(
+            **{**self._root_kwargs(self.schema.database), "autocommit": False}
+        )
+        try:
+            with connection.cursor() as cursor:
+                table = _ident(self.schema.table("suggestion"))
+                cursor.execute(
+                    f"SELECT * FROM {table} "
+                    f"WHERE {_ident(self.schema.column('suggestion', 'id'))} = %s FOR UPDATE",
+                    (suggestion_id,),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise AuditNotFound(f"建议不存在: {suggestion_id}")
+                current = self._to_logical("suggestion", row) or {}
+                previous = str(current.get("status") or "")
+                next_status = transition(previous, "retry")
+                cursor.execute(
+                    f"SELECT {_ident(self.schema.column('approval_log', 'action'))} AS action, "
+                    f"{_ident(self.schema.column('approval_log', 'created_at'))} AS created_at "
+                    f"FROM {_ident(self.schema.table('approval_log'))} "
+                    f"WHERE {_ident(self.schema.column('approval_log', 'suggestion_id'))} = %s "
+                    f"AND {_ident(self.schema.column('approval_log', 'action'))} IN ('retry', 'execute') "
+                    f"ORDER BY {_ident(self.schema.column('approval_log', 'id'))} ASC",
+                    (suggestion_id,),
+                )
+                logs = cursor.fetchall() or []
+                retry_count = sum(1 for item in logs if item.get("action") == "retry")
+                failures = [
+                    item.get("created_at") for item in logs
+                    if item.get("action") == "execute" and item.get("created_at")
+                ]
+                if retry_count >= max_retries:
+                    raise RetryExhausted(
+                        f"执行失败重试已达上限 {max_retries} 次，禁止再次 retry；"
+                        "请转人工核查业务结果与后端故障，勿重复下发任务"
+                    )
+                wait = min(base * (2 ** retry_count), ceiling) if base > 0 else 0.0
+                if failures and wait > 0:
+                    last = failures[-1]
+                    if isinstance(last, datetime):
+                        elapsed = (datetime.now() - last).total_seconds()
+                        if elapsed < wait:
+                            raise RetryExhausted(
+                                f"退避期内禁止重试：本次需等待 {wait - elapsed:.0f} 秒"
+                                f"（指数退避基数 {base:g}s，已重试 {retry_count} 次）"
+                            )
+                now = datetime.now()
+                cursor.execute(
+                    f"UPDATE {table} SET "
+                    f"{_ident(self.schema.column('suggestion', 'status'))}=%s, "
+                    f"{_ident(self.schema.column('suggestion', 'updated_at'))}=%s "
+                    f"WHERE {_ident(self.schema.column('suggestion', 'id'))}=%s "
+                    f"AND {_ident(self.schema.column('suggestion', 'status'))}=%s",
+                    (next_status, now, suggestion_id, previous),
+                )
+                if cursor.rowcount != 1:
+                    raise AuditConflict(f"重试状态并发变更冲突：{suggestion_id}")
+                self._log(
+                    cursor,
+                    suggestion_id,
+                    "retry",
+                    actor,
+                    {
+                        "from": previous,
+                        "to": next_status,
+                        "note": note or "retry 操作",
+                        "business_write": False,
+                        "retry_count": retry_count + 1,
+                        "max_retries": max_retries,
+                        "backoff_seconds": wait,
+                    },
+                )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return self.get(suggestion_id) or {}
 
     def mark_execution(
         self, suggestion_id: int, status: str, result: Mapping[str, Any]
@@ -476,9 +712,9 @@ class AuditStore:
                 if row is None:
                     raise AuditNotFound(f"建议不存在: {suggestion_id}")
                 current = self._to_logical("suggestion", row) or {}
-                if current.get("status") != "approved":
+                if current.get("status") not in ("approved", "executing"):
                     raise AuditConflict(
-                        f"状态冲突：仅 approved 可执行，当前为 {current.get('status')!r}"
+                        f"状态冲突：仅 approved/executing 可执行，当前为 {current.get('status')!r}"
                     )
                 now = datetime.now()
                 cursor.execute(
@@ -495,7 +731,7 @@ class AuditStore:
                     suggestion_id,
                     "execute",
                     "system:executor",
-                    {"from": "approved", "to": status, "result": dict(result)},
+                    {"from": current.get("status"), "to": status, "result": dict(result)},
                 )
             connection.commit()
         except Exception:
@@ -524,7 +760,6 @@ class AuditStore:
 
     
     def _execution_traces_from_log(self, cursor: Any, suggestion_id: int) -> list[dict]:
-        ""
         cursor.execute(
             f"SELECT {self._columns('approval_log', 'detail')} "
             f"FROM {_ident(self.schema.table('approval_log'))} "
@@ -547,7 +782,6 @@ class AuditStore:
 
     @staticmethod
     def _append_execution_trace(existing: Any, trace: Mapping[str, Any]) -> dict:
-        ""
         if isinstance(existing, Mapping):
             result = dict(existing)
         elif isinstance(existing, str):
@@ -566,7 +800,6 @@ class AuditStore:
         return result
 
     def execution_traces(self, suggestion_id: int) -> list[dict]:
-        ""
         connection = pymysql.connect(**self._root_kwargs(self.schema.database))
         try:
             with connection.cursor() as cursor:
@@ -591,7 +824,6 @@ class AuditStore:
         external_no: str,
         detail: Mapping[str, Any],
     ) -> dict:
-        ""
         external_id = str(external_id)
         connection = pymysql.connect(
             **{**self._root_kwargs(self.schema.database), "autocommit": False}
@@ -671,7 +903,6 @@ class AuditStore:
         external_no: str,
         detail: Mapping[str, Any],
     ) -> dict:
-        ""
         trace = {
             "execution_type": execution_type,
             "external_id": str(external_id),
@@ -696,7 +927,6 @@ class AuditStore:
             connection.close()
 
     def all_execution_traces(self, limit: int = 200) -> list[dict]:
-        ""
         connection = pymysql.connect(**self._root_kwargs(self.schema.database))
         try:
             with connection.cursor() as cursor:
@@ -764,7 +994,6 @@ class AuditStore:
         where: Mapping[str, Any],
         primary_key: str,
     ) -> list[dict[str, Any]]:
-        ""
         if not columns or primary_key not in columns:
             raise ValueError("快照白名单缺少列或主键")
         for name in [table, *columns, *where.keys(), primary_key]:
@@ -784,16 +1013,12 @@ class AuditStore:
                 rows = [dict(row) for row in cursor.fetchall()]
         finally:
             connection.close()
-        result = [
+        # 快照只记录执行前真实存在的行；不再为缺失主键合成 existed=False 行，
+        # 否则回滚会把"执行前根本不存在"的行当成"本次执行新建"而误删。
+        return [
             {"key": row.get(primary_key), "existed": True, "data": row}
             for row in rows
         ]
-        wanted = where.get(primary_key)
-        if wanted is not None and not any(
-            str(item["key"]) == str(wanted) for item in result
-        ):
-            result.append({"key": wanted, "existed": False})
-        return result
 
     def save_snapshot(
         self, suggestion_id: int, table_name: str, payload: Mapping[str, Any]
@@ -838,7 +1063,6 @@ class AuditStore:
         execution_config: ExecutionConfig,
         note: str = "",
     ) -> dict:
-        ""
         connection = pymysql.connect(
             **{**self._root_kwargs(self.schema.database), "autocommit": False}
         )
@@ -925,10 +1149,10 @@ class AuditStore:
                                         sql, [data[column] for column in fields] + [key]
                                     )
                                 else:
-                                    business_cursor.execute(
-                                        f"DELETE FROM {_ident(physical)} "
-                                        f"WHERE {_ident(primary_key)} = %s",
-                                        (key,),
+                                    # 执行前不存在的行无法证明由本次执行创建，拒绝自动删除。
+                                    raise AuditConflict(
+                                        f"快照表 {physical} 主键 {key} 执行前不存在，"
+                                        "无法确认由本次执行创建，拒绝回滚删除"
                                     )
                                 applied.append({"table": physical, "key": key})
                     business.commit()

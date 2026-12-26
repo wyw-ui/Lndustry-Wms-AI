@@ -1,14 +1,103 @@
-""
+"""契约真源 → 前端常量与接口总览生成/漂移校验。
+
+第 49 轮：支持 --check（CI 门禁），改 api-contract.json 未执行 sync 即失败。
+第 55 轮（P0-1）：审批状态机以 app/audit/state.py 为唯一真源，本脚本同步派生
+api-contract.json 的 auditStateMachine、前端 AUDIT_STATE_MACHINE 常量与接口总览章节，
+并断言所有非法迁移（含禁止 FAILED → retry → APPROVED）。
+"""
 from __future__ import annotations
 
+import argparse
+import importlib.util
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-CONTRACT = ROOT / "wms-ai-agent" / "config" / "api-contract.json"
+AGENT_ROOT = ROOT / "wms-ai-agent"
+STATE_SOURCE = AGENT_ROOT / "app" / "audit" / "state.py"
+CONTRACT = AGENT_ROOT / "config" / "api-contract.json"
 OUTPUT = ROOT / "Web" / "src" / "api" / "wms" / "contract.generated.ts"
-DOC_OUTPUT = ROOT / "wms-ai-agent" / "docs" / "接口总览.md"
+DOC_OUTPUT = AGENT_ROOT / "docs" / "接口总览.md"
+DOCGEN_BUILDER = AGENT_ROOT / "scripts" / "docgen" / "build_doc.py"
+
+
+def load_state_machine() -> Any:
+    """直接加载 app/audit/state.py 模块，不复制、不重写迁移表。"""
+    spec = importlib.util.spec_from_file_location("_wms_audit_state_truth", STATE_SOURCE)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"无法加载状态机真源：{STATE_SOURCE}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def build_audit_state_machine_contract() -> dict[str, Any]:
+    """从 app/audit/state.py 派生契约段（所有迁移逐字取自 ALLOWED_TRANSITIONS）。"""
+    sm = load_state_machine()
+    transitions = {str(k): dict(v) for k, v in sm.ALLOWED_TRANSITIONS.items()}
+    states = sorted(transitions)
+    terminal = sorted(k for k in states if not transitions[k])
+    known_actions = sorted({action for row in transitions.values() for action in row})
+    forbidden = [
+        {"from": st, "action": action, "reason": "ALLOWED_TRANSITIONS 未授权该迁移"}
+        for st in states
+        for action in known_actions
+        if action not in transitions[st]
+    ]
+    return {
+        "sourceOfTruth": "app/audit/state.py",
+        "states": states,
+        "actions": known_actions,
+        "transitions": transitions,
+        "terminalStates": terminal,
+        "failedRetryTarget": transitions.get(sm.FAILED, {}).get("retry"),
+        "failedRetryRequiresManualReapproval": True,
+        "explicitlyForbidden": [
+            {
+                "from": sm.FAILED,
+                "action": "retry",
+                "target": sm.APPROVED,
+                "reason": "失败重试必须先回 PENDING 重新人工审批，禁止自动执行或沿用首次批准",
+            }
+        ],
+        "forbiddenTransitionCount": len(forbidden),
+    }
+
+
+def assert_illegal_transitions(state_machine: dict[str, Any]) -> list[str]:
+    """CI 断言：所有非法迁移必然抛 AuditConflict，且 FAILED.retry 必回 PENDING。"""
+    sm = load_state_machine()
+    failures: list[str] = []
+    if state_machine.get("failedRetryTarget") != sm.PENDING:
+        failures.append(
+            f"FAILED.retry 必须回 {sm.PENDING!r}，实际 {state_machine.get('failedRetryTarget')!r}"
+        )
+    if state_machine.get("transitions", {}).get(sm.FAILED, {}).get("retry") != sm.PENDING:
+        failures.append("auditStateMachine.transitions 与 app/audit/state.py::ALLOWED_TRANSITIONS 漂移")
+    for status, actions in state_machine.get("transitions", {}).items():
+        for action, expected in actions.items():
+            try:
+                actual = sm.transition(status, action)
+            except Exception as exc:  # noqa: BLE001
+                failures.append(f"合法迁移 {status}/{action} 被 state.py 拒绝：{exc}")
+                continue
+            if actual != expected:
+                failures.append(f"迁移 {status}/{action} 目标漂移：契约={expected!r} 源码={actual!r}")
+    for status in state_machine.get("states", []):
+        for action in state_machine.get("actions", []):
+            if action in state_machine.get("transitions", {}).get(status, {}):
+                continue
+            try:
+                actual = sm.transition(status, action)
+            except sm.AuditConflict:
+                continue
+            except Exception as exc:  # noqa: BLE001
+                failures.append(f"非法迁移 {status}/{action} 抛出非 AuditConflict：{exc}")
+                continue
+            failures.append(f"非法迁移 {status}/{action} 未被拒绝，返回 {actual!r}")
+    return failures
 
 
 def ts_value(value: object) -> str:
@@ -80,8 +169,8 @@ def generate_markdown(data: dict[str, Any]) -> str:
             "",
             "## 三、WMS 业务接口（5005 / 同源代理）",
             "",
-            "调用方均持有 Admin.NET 登录 token（`Authorization: Bearer ...`）；",
-            "鉴权失败可能是 HTTP 200 + `body.code != 200`，前端必须校验 `body.code`。",
+            "前端业务页面调用持有 Admin.NET 登录 token（`Authorization: Bearer ...`）；",
+            "AI 服务 api 模式真实写库使用服务账号令牌 `WMS_API_TOKEN` + 审批留痕（单账号现场口径，不做用户级权限校验）；鉴权失败可能是 HTTP 200 + `body.code != 200`，前端必须校验 `body.code`。",
             "",
             "| Key | Method | Path | Auth | Risk | Caller |",
             "| --- | --- | --- | --- | --- | --- |",
@@ -123,13 +212,34 @@ def generate_markdown(data: dict[str, Any]) -> str:
         [
             "- 旧的 `docs/回写接口规范.md` 已废弃，仅作为历史调查记录，不再作为接口依据。",
             "",
+            "## 六、审批状态机（唯一真源 `app/audit/state.py`）",
+            "",
+            "> 本节由 `scripts/generate_contract_clients.py` 直接从 `app/audit/state.py::ALLOWED_TRANSITIONS` 派生，",
+            "> 禁止手改。`FAILED` 后 `retry` 必须回到 `pending` 重新人工审批，",
+            "> **禁止 `failed → retry → approved` 与自动执行**。",
+            "",
+            "| 当前状态 | 动作 | 目标状态 |",
+            "| --- | --- | --- |",
+        ]
+    )
+    sm = data.get("auditStateMachine") or build_audit_state_machine_contract()
+    for status, actions in sm["transitions"].items():
+        for action, target in actions.items():
+            lines.append(f"| `{status}` | `{action}` | `{target}` |")
+    lines.extend(
+        [
+            "",
+            f"- 终态（不可再迁移）：{', '.join('`' + s + '`' for s in sm['terminalStates'])}",
+            "- 显式禁止：`failed` + `retry` → `approved`（首次批准不永久有效，失败后必须重新人工审批）",
+            "- CI 门禁：`python wms-ai-agent/scripts/generate_contract_clients.py --check` 断言全部合法与非法迁移",
+            "",
         ]
     )
     return "\n".join(lines)
 
 
-def main() -> None:
-    data = json.loads(CONTRACT.read_text(encoding="utf-8"))
+def build_outputs(data: dict[str, Any]) -> tuple[str, str]:
+    """返回 (contract.generated.ts, 接口总览.md) 的应然内容，不写盘。"""
     ai = data["services"]["ai"]["endpoints"]
     wms = data["services"]["wms"]["endpoints"]
 
@@ -166,10 +276,15 @@ def main() -> None:
             "} as const;",
             "",
             "export const API_CONTRACT_VERSION = " + ts_value(str(data.get("schemaVersion", ""))) + ";",
-        ]
-    )
-    header.extend(
-        [
+            "",
+            "/** 审批状态机唯一真源：wms-ai-agent/app/audit/state.py（由契约生成器同步，禁止手改） */",
+            "export const AUDIT_STATE_MACHINE = " + ts_value(data.get("auditStateMachine") or build_audit_state_machine_contract()) + " as const;",
+            "",
+            "/** 禁止 FAILED → retry → approved：失败重试必须先回 PENDING 重新人工审批 */",
+            "export function isAllowedAuditTransition(status: string, action: string): boolean {",
+            "  const rows = (AUDIT_STATE_MACHINE.transitions as Record<string, Record<string, string>>)[status];",
+            "  return Boolean(rows && action in rows);",
+            "}",
             "",
             "/** 把 /suggestions/{suggestion_id} 这类路径模板替换为真实值 */",
             "export function bindPath(",
@@ -184,8 +299,117 @@ def main() -> None:
             "",
         ]
     )
-    OUTPUT.write_text("\n".join(header), encoding="utf-8")
-    DOC_OUTPUT.write_text(generate_markdown(data), encoding="utf-8")
+    return "\n".join(header), generate_markdown(data)
+
+
+FORBIDDEN_STATE_PHRASES = (
+    'FAILED: {"retry": APPROVED',
+    "failed → retry → approved",
+    "failed→retry→approved",
+)
+
+
+NEGATION_OR_HISTORY_MARKERS = (
+    "禁止", "不得", "废弃", "已修", "非当前", "取代", "不再", "历史", "已更正", "不成立",
+)
+
+
+def check_state_machine_doc_drift() -> list[str]:
+    """活动文档与文档生成器不得再出现肯定式 FAILED → retry → approved 漂移口径。
+
+    代码块形式 `FAILED: {"retry": APPROVED` 一律禁止；中文表述若明确带「禁止/历史/已修」
+    等否定或历史标记，属于合规的禁止声明或历史核对记录。
+    """
+    failures: list[str] = []
+    targets = [DOCGEN_BUILDER, OUTPUT, DOC_OUTPUT] + sorted((AGENT_ROOT / "docs").glob("*.md"))
+    for path in targets:
+        if not path.is_file():
+            continue
+        for lineno, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            for phrase in FORBIDDEN_STATE_PHRASES:
+                if phrase not in line:
+                    continue
+                if phrase == 'FAILED: {"retry": APPROVED' or not any(
+                    marker in line for marker in NEGATION_OR_HISTORY_MARKERS
+                ):
+                    failures.append(
+                        f"状态机口径漂移：{path.relative_to(ROOT)}:{lineno} 含肯定式 {phrase!r}"
+                    )
+    return failures
+
+
+def sync_contract_state_machine(data: dict[str, Any]) -> dict[str, Any]:
+    """把 state.py 派生的 auditStateMachine 段局部写回 api-contract.json，保持其余字节不变。"""
+    import re
+
+    expected = build_audit_state_machine_contract()
+    data["auditStateMachine"] = expected
+    raw = CONTRACT.read_text(encoding="utf-8")
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    body = json.dumps(expected, ensure_ascii=False, indent=2)
+    block = newline.join("  " + line for line in body.splitlines())
+    pattern = re.compile(r'^  "auditStateMachine": \{[\s\S]*?^  \},?\r?\n', re.MULTILINE)
+    replacement = f'  "auditStateMachine": {block},{newline}'
+    if pattern.search(raw):
+        updated = pattern.sub(lambda _m: replacement, raw, count=1)
+    else:
+        anchor = '  "notes": ['
+        if anchor not in raw:
+            raise RuntimeError("api-contract.json 缺少 notes 锚点，无法写入 auditStateMachine")
+        updated = raw.replace(anchor, replacement + anchor, 1)
+    if updated != raw:
+        CONTRACT.write_text(updated, encoding="utf-8", newline="")
+    return expected
+
+
+def check_drift(data: dict[str, Any]) -> int:
+    """CI 门禁：契约 JSON 与生成产物必须逐字节一致，且状态机真源与非法迁移全量断言通过。"""
+    failures: list[str] = []
+    expected_sm = build_audit_state_machine_contract()
+    if data.get("auditStateMachine") != expected_sm:
+        failures.append(
+            "api-contract.json 的 auditStateMachine 与 app/audit/state.py 漂移；"
+            "请执行 python wms-ai-agent/scripts/generate_contract_clients.py"
+        )
+    else:
+        failures.extend(assert_illegal_transitions(expected_sm))
+    failures.extend(check_state_machine_doc_drift())
+    expected_ts, expected_doc = build_outputs(data)
+    for label, path, expected in (
+        ("前端常量", OUTPUT, expected_ts),
+        ("接口总览", DOC_OUTPUT, expected_doc),
+    ):
+        if not path.is_file():
+            failures.append(f"{label}缺失：{path}")
+        elif path.read_text(encoding="utf-8") != expected:
+            failures.append(
+                f"{label}与 api-contract.json 漂移：{path}；"
+                "请执行 pnpm run sync-api-contract（或 python wms-ai-agent/scripts/generate_contract_clients.py）"
+            )
+    if failures:
+        for item in failures:
+            print(f"[contract-drift] FAIL: {item}", file=sys.stderr)
+        return 1
+    print(
+        "[contract-drift] PASS: api-contract.json 与前端常量、接口总览一致；"
+        f"状态机唯一真源 app/audit/state.py，{expected_sm['forbiddenTransitionCount']} 项非法迁移全部阻断"
+    )
+    return 0
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--check", action="store_true", help="只校验契约漂移，不写盘（CI 门禁）")
+    args = ap.parse_args()
+    data = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    if args.check:
+        raise SystemExit(check_drift(data))
+    sync_contract_state_machine(data)
+    expected_ts, expected_doc = build_outputs(data)
+    OUTPUT.write_text(expected_ts, encoding="utf-8")
+    DOC_OUTPUT.write_text(expected_doc, encoding="utf-8")
+    ai = data["services"]["ai"]["endpoints"]
+    wms = data["services"]["wms"]["endpoints"]
     print(f"generated {OUTPUT} ({len(ai)} AI endpoints, {len(wms)} WMS endpoints)")
     print(f"generated {DOC_OUTPUT}")
 

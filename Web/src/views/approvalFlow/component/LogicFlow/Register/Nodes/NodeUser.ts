@@ -51,7 +51,8 @@ class UserNode extends PolygonNode {
     }
 }
 class UserNodeModel extends PolygonNodeModel {
-    constructor(data, graphModel) {
+    constructor(data: any, graphModel: any) {
+        const graphModelRef = graphModel;
         data.text = {
             value: (data.text && data.text.value) || '',
             x: data.x,
@@ -63,28 +64,28 @@ class UserNodeModel extends PolygonNodeModel {
             {
                 className: 'lf-menu-delete',
                 text: 'delete',
-                callback(node) {
+                callback(node: any) {
                     // const comfirm = window.confirm('你确定要删除吗？')
-                    lf.deleteNode(node.id)
+                    graphModelRef.deleteNode(node.id)
                 }
             },
             {
                 text: 'edit',
                 className: 'lf-menu-item',
-                callback(node) {
-                    lf.editText(node.id)
+                callback(node: any) {
+                    graphModelRef.editText(node.id)
                 }
             },
             {
                 text: 'copy',
                 className: 'lf-menu-item',
-                callback(node) {
-                    lf.cloneNode(node.id)
+                callback(node: any) {
+                    graphModelRef.cloneNode(node.id)
                 }
             }
         ]
     }
-    initNodeData(data) {
+    initNodeData(data: any) {
         super.initNodeData(data)
         const lenght = 35
         this.points = [
@@ -97,9 +98,9 @@ class UserNodeModel extends PolygonNodeModel {
     // 自定义锚点样式
     getAnchorStyle() {
         const style = super.getAnchorStyle();
-        style.hover.r = 8;
-        style.hover.fill = "rgb(24, 125, 255)";
-        style.hover.stroke = "rgb(24, 125, 255)";
+        style.hover!.r = 8;
+        style.hover!.fill = "rgb(24, 125, 255)";
+        style.hover!.stroke = "rgb(24, 125, 255)";
         return style;
     }
 }

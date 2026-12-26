@@ -1,49 +1,63 @@
 // ============================================================================
 // 本文件由 wms-ai-agent/scripts/generate_contract_clients.py 自动生成，请勿手改。
 // 唯一真源：wms-ai-agent/config/api-contract.json
-// 契约版本：1.0.6 / 更新于 2026-12-19T06:10:00Z
+// 契约版本：1.1.4 / 更新于 2026-12-21T02:04:18Z
 // 改接口只改 api-contract.json，然后执行 pnpm run sync-api-contract。
 // ============================================================================
 
 export type ApiEndpoint = { path: string; method: string; auth: string; risk: string };
 
 export const AI_ENDPOINTS = {
-  "health": { path: "/health", method: "GET", auth: "none", risk: "read" } as const,
-  "tools": { path: "/tools", method: "GET", auth: "none", risk: "read" } as const,
-  "chat": { path: "/chat", method: "POST", auth: "none", risk: "read" } as const,
-  "forms.list": { path: "/forms", method: "GET", auth: "none", risk: "read" } as const,
-  "form.chat": { path: "/form/chat", method: "POST", auth: "none", risk: "write-preview" } as const,
-  "operation-logs.create": { path: "/operation-logs", method: "POST", auth: "none", risk: "write" } as const,
-  "suggestions.list": { path: "/suggestions", method: "GET", auth: "none", risk: "read" } as const,
-  "suggestions.create": { path: "/suggestions", method: "POST", auth: "none", risk: "write" } as const,
-  "suggestions.sweep": { path: "/suggestions/sweep", method: "POST", auth: "none", risk: "write-audit-only" } as const,
-  "suggestions.get": { path: "/suggestions/{suggestion_id}", method: "GET", auth: "none", risk: "read" } as const,
-  "suggestions.log": { path: "/suggestions/{suggestion_id}/log", method: "GET", auth: "none", risk: "read" } as const,
-  "suggestions.trace.get": { path: "/suggestions/{suggestion_id}/execution-trace", method: "GET", auth: "none", risk: "read" } as const,
-  "suggestions.trace.create": { path: "/suggestions/{suggestion_id}/execution-trace", method: "POST", auth: "none", risk: "write" } as const,
-  "execution-traces.list": { path: "/execution-traces", method: "GET", auth: "none", risk: "read" } as const,
-  "suggestions.approve": { path: "/suggestions/{suggestion_id}/approve", method: "POST", auth: "none", risk: "write" } as const,
-  "suggestions.reject": { path: "/suggestions/{suggestion_id}/reject", method: "POST", auth: "none", risk: "write" } as const,
-  "suggestions.rollback": { path: "/suggestions/{suggestion_id}/rollback", method: "POST", auth: "none", risk: "write" } as const,
-  "suggestions.cancel": { path: "/suggestions/{suggestion_id}/cancel", method: "POST", auth: "none", risk: "write" } as const,
-  "suggestions.retry": { path: "/suggestions/{suggestion_id}/retry", method: "POST", auth: "none", risk: "write" } as const,
-  "chat.reset": { path: "/chat/reset", method: "POST", auth: "none", risk: "read" } as const,
-  "chat.stream": { path: "/chat/stream", method: "POST", auth: "none", risk: "read" } as const,
-  "simulation.scenarios": { path: "/simulation/scenarios", method: "GET", auth: "none", risk: "read" } as const,
-  "simulation.run": { path: "/simulation/run", method: "POST", auth: "none", risk: "read" } as const,
-  "simulation.compare": { path: "/simulation/compare", method: "POST", auth: "none", risk: "read" } as const,
-  "simulation.history": { path: "/simulation/history", method: "GET", auth: "none", risk: "read" } as const,
-  "simulation.result": { path: "/simulation/result/{run_id}", method: "GET", auth: "none", risk: "read" } as const,
-  "twin.mapf": { path: "/twin/mapf", method: "POST", auth: "none", risk: "read" } as const,
-  "twin.jobasrp": { path: "/twin/jobasrp", method: "POST", auth: "none", risk: "read" } as const,
-  "twin.agv": { path: "/twin/agv", method: "POST", auth: "none", risk: "write-simulation" } as const,
-  "twin.device-signals": { path: "/twin/device-signals", method: "GET", auth: "none", risk: "read" } as const,
-  "twin.vision": { path: "/twin/vision", method: "POST", auth: "none", risk: "read" } as const,
-  "ocr.status": { path: "/ocr/status", method: "GET", auth: "none", risk: "read" } as const,
-  "ocr.reconcile": { path: "/ocr/reconcile", method: "POST", auth: "none", risk: "write-audit-only" } as const,
-  "analytics.roi": { path: "/analytics/roi", method: "GET", auth: "none", risk: "read" } as const,
-  "analytics.roi-baselines": { path: "/analytics/roi/baselines", method: "GET", auth: "none", risk: "read" } as const,
-  "analytics.roi-baseline-add": { path: "/analytics/roi/baselines", method: "POST", auth: "none", risk: "write" } as const,
+  "health": { path: "/health", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "tools": { path: "/tools", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "chat": { path: "/chat", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "forms.list": { path: "/forms", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "form.chat": { path: "/form/chat", method: "POST", auth: "bearer:write", risk: "write-preview" } as const,
+  "operation-logs.create": { path: "/operation-logs", method: "POST", auth: "bearer:write", risk: "write" } as const,
+  "suggestions.list": { path: "/suggestions", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "suggestions.create": { path: "/suggestions", method: "POST", auth: "bearer:write", risk: "write" } as const,
+  "suggestions.sweep": { path: "/suggestions/sweep", method: "POST", auth: "bearer:write", risk: "write-audit-only" } as const,
+  "suggestions.get": { path: "/suggestions/{suggestion_id}", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "suggestions.log": { path: "/suggestions/{suggestion_id}/log", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "suggestions.trace.get": { path: "/suggestions/{suggestion_id}/execution-trace", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "suggestions.trace.create": { path: "/suggestions/{suggestion_id}/execution-trace", method: "POST", auth: "bearer:write", risk: "write" } as const,
+  "execution-traces.list": { path: "/execution-traces", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "suggestions.approve": { path: "/suggestions/{suggestion_id}/approve", method: "POST", auth: "bearer:approve", risk: "approve" } as const,
+  "suggestions.reject": { path: "/suggestions/{suggestion_id}/reject", method: "POST", auth: "bearer:approve", risk: "approve" } as const,
+  "suggestions.rollback": { path: "/suggestions/{suggestion_id}/rollback", method: "POST", auth: "bearer:approve", risk: "approve" } as const,
+  "suggestions.cancel": { path: "/suggestions/{suggestion_id}/cancel", method: "POST", auth: "bearer:approve", risk: "approve" } as const,
+  "suggestions.retry": { path: "/suggestions/{suggestion_id}/retry", method: "POST", auth: "bearer:approve", risk: "approve" } as const,
+  "chat.reset": { path: "/chat/reset", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "chat.stream": { path: "/chat/stream", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "simulation.scenarios": { path: "/simulation/scenarios", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "simulation.run": { path: "/simulation/run", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "simulation.compare": { path: "/simulation/compare", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "simulation.history": { path: "/simulation/history", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "simulation.result": { path: "/simulation/result/{run_id}", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "twin.mapf": { path: "/twin/mapf", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "twin.jobasrp": { path: "/twin/jobasrp", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "twin.agv": { path: "/twin/agv", method: "POST", auth: "bearer:write", risk: "write-simulation" } as const,
+  "twin.agv-config": { path: "/twin/agv/config", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "twin.device-signals": { path: "/twin/device-signals", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "twin.vision": { path: "/twin/vision", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "ocr.status": { path: "/ocr/status", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "ocr.reconcile": { path: "/ocr/reconcile", method: "POST", auth: "bearer:write", risk: "write-audit-only" } as const,
+  "analytics.roi": { path: "/analytics/roi", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "analytics.roi-baselines": { path: "/analytics/roi/baselines", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "analytics.roi-baseline-add": { path: "/analytics/roi/baselines", method: "POST", auth: "bearer:write", risk: "write" } as const,
+  "events.ingest": { path: "/events/ingest", method: "POST", auth: "bearer:write", risk: "write" } as const,
+  "security.acl": { path: "/security/acl", method: "GET", auth: "bearer:admin", risk: "admin" } as const,
+  "proactive.status": { path: "/proactive/status", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "proactive.run": { path: "/proactive/run", method: "POST", auth: "bearer:write", risk: "write" } as const,
+  "metrics.prometheus": { path: "/metrics", method: "GET", auth: "bearer:admin", risk: "admin" } as const,
+  "metrics.summary": { path: "/metrics/summary", method: "GET", auth: "bearer:admin", risk: "admin" } as const,
+  "metrics.catalog": { path: "/metrics/catalog", method: "GET", auth: "bearer:admin", risk: "admin" } as const,
+  "suggestions.rollbackCapability": { path: "/suggestions/{suggestion_id}/rollback-capability", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "calibration.get": { path: "/calibration", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "calibration.update": { path: "/calibration", method: "POST", auth: "bearer:admin", risk: "admin" } as const,
+  "analytics.roi.abSignificance": { path: "/analytics/roi/ab-significance", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "analytics.roi.abSignificanceCompute": { path: "/analytics/roi/ab-significance", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "releaseGate.status": { path: "/release-gate", method: "GET", auth: "bearer:read", risk: "read" } as const,
 } as const;
 
 export const WMS_ENDPOINTS = {
@@ -361,7 +375,16 @@ export const WMS_CRUD_GROUPS = {
   "wmsZone": { page: WMS_ENDPOINTS["wmsZone.page"], detail: WMS_ENDPOINTS["wmsZone.detail"], list: WMS_ENDPOINTS["wmsZone.list"], add: WMS_ENDPOINTS["wmsZone.add"], update: WMS_ENDPOINTS["wmsZone.update"], delete: WMS_ENDPOINTS["wmsZone.delete"] } as const,
 } as const;
 
-export const API_CONTRACT_VERSION = "1.0.6";
+export const API_CONTRACT_VERSION = "1.1.4";
+
+/** 审批状态机唯一真源：wms-ai-agent/app/audit/state.py（由契约生成器同步，禁止手改） */
+export const AUDIT_STATE_MACHINE = {"sourceOfTruth": "app/audit/state.py", "states": ["approved", "cancelled", "executed", "executing", "failed", "pending", "rejected", "rolled_back"], "actions": ["approve", "cancel", "claim", "execute", "fail", "reject", "retry", "rollback"], "transitions": {"pending": {"approve": "approved", "reject": "rejected", "cancel": "cancelled"}, "approved": {"execute": "executed", "fail": "failed", "cancel": "cancelled", "claim": "executing"}, "executing": {"execute": "executed", "fail": "failed"}, "rejected": {}, "executed": {"rollback": "rolled_back"}, "failed": {"retry": "pending", "rollback": "rolled_back"}, "rolled_back": {}, "cancelled": {}}, "terminalStates": ["cancelled", "rejected", "rolled_back"], "failedRetryTarget": "pending", "failedRetryRequiresManualReapproval": true, "explicitlyForbidden": [{"from": "failed", "action": "retry", "target": "approved", "reason": "失败重试必须先回 PENDING 重新人工审批，禁止自动执行或沿用首次批准"}], "forbiddenTransitionCount": 52} as const;
+
+/** 禁止 FAILED → retry → approved：失败重试必须先回 PENDING 重新人工审批 */
+export function isAllowedAuditTransition(status: string, action: string): boolean {
+  const rows = (AUDIT_STATE_MACHINE.transitions as Record<string, Record<string, string>>)[status];
+  return Boolean(rows && action in rows);
+}
 
 /** 把 /suggestions/{suggestion_id} 这类路径模板替换为真实值 */
 export function bindPath(

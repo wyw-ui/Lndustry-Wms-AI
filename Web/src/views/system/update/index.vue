@@ -51,7 +51,7 @@ import { getAPI } from "/@/utils/axios-utils";
 import { authAll } from "/@/utils/authFunction";
 import { BackupOutput, SysUpdateApi } from "/@/api-services";
 import commonFunction from "/@/utils/commonFunction";
-import NoticeBar from "/@/components/noticeBar/index.vue";
+import _NoticeBar from "/@/components/noticeBar/index.vue";
 
 const { copyText } = commonFunction();
 const state = reactive({
@@ -167,7 +167,7 @@ const getWebHookKey = async () => {
 }
 
 // 错误处理
-const handleError = (message: string, error: any) => {
+const handleError = (message: string, _error: any) => {
     ElMessage.error(`${message}，请稍后再试。`);
 };
 

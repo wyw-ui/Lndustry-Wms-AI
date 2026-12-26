@@ -99,7 +99,8 @@ def test_labor_forecast_and_empty():
     assert result["forecast_labor_hours"] > 0 and result["suggested_headcount"] > 0
     assert "人力当量" in result["headcount_note"]
     empty = forecast_labor([], [], days=7)
-    assert empty["avg_orders_per_day"] == 0 and empty["suggested_headcount"] == 0
+    assert empty["avg_orders_per_day"] == 0 and empty["suggested_headcount"] is None
+    assert empty["data_status"] == "insufficient_data" and empty["insufficient_data_reason"]
 
 
 def test_anomalies_detected_and_clean():
@@ -247,3 +248,25 @@ def test_replenishment_conservative_when_arrival_days_none(monkeypatch):
     # 现货 5 + 在途 100 若计入则 effective=105；未知到货保守不计入 → effective=5
     assert Decimal(result[0]["effective_available_qty"]) == Decimal("5")
     assert Decimal(result[0]["in_transit_qty"]) == Decimal("100")
+
+
+def test_maintenance_risk_unknown_when_under_two_timed_records():
+    """P1-3：带时间记录 <2 次时 interval 退化为配置周期，风险强制未知，不用假数据出真结论。"""
+    from datetime import timedelta
+
+    device = Device(id=1, code="D1", name="设备1", maintain_cycle=30)
+    one_record = [
+        MaintenanceRecord(id=1, record_no="M1", device_id=1, report_time=BASE - timedelta(days=100), labor_minutes=60, total_cost=Decimal("100")),
+    ]
+    row = predict_maintenance([device], one_record, as_of=BASE)[0]
+    assert row["risk_level"] == "未知"
+    assert "不足2次" in row["risk_basis"]
+    assert row["avg_interval_days"] == 30
+
+    # 两条有效记录则 interval 为真实平均间隔，风险基准切换到真实间隔。
+    two_records = one_record + [
+        MaintenanceRecord(id=2, record_no="M2", device_id=1, report_time=BASE - timedelta(days=5), labor_minutes=60, total_cost=Decimal("100")),
+    ]
+    row2 = predict_maintenance([device], two_records, as_of=BASE)[0]
+    assert row2["risk_level"] != "未知"
+    assert "真实平均间隔" in row2["risk_basis"]

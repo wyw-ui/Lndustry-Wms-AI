@@ -39,7 +39,7 @@ class EndNode extends CircleNode {
 }
 
 class EndNodeModel extends CircleNodeModel {
-    initNodeData(data) {
+    initNodeData(data: any) {
         data.text = {
             value: (data.text && data.text.value) || '',
             x: data.x,
@@ -51,9 +51,9 @@ class EndNodeModel extends CircleNodeModel {
     // 自定义锚点样式
     getAnchorStyle() {
         const style = super.getAnchorStyle()
-        style.hover.r = 8
-        style.hover.fill = 'rgb(24, 125, 255)'
-        style.hover.stroke = 'rgb(24, 125, 255)'
+        style.hover!.r = 8
+        style.hover!.fill = 'rgb(24, 125, 255)'
+        style.hover!.stroke = 'rgb(24, 125, 255)'
         return style
     }
     // 自定义节点outline

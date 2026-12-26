@@ -19,6 +19,11 @@ class SimulationScenario(BaseModel):
     breakdown_duration_minutes: float = Field(0.0, ge=0, description="停机持续分钟；0 表示不注入")
     device_limit: int = Field(0, ge=0, le=50, description="反事实：只启用 N 台堆垛机；0 表示用真实全部")
     virtual_agv_count: int = Field(0, ge=0, le=20, description="注入虚拟 AGV 台数；真实设备库无 AGV 时仅作仿真假设")
+    # P2-3/P2-4：站台有限缓存与到达时间建模（默认保持既有基线口径）
+    dock_capacity: int = Field(0, ge=0, le=100, description="站台缓存位数；0=无穷容量（基线假设）")
+    dock_service_minutes: float = Field(0.5, ge=0, le=60, description="单任务站台占用分钟；仅 dock_capacity>0 时生效")
+    arrival_model: str = Field("simultaneous", description="到达模型 simultaneous/timestamps/poisson")
+    arrival_rate_per_hour: float = Field(0.0, ge=0, le=10000, description="泊松到达率（单/小时）；仅 arrival_model=poisson 时生效")
 
 
 class SimulationRunRequest(SimulationScenario):
@@ -31,5 +36,5 @@ class SimulationCompareRequest(BaseModel):
     seed: int = Field(42, description="订单抽样随机种子")
     baseline: SimulationScenario = Field(default_factory=SimulationScenario)
     candidate: SimulationScenario = Field(default_factory=lambda: SimulationScenario(
-        wave_strategy="SAVINGS", routing_strategy="S_SHAPE"
+        wave_strategy="AUTO", routing_strategy="S_SHAPE"
     ))

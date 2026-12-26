@@ -565,7 +565,7 @@ export class RackScene {
 		this.composer.addPass(this.bloomPass);
 		this.outputPass = new OutputPass();
 		this.composer.addPass(this.outputPass);
-		this.smaaPass = new SMAAPass(w, h);
+		this.smaaPass = new SMAAPass();
 		this.composer.addPass(this.smaaPass);
 		this.sizePostProcessing(w, h);
 	}

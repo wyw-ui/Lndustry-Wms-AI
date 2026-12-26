@@ -23,12 +23,17 @@ export const FIELD_LABELS: Record<string, string> = {
 	sku_count: '物料数', avg_orders_per_day: '日均订单数',
 
 	severity: '严重度', clue: '线索', data_quality: '数据质量',
+	data_completeness: '数据完整度（仅样本规模·非推荐正确率）',
+	input_quality_confidence: '输入数据质量置信度（非推荐正确率）',
+	deprecated: '旧字段已弃用标记',
+	deprecated_fields: '已弃用旧字段清单',
+	interpretation_warning: '口径强提示（非推荐正确率·须现场逐条验收）',
 	anchor_assumption: '锚点假设', sample_days: '样本天数',
 	requires_confirmation: '需人工确认', expected_gain: '预期收益',
 	clustering_basis: '分组依据', priority_distribution: '优先级分布',
 	risk_level: '风险等级', days_to_stockout: '预计缺货天数',
 	estimated_distance: '预估距离', estimated_minutes: '预估耗时',
-	stop_count: '停靠点数', suggested_headcount: '建议人数',
+	stop_count: '停靠点数', suggested_headcount: '日均人力当量FTE（非排班人数）',
 	delay_hours: '延迟小时数', next_maintenance_window: '下次维护窗口',
 	avg_interval_days: '平均间隔天数',
 	device_name: '设备名称', device_code: '设备编码', maintenance_type: '维护类型',
@@ -63,6 +68,8 @@ export const SKIP_KEYS = new Set([
 	'execution_mode', 'input_params_json', 'content_json', 'execution_result_json',
 	'id', 'created_at', 'updated_at', 'approved_at', 'executed_at',
 	'value', 'unit',
+	// P1-G：旧字段 deprecated，前端不渲染；仅保留 API/报表兼容
+	'recommendation_confidence',
 ]);
 
 
@@ -73,6 +80,19 @@ export function isTechnicalKey(key: string): boolean {
 
 export function labelOf(key: string): string {
 	return FIELD_LABELS[key] || (isTechnicalKey(key) ? '业务信息' : key);
+}
+
+// 字段口径提示：避免把“输入数据质量”误读为“推荐正确率”。
+export const FIELD_TOOLTIPS: Record<string, string> = {
+	confidence: '已弃用字段，等同数据完整度，仅反映样本规模，不是推荐正确率。',
+	data_completeness: '输入数据完整度（样本天数与流水规模），不是推荐正确率；推荐正确性须现场按业务规则逐条验收。',
+	input_quality_confidence: '输入数据质量置信度（0~1 经验分档，随样本规模与缺重量比例变化），不是推荐正确率、历史命中率或统计置信区间；推荐正确性须现场按『重品不上高层』等规则逐条验收。',
+	recommendation_confidence: '已弃用别名，请改用 input_quality_confidence；这是输入数据质量置信度，不是推荐正确率；前端不渲染该字段。',
+	interpretation_warning: '0 建议 + 1.00 仅表示输入数据完整但样本不足/无满足规则的建议，不是推荐正确率，须现场按业务规则逐条验收。',
+};
+
+export function tooltipOf(label: string): string | undefined {
+	return FIELD_TOOLTIPS[label] || Object.entries(FIELD_TOOLTIPS).find(([k]) => label.includes(FIELD_LABELS[k] || k))?.[1];
 }
 
 
@@ -100,8 +120,8 @@ const VALUE_LABELS: Record<string, string> = {
 	PUTAWAY_EMPTY: '空库位优先上架',
 	EMPTY_LOCATION: '空库位优先',
 	SKU: '物料', sku: '物料',
-	SAVINGS: '节约法分组',
-	SEED: '种子分批',
+	SAVINGS: '节约法分组（实验/仅诊断·已自动降级·大样本劣于AUTO 6-18%·不参与默认推荐）',
+	SEED: '种子分批（已废弃）',
 	SEED_AND_SHIFT_LOCAL_SEARCH: '种子分批加邻域优化',
 	CLARKE_WRIGHT_SAVINGS: '克拉克赖特节约法',
 	S_SHAPE: 'S形路径',

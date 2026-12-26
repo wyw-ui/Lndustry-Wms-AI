@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import contextvars
@@ -54,7 +53,6 @@ def _get(path: str, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _humanize_putaway_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    ""
     out: list[dict[str, Any]] = []
     for row in rows or []:
         item = dict(row)
@@ -78,7 +76,6 @@ def _humanize_putaway_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _as_float(value: Any, default: float | None = None) -> float | None:
-    ""
     if value is None or isinstance(value, bool):
         return default
     try:
@@ -101,7 +98,6 @@ def _first(item: dict[str, Any], keys: tuple[str, ...]) -> Any:
 
 
 def _location_coords(code: Any) -> tuple[float, float] | None:
-    ""
     numbers = [int(part) for part in re.findall(r"\d+", str(code or ""))]
     if len(numbers) < 2:
         return None
@@ -151,7 +147,6 @@ def _material_label(item: dict[str, Any]) -> str:
 
 
 def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    ""
     cfg = algorithm_section("backend_arbitration")
     prior_base = float(cfg.get("candidate_prior_base", 0) or 0)
     prior_step = float(cfg.get("candidate_prior_step", 0) or 0)
@@ -202,6 +197,18 @@ def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "container_code": row.get("containerCode", "") or row.get("ContainerCode", ""),
             "strategy_code": row.get("strategyCode", "") or row.get("StrategyCode", ""),
         }
+        # P1-8：仲裁规则透明化——披露权重，并记录「后台首选 vs AI 仲裁首选」是否分歧。
+        backend_top = candidates[0].get("locationCode") if candidates else None
+        final["arbitration_basis"] = {
+            "candidate_prior_base": prior_base,
+            "candidate_prior_step": prior_step,
+            "backend_top_location": backend_top,
+            "arbitrated_top_location": best.get("locationCode", ""),
+            "disagrees_with_backend": bool(
+                backend_top and best.get("locationCode") and backend_top != best.get("locationCode")
+            ),
+            "note": "按候选顺序先验 + 策略代价 + 剩余承载 + 空位优先综合排序；与 suggest_locations 评分口径不同，属平台融合仲裁",
+        }
         if best.get("剩余承重kg") is not None:
             final["剩余承重kg"] = best["剩余承重kg"]
         final_rows.append(final)
@@ -209,7 +216,6 @@ def _arbitrate_putaway(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _arbitrate_pick(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    ""
     if not rows:
         return []
     ordered_codes = _route_order([row.get("locationCode") for row in rows])
@@ -271,7 +277,6 @@ def _compose_final_answer(
 
 
 def _comparison_block(raw_rows: list[dict[str, Any]], final_rows: list[dict[str, Any]], kind: str) -> str:
-    ""
     raw_codes: list[str] = []
     for row in raw_rows:
         for candidate in row.get("candidates") or []:
@@ -296,12 +301,10 @@ def _comparison_block(raw_rows: list[dict[str, Any]], final_rows: list[dict[str,
 
 
 def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
-    ""
 
     def wms_recommend_putaway(
         inbound_order_id: int, top_n: int = 3, strategy_code: str | None = None, compare: bool = False
     ) -> dict[str, Any]:
-        ""
         result = _get(
             "/api/wmsInboundOrder/recommendPutawayTargets",
             {"orderId": inbound_order_id, "topN": top_n, "strategyCode": strategy_code},
@@ -344,7 +347,6 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
         strategy_code: str | None = None,
         compare: bool = False,
     ) -> dict[str, Any]:
-        ""
         params: dict[str, Any] = {"StrategyCode": strategy_code}
         if wave_id and wave_id > 0:
             params["WaveId"] = wave_id

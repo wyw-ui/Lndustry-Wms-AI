@@ -85,12 +85,18 @@ export function buildHall(mats: TwinMaterials, tex: TwinTextures, kit: TwinKit):
 			hazardM.push(kit.matrix(x, 0.85, z, 0.6, 1.3, 0.5));
 		}
 	}
+	const colZsEast = [-6, 2, 13.0, 22.0]; // 东墙柱避开卷帘门（z 6.55..12.45 / 13.55..19.45）
 	for (const z of colZsShort) {
-		for (const x of [minX + 0.55, maxX - 0.55]) {
-			kit.boxMesh(group, mats.columnSteel, [0.46, H, 0.56], [x, H / 2, z]);
-			kit.boxMesh(group, mats.darkSteel, [0.86, 0.14, 1.0], [x, 0.07, z]);
-			hazardM.push(kit.matrix(x, 0.85, z, 0.5, 1.3, 0.6));
-		}
+		const x = minX + 0.55;
+		kit.boxMesh(group, mats.columnSteel, [0.46, H, 0.56], [x, H / 2, z]);
+		kit.boxMesh(group, mats.darkSteel, [0.86, 0.14, 1.0], [x, 0.07, z]);
+		hazardM.push(kit.matrix(x, 0.85, z, 0.5, 1.3, 0.6));
+	}
+	for (const z of colZsEast) {
+		const x = maxX - 0.55;
+		kit.boxMesh(group, mats.columnSteel, [0.46, H, 0.56], [x, H / 2, z]);
+		kit.boxMesh(group, mats.darkSteel, [0.86, 0.14, 1.0], [x, 0.07, z]);
+		hazardM.push(kit.matrix(x, 0.85, z, 0.5, 1.3, 0.6));
 	}
 	group.add(instanced(kit, mats.hazard, hazardM, false, true));
 
@@ -99,7 +105,11 @@ export function buildHall(mats: TwinMaterials, tex: TwinTextures, kit: TwinKit):
 	kit.boxMesh(group, mats.trussSteel, [W - 1, 0.22, 0.16], [cx, 10.4, minZ + 0.12], undefined, { cast: false });
 	kit.boxMesh(group, mats.trussSteel, [0.16, 0.22, D - 1], [minX + 0.12, 5.6, cz], undefined, { cast: false });
 	kit.boxMesh(group, mats.trussSteel, [0.16, 0.22, D - 1], [minX + 0.12, 10.4, cz], undefined, { cast: false });
-	kit.boxMesh(group, mats.trussSteel, [0.16, 0.22, D - 1], [maxX - 0.12, 5.5, cz], undefined, { cast: false });
+	// 东墙檩条避开卷帘门头（z 6.55..12.45 / 13.55..19.45），与南北西三墙对齐改为两段式
+	kit.boxMesh(group, mats.trussSteel, [0.16, 0.22, 21], [maxX - 0.12, 5.6, -4], undefined, { cast: false });
+	kit.boxMesh(group, mats.trussSteel, [0.16, 0.22, 1], [maxX - 0.12, 5.6, 13], undefined, { cast: false });
+	kit.boxMesh(group, mats.trussSteel, [0.16, 0.22, 5], [maxX - 0.12, 5.6, 22], undefined, { cast: false });
+	kit.boxMesh(group, mats.trussSteel, [0.16, 0.22, D - 1], [maxX - 0.12, 11.9, cz], undefined, { cast: false });
 
 	// ===== 高窗采光带：发光天光 + 窗框 + 竖梃 =====
 	const frameM: THREE.Matrix4[] = [];
@@ -143,7 +153,7 @@ export function buildHall(mats: TwinMaterials, tex: TwinTextures, kit: TwinKit):
 			box(mid, yc + h * 0.12, len, 0.08);
 		}
 	};
-	const spanCols = (cols: number[], gap: number, z = 0): Array<[number, number]> => {
+	const spanCols = (cols: number[], gap: number, _z = 0): Array<[number, number]> => {
 		const bays: Array<[number, number]> = [];
 		for (let i = 0; i < cols.length - 1; i++) bays.push([cols[i] + gap, cols[i + 1] - gap]);
 		return bays;
@@ -155,7 +165,7 @@ export function buildHall(mats: TwinMaterials, tex: TwinTextures, kit: TwinKit):
 	addWindowBand(false, minX + 0.06, spanCols(sideCols, 1.1), 6.5, 9.9, 1);
 	// 南墙（相机身后）与东墙：同样开窗，保证环视时不穿帮
 	addWindowBand(true, maxZ - 0.06, spanCols(colXs, 1.15), 6.5, 9.9, -1);
-	addWindowBand(false, maxX - 0.06, spanCols(sideCols, 1.1), 8.6, 11.2, -1);
+	addWindowBand(false, maxX - 0.06, spanCols([minZ + 1, ...colZsEast, maxZ - 1], 1.1), 8.6, 11.2, -1);
 	group.add(instanced(kit, mats.darkSteel, frameM, false, false));
 
 	// ===== 屋面压型钢板 + 采光带 =====
@@ -201,14 +211,14 @@ export function buildHall(mats: TwinMaterials, tex: TwinTextures, kit: TwinKit):
 	const lampFaceM: THREE.Matrix4[] = [];
 	const rodM: THREE.Matrix4[] = [];
 	const lampXs = [-28, -19.5, -11, -2.5, 6, 14.5, 23, 31.5];
-	const lampZs = [-7, 1, 9, 17];
+	const lampZs = [-6, 2, 10, 18]; // 与屋架纵向系杆/檩条对齐，吊杆顶端落在系杆底面
 	const lightSpots: Array<[number, number, number]> = [];
 	for (const x of lampXs) {
 		for (const z of lampZs) {
 			lampBodyM.push(kit.matrix(x, 10.92, z, 2.3, 0.14, 0.72));
 			lampFaceM.push(kit.matrix(x, 10.84, z, 2.05, 0.04, 0.5));
-			rodM.push(kit.matrix(x - 0.8, 11.7, z, 0.035, 1.5, 0.035));
-			rodM.push(kit.matrix(x + 0.8, 11.7, z, 0.035, 1.5, 0.035));
+			rodM.push(kit.matrix(x - 0.8, 12.32, z, 0.035, 2.64, 0.035));
+			rodM.push(kit.matrix(x + 0.8, 12.32, z, 0.035, 2.64, 0.035));
 		}
 	}
 	group.add(instanced(kit, mats.lampBody, lampBodyM, false, false));
@@ -270,7 +280,7 @@ export function buildHall(mats: TwinMaterials, tex: TwinTextures, kit: TwinKit):
 	// 装卸口前作业区（警示斜纹边框）
 	for (const z of [9.5, 16.5]) {
 		const stripMat = mats.hazard;
-		const hat = kit.boxMesh(group, stripMat, [0.3, 0.012, 6.4], [34.7, 0.02, z], undefined, { cast: false });
+		const hat = kit.boxMesh(group, stripMat, [0.3, 0.012, 6.4], [33.8, 0.02, z], undefined, { cast: false });
 		hat.userData.noShadow = true;
 	}
 
@@ -315,9 +325,9 @@ export function buildHall(mats: TwinMaterials, tex: TwinTextures, kit: TwinKit):
 		board.rotation.y = rotY;
 		group.add(board);
 	};
-	wallSign('智能立体库', 'AS/RS-01  ·  WMS DIGITAL TWIN', 15.2, 3.8, [4.2, 11.75, minZ + 0.09], 0, 'blue');
-	wallSign('出库暂存区', 'OUTBOUND STAGING', 9, 2.25, [24, 8.3, minZ + 0.09], 0, 'green');
-	wallSign('入库输送线', 'INBOUND CONVEYOR', 7.2, 1.8, [-17, 6.9, maxZ - 0.09], Math.PI, 'dark');
+	wallSign('智能立体库', 'AS/RS-01  ·  WMS DIGITAL TWIN', 12, 1.25, [4.2, 11.34, minZ + 0.38], 0, 'blue');
+	wallSign('出库暂存区', 'OUTBOUND STAGING', 8, 1.25, [24, 11.34, minZ + 0.38], 0, 'green');
+	wallSign('入库输送线', 'INBOUND CONVEYOR', 7.2, 1.25, [-17, 11.34, maxZ - 0.38], Math.PI, 'dark');
 
 	// ===== 调度控制室（玻璃观察亭） =====
 	const cabin = new THREE.Group();

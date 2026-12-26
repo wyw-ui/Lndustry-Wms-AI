@@ -42,8 +42,8 @@
 					<el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24" class="mb20">
 						<el-tabs v-model="state.activeName" addable @tab-add="addParams()">
 							<el-tab-pane label="Headers" name="1">
-								<template v-for="(item, index) in state.ruleForm.headers" :key="index">
-                                    <div class="flex flex-items-center">
+								<template v-for="(item, index) in state.ruleForm.headers">
+                                    <div :key="index" class="flex flex-items-center">
                                         <div class="flex-auto">
                                             <el-row :gutter="15" class="w100">
                                                 <el-col :xs="24" :sm="7" :md="7" :lg="7" :xl="7" class="mt5 mb5">
@@ -61,8 +61,8 @@
                                 </template>
 							</el-tab-pane>
 							<el-tab-pane label="Body" name="2">
-                                <template v-for="(item, index) in state.ruleForm.requestParameters" :key="index">
-                                    <div class="flex flex-items-center">
+                                <template v-for="(item, index) in state.ruleForm.requestParameters">
+                                    <div :key="index" class="flex flex-items-center">
                                         <div class="flex-auto">
                                             <el-row :gutter="15" class="w100">
                                                 <el-col :xs="24" :sm="7" :md="7" :lg="7" :xl="7" class="mt5 mb5">
@@ -80,8 +80,8 @@
                                 </template>
 							</el-tab-pane>
 							<el-tab-pane label="Path" name="3">
-                                <template v-for="(item, index) in state.ruleForm.pathParameters" :key="index">
-                                    <div class="flex flex-items-center">
+                                <template v-for="(item, index) in state.ruleForm.pathParameters">
+                                    <div :key="index" class="flex flex-items-center">
                                         <div class="flex-auto">
                                             <el-row :gutter="15" class="w100">
                                                 <el-col :xs="24" :sm="7" :md="7" :lg="7" :xl="7" class="mt5 mb5">
@@ -99,8 +99,8 @@
                                 </template>
 							</el-tab-pane>
 							<el-tab-pane label="Query" name="4">
-                                <template v-for="(item, index) in state.ruleForm.queryParameters" :key="index">
-                                    <div class="flex flex-items-center">
+                                <template v-for="(item, index) in state.ruleForm.queryParameters">
+                                    <div :key="index" class="flex flex-items-center">
                                         <div class="flex-auto">
                                             <el-row :gutter="15" class="w100">
                                                 <el-col :xs="24" :sm="7" :md="7" :lg="7" :xl="7" class="mt5 mb5">
@@ -135,6 +135,7 @@
 import { reactive, ref } from 'vue';
 import {SysCommonApi} from "/@/api-services";
 import {getAPI} from "/@/utils/axios-utils";
+import type { StressTestInput } from "/@/api-services/models";
 
 const emits = defineEmits(['refreshData']);
 const ruleFormRef = ref();
@@ -148,10 +149,10 @@ const state = reactive({
 		numberOfRounds: 1,
 		numberOfRequests: 100,
 		maxDegreeOfParallelism: 200,
-		requestParameters: [[]] as [[]] | {},
-		queryParameters: [[]] as [[]] | {},
-		pathParameters: [[]] as [[]] | {},
-		headers: [[]] as [[]] | {},
+		requestParameters: [] as [string | null, any][] | Record<string, any>,
+		queryParameters: [] as [string | null, any][] | Record<string, any>,
+		pathParameters: [] as [string | null, any][] | Record<string, any>,
+		headers: [] as [string | null, any][] | Record<string, any>,
 	},
 });
 
@@ -184,7 +185,7 @@ const submit = () => {
 			state.loading = true;
 
 			// 创建一个新的对象来保存格式化后的数据
-			const formattedRuleForm = {
+			const formattedRuleForm: Record<string, any> = {
 				...state.ruleForm,
 				headers: formatParameter(state.ruleForm.headers),
 				pathParameters: formatParameter(state.ruleForm.pathParameters),
@@ -199,7 +200,7 @@ const submit = () => {
 				}
 			});
 
-			emits('refreshData', await getAPI(SysCommonApi).apiSysCommonStressTestPost(formattedRuleForm,{ timeout: 0 }).then(res => res.data.result));
+			emits('refreshData', await getAPI(SysCommonApi).apiSysCommonStressTestPost(formattedRuleForm as StressTestInput, { timeout: 0 }).then(res => res.data.result));
 			state.isShowDialog = false;
 		} finally {
 			state.loading = false;
@@ -210,10 +211,11 @@ const submit = () => {
 // 添加参数
 const addParams = () => {
 	const paramType = ['headers', 'requestParameters', 'pathParameters', 'queryParameters'][+state.activeName - 1];
-	if (Array.isArray(state.ruleForm[paramType])) {
-		state.ruleForm[paramType].push([null, null]);
-	} else if (typeof state.ruleForm[paramType] === 'object') {
-		state.ruleForm[paramType] = [[null, null]];
+	const form = state.ruleForm as Record<string, any>;
+	if (Array.isArray(form[paramType])) {
+		form[paramType].push([null, null]);
+	} else if (typeof form[paramType] === 'object') {
+		form[paramType] = [[null, null]];
 	}
 };
 

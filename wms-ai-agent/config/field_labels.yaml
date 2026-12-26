@@ -84,6 +84,12 @@ default:
   severity: 严重度
   clue: 线索
   data_quality: 数据质量
+  data_completeness: 数据完整度（仅样本规模·非推荐正确率）
+  input_quality_confidence: 输入数据质量置信度（非推荐正确率）
+  deprecated: 旧字段已弃用标记
+  deprecated_fields: 已弃用旧字段清单
+  interpretation_warning: 口径强提示（非推荐正确率·须现场逐条验收）
+  recommendation_confidence: 输入数据质量置信度（已弃用·非推荐正确率）
   anchor_assumption: 锚点假设
   sample_days: 样本天数
   requires_confirmation: 需人工确认
@@ -95,7 +101,7 @@ default:
   estimated_distance: 预估距离
   estimated_minutes: 预估耗时
   stop_count: 停靠点数
-  suggested_headcount: 建议人数
+  suggested_headcount: 日均人力当量FTE（非排班人数）
   delay_hours: 延迟小时数
   next_maintenance_window: 下次维护窗口
   avg_interval_days: 平均间隔天数

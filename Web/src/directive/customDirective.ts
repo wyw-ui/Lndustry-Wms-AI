@@ -62,7 +62,7 @@ export function wavesDirective(app: App) {
  */
 export function dragDirective(app: App) {
 	app.directive('drag', {
-		mounted(el, binding) {
+		mounted(_el, binding) {
 			if (!binding.value) return false;
 
 			const dragDom = document.querySelector(binding.value[0]) as HTMLElement;

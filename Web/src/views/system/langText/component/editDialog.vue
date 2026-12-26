@@ -2,7 +2,7 @@
 import { ref, reactive, onMounted } from "vue";
 import { ElMessage } from "element-plus";
 import type { FormRules } from "element-plus";
-import { formatDate } from '/@/utils/formatTime';
+
 import { useSysLangTextApi } from '/@/api/system/sysLangText';
 
 //父级传递来的函数，用于回调

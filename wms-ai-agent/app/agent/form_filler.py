@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import json
@@ -47,7 +46,6 @@ def load_config() -> dict[str, Any]:
 
 
 def list_forms() -> list[dict[str, str]]:
-    ""
     cfg = load_config()
     return [
         {"key": key, "title": form.get("title", key), "hints": form.get("intent_hints", [])}
@@ -76,7 +74,6 @@ _STRATEGY_INTENT_RE = re.compile(
 
 
 async def detect_form(question: str, client: Any) -> str | None:
-    ""
     cfg = load_config()
     forms = cfg.get("forms") or {}
     if not forms:
@@ -132,7 +129,6 @@ _UPDATE_RE = re.compile(r"(修改|更改|改一下|改下|编辑|更新|调整|�
 
 
 def detect_form_mode(question: str) -> str:
-    ""
     text = str(question or "")
     if _UPDATE_RE.search(text) and not re.search(r"(新建|新增|填一|我要建|创建)", text):
         return "update"
@@ -158,7 +154,6 @@ _KEYWORD_STOPWORDS = {
 
 
 def extract_update_keyword(question: str, client: Any) -> str:
-    ""
     text = str(question or "")
 
     labelled = _LABEL_TOKEN_RE.search(text)
@@ -216,7 +211,6 @@ def build_form_state(
     message: str | None = None,
     mode: str = "create",
 ) -> dict[str, Any]:
-    ""
     cfg = load_config()
     form = (cfg.get("forms") or {}).get(form_key)
     if not form:
@@ -326,7 +320,6 @@ _WAREHOUSE_NO_RE = re.compile(r"(?:仓库|库位|库区|巷道)\s*\d+")
 
 
 def _extract_detail_rows(field: dict[str, Any], message: str) -> list[dict[str, Any]]:
-    ""
     item_fields = field.get("item_fields") or []
     if not item_fields:
         return []
@@ -396,7 +389,6 @@ _WAREHOUSE_TOKEN = r"([0-9]+|[一二三四五六七八九十]+)"
 def _extract_warehouse_fields(
     form: dict[str, Any], message: str, result: dict[str, Any]
 ) -> None:
-    ""
     text = str(message or "")
     for field in form.get("fields") or []:
         key = field.get("key")
@@ -613,7 +605,6 @@ def _drop_ambiguous_lookup_ids(
 async def extract_fields(
     form_key: str, message: str, client: Any, mode: str = "create"
 ) -> dict[str, Any]:
-    ""
     cfg = load_config()
     form = (cfg.get("forms") or {}).get(form_key)
     if not form:

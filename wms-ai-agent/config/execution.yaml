@@ -2,6 +2,12 @@
 # 可用 EXECUTION_MODE 环境变量覆盖（audit_only|api|sql|dry_run），用于故障路径验证。
 mode: audit_only
 
+# P3-12 审批失败重试上限与指数退避：超限必须转人工，禁止 FAILED→retry→PENDING 无限循环。
+retry_policy:
+  max_retries: 3
+  backoff_base_seconds: 30
+  backoff_max_seconds: 600
+
 audit_only:
   result_message: "审计闭环完成，未对业务库写入（后端不可达/默认安全模式）"
 
@@ -9,15 +15,25 @@ api:
   base_url: "http://127.0.0.1:5005"
   timeout_seconds: 3
   # 契约 1.0.6：执行工单写入采用标准 Idempotency-Key header + 写前按建议ID读回。
-  # apply_contract_refs 限定只对执行工单端点生效；refreshTotal 等非幂等端点不读回。
+  # apply_contract_refs 限定只对执行工单端点生效；refreshTotal 已被代码级黑名单禁止。
   idempotency:
     enabled: true
     header: "Idempotency-Key"
     apply_contract_refs: ["wmsAiExecution.create"]
+    # P0-C：api 模式下设为 true 时，未登记后端 Idempotency-Key 的端点（addWave/issue/createTask）
+    # 一律 fail-closed 拒绝写库；多实例立库现场应显式开启，直至后端补齐唯一键。
+    execution_requires_backend_idempotency: false
     lookup:
       contract_ref: wmsAiExecution.bySuggestion
       query_params:
         suggestionId: "${id}"
+  # 第 49 轮 fail-closed：api 模式所有写映射必须有 postcheck 读回端点，
+  # 未配置则启动校验拒绝、执行器写前拒绝；不得把「写请求 200」当业务结果已验证。
+  execution_requires_postcheck: true
+  postcheck:
+    contract_ref: wmsAiExecution.bySuggestion
+    query_params:
+      suggestionId: '${id}'
   # 【统一契约】路径只写在 config/api-contract.json；这里用 contract_ref 引用。
   # resolve_contract_refs() 会把 ref 展开为 path/http_method/url，业务参数仍留在本文件。
   endpoints:
@@ -32,7 +48,8 @@ api:
     predict_stockout:
       contract_ref: wmsAiExecution.create
     suggest_replenishment:
-      contract_ref: wmsInventory.refreshTotal
+      # 禁止直调 refreshTotal（覆盖重算、非幂等）；补货统一走待处理执行单。
+      contract_ref: wmsAiExecution.create
     suggest_transfer:
       contract_ref: wmsAiExecution.create
     forecast_labor:
@@ -54,18 +71,21 @@ api:
     suggest_replenishment:
       snapshot_tables: [inventory]
       snapshot_where:
-        id: "${input_params.warehouse_id}"
+        warehouse_id: "${input_params.warehouse_id}"
       precheck:
         contract_ref: wmsInventory.page
         query_params:
           warehouseId: "${input_params.warehouse_id}"
         guard: "result.total >= 1"
-        fail_message: "装载明细为空，拒绝覆盖重算库存"
+        fail_message: "库存校验未通过（该仓库库存记录为空），拒绝执行写库"
 
 # sql 模式默认不给任何 suggestion_type 配置映射，未映射时一律 failed，禁止写业务库。
 # 如确需启用，需在 whitelist 中登记表和列，并在 mappings 中给出字段路径；
 # 执行器只使用 YAML 中的标识符并参数化绑定值，不接受来自请求的 SQL 片段。
+# 硬原则 1（评审 P1-11）：AI 不直接写业务表。enabled 默认 false，代码层在 execute 前硬拒绝；
+# 仅当业务签字确认且写入目标为审计库时，才显式置 true。业务库写入一律走 api 执行器。
 sql:
+  enabled: false
   connection_env:
     host: DB_HOST
     port: DB_PORT

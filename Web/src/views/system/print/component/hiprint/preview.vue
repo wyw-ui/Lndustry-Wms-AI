@@ -81,7 +81,7 @@ const print = () => {
 			state.hiprintTemplate.print2(state.printData, state.printParam);
 
 			// 发送任务到打印机成功
-			state.hiprintTemplate.on('printSuccess', function (e: any) {
+			state.hiprintTemplate.on('printSuccess', function (_e: any) {
 				state.waitShowPrinter = false;
 			});
 			// 发送任务到打印机失败

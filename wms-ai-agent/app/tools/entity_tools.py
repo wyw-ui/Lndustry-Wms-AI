@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import logging
@@ -58,7 +57,6 @@ def entity_names() -> list[str]:
 
 
 def entity_titles() -> dict[str, str]:
-    ""
     forms_path = _PROJECT_ROOT / "config" / "form_definitions.yaml"
     titles: dict[str, str] = {}
     try:
@@ -79,7 +77,6 @@ def lookup_record(
     connection_kwargs: dict[str, Any],
     limit: int = 10,
 ) -> dict[str, Any]:
-    ""
     cfg = _load_catalog()
     spec = (cfg.get("entities") or {}).get(entity)
     if not spec:
@@ -165,7 +162,6 @@ _SPECIAL_COLUMNS = {
 
 
 def _field_to_column(key: str) -> str:
-    ""
     if key in _SPECIAL_COLUMNS:
         return _SPECIAL_COLUMNS[key]
     
@@ -176,7 +172,6 @@ def _field_to_column(key: str) -> str:
 def _table_columns(
     connection: Any, database: str, table: str
 ) -> set[str]:
-    ""
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
@@ -197,7 +192,6 @@ def load_existing_values(
     form: dict[str, Any] | None = None,
     message: str = "",
 ) -> tuple[dict[str, Any], str]:
-    ""
     titles = entity_titles()
     cfg = _load_catalog()
     entities = cfg.get("entities") or {}
@@ -385,7 +379,6 @@ def load_existing_values(
 def register_entity_tools(
     registry: ToolRegistry, connection_kwargs: dict[str, Any]
 ) -> ToolRegistry:
-    ""
     titles = entity_titles()
     names = entity_names()
     entity_desc = "、".join(f"{key}({titles.get(key, key)})" for key in names)

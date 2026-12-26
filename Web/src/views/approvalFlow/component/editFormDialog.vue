@@ -98,7 +98,7 @@ const state = reactive({
 	],
 });
 
-const rules = ref<FormRules>({});
+const _rules = ref<FormRules>({});
 
 onMounted(async () => {
 	var resDb = await getAPI(SysCodeGenApi).apiSysCodeGenDatabaseListGet();

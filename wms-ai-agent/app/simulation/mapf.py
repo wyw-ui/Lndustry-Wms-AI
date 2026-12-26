@@ -21,17 +21,31 @@ _MAX_AGENTS = 30  # prioritized 保守上限
 _MAX_GRID = 60  # 网格边长上限
 
 
+def _safe_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _build_grid(locations: list[Location]) -> tuple[list[list[int]], dict[tuple[int, int], list[str]], dict[str, tuple[int, int]], int, int]:
     """按 (row_no,col_no) 建平面网格；1=障碍, 0=可通行。
+
+    库位坐标包围盒即拣货平面：巷道/通道与库位格都可通行（0），库位格用
+    cell_to_codes / code_to_cell 标记为目标点。旧实现把非库位格全设为障碍，
+    只剩孤立的库位格，任何不相邻的目标都无路可走，MAPF 网格是反的。
 
     返回 (grid, cell_to_codes, code_to_cell, rows, cols)。
     cell_to_codes 保留该平面格上的所有真实库位编码（多层/双深位）；
     code_to_cell 让每个真实库位编码都能映射到平面格，避免有损覆盖。
     """
     pairs = [
-        (int(loc.row_no), int(loc.col_no))
+        (row, col)
         for loc in locations
-        if loc.row_no is not None and loc.col_no is not None
+        for row, col in [(_safe_int(loc.row_no), _safe_int(loc.col_no))]
+        if row is not None and col is not None
     ]
     if not pairs:
         return [], {}, {}, 0, 0
@@ -39,18 +53,38 @@ def _build_grid(locations: list[Location]) -> tuple[list[list[int]], dict[tuple[
     max_r, max_c = max(r for r, _ in pairs), max(c for _, c in pairs)
     rows, cols = max_r - min_r + 1, max_c - min_c + 1
     scale = max(1, (max(rows, cols) + _MAX_GRID - 1) // _MAX_GRID)
-    grid = [[1] * ((cols + scale - 1) // scale) for _ in range((rows + scale - 1) // scale)]
+    grid = [[0] * ((cols + scale - 1) // scale) for _ in range((rows + scale - 1) // scale)]
     cell_to_codes: dict[tuple[int, int], list[str]] = {}
     code_to_cell: dict[str, tuple[int, int]] = {}
     for loc in locations:
-        if loc.row_no is None or loc.col_no is None:
+        row, col = _safe_int(loc.row_no), _safe_int(loc.col_no)
+        if row is None or col is None:
             continue
-        cell = ((int(loc.row_no) - min_r) // scale, (int(loc.col_no) - min_c) // scale)
+        cell = ((row - min_r) // scale, (col - min_c) // scale)
         if 0 <= cell[0] < len(grid) and 0 <= cell[1] < len(grid[0]):
-            grid[cell[0]][cell[1]] = 0
             cell_to_codes.setdefault(cell, []).append(loc.code)
             code_to_cell[loc.code] = cell
     return grid, cell_to_codes, code_to_cell, len(grid), len(grid[0])
+
+
+# P2-2：求解器最优性保证与复杂度披露（复杂度为理论量级，实际受网格/智能体数影响）
+MAPF_SOLVER_QUALITY: dict[str, dict[str, str]] = {
+    "prioritized": {
+        "solution_quality": "suboptimal",
+        "optimality_note": "Prioritized Planning 按优先级逐台求解：完备性/解质量无保证，拥堵严重时可能死锁或给出较差解；"
+                           "计算快（近似 O(k×A*)），拥堵严重时建议改用 CBS/ECBS。",
+    },
+    "cbs": {
+        "solution_quality": "optimal",
+        "optimality_note": "CBS（Conflict-Based Search）在高层的冲突约束树上搜索：完备且 sum-of-costs 最优，"
+                           "最坏情况指数复杂度，大规模拥堵场景可能超时。",
+    },
+    "ecbs": {
+        "solution_quality": "bounded_suboptimal",
+        "optimality_note": "ECBS（Enhanced CBS）以有界次优换更快求解：sum-of-costs 不超过最优解 (1+ε) 倍，"
+                           "适合拥堵场景的次优快速解。",
+    },
+}
 
 
 def plan_mapf(
@@ -60,12 +94,82 @@ def plan_mapf(
     agv_count: int = 3,
     algorithm: str = "prioritized",
     max_agents: int = _MAX_AGENTS,
+    warehouse_type: str = "flat",
+    allow_multilevel_projection: bool = False,
+) -> dict[str, Any]:
+    """对真实出库单做 MAPF 时序拥堵仿真；所有返回分支统一携带投影审批字段。"""
+    result = _plan_mapf_impl(
+        orders=orders, locations=locations, agv_count=agv_count,
+        algorithm=algorithm, max_agents=max_agents, warehouse_type=warehouse_type,
+        allow_multilevel_projection=allow_multilevel_projection,
+    )
+    is_multilevel = (
+        str(warehouse_type or "flat").strip().lower() in {"multilevel", "multi_level", "asrs_multilevel", "多层"}
+        or len({
+            layer for loc in locations
+            for layer in [_safe_int(loc.layer_no)]
+            if layer is not None and layer > 0
+        }) > 1
+    )
+    accepted = bool(is_multilevel and allow_multilevel_projection)
+    result["projection_accepted"] = accepted
+    result.setdefault("manual_approval_required", accepted)
+    if accepted and not result.get("projection_risk_warning"):
+        result["projection_risk_warning"] = (
+            "二维投影未计提升机换层时间，系统性低估行程，须人工审批/审计后方可解读，禁止自动采用"
+        )
+    return result
+
+
+def _plan_mapf_impl(
+    *,
+    orders: list[OutboundOrder],
+    locations: list[Location],
+    agv_count: int = 3,
+    algorithm: str = "prioritized",
+    max_agents: int = _MAX_AGENTS,
+    warehouse_type: str = "flat",
+    allow_multilevel_projection: bool = False,
 ) -> dict[str, Any]:
     """对真实出库单做 MAPF 时序拥堵仿真。
 
     agv_count: 注入的虚拟 AGV 台数（软件假设）。每台 AGV 认领一张单的首个拣货库位平面格。
+    warehouse_type: flat（平面 AGV）/ multilevel（多层 AS-RS）。
+    allow_multilevel_projection: 多层场景是否允许二维投影；默认 False 时 fail-closed。
     """
     agv_count = max(1, min(int(agv_count if agv_count is not None else 3), max(1, int(max_agents))))
+
+    # P1-3 多层立库检测：二维投影会系统性低估提升机换层时间。
+    # 显式声明多层(warehouse_type=multilevel)或检测到多个 layer_no 时，默认 fail-closed。
+    _declared_multilevel = str(warehouse_type or "flat").strip().lower() in {
+        "multilevel", "multi_level", "asrs_multilevel", "多层"
+    }
+    _observed_layers = {
+        layer for loc in locations
+        for layer in [_safe_int(loc.layer_no)]
+        if layer is not None and layer > 0
+    }
+    _is_multilevel = _declared_multilevel or len(_observed_layers) > 1
+    if _is_multilevel and not allow_multilevel_projection:
+        return {
+            "ok": False,
+            "error": (
+                "检测到多层立库（warehouse_type 或 layer_no>1），当前 MAPF 为二维巷道投影，"
+                "不含提升机换层时间，会系统性低估行程；已 fail-closed。"
+                "请改用分层图模式；仅在人工审批并配置 WMS_ALLOW_MULTILEVEL_PROJECTION=true 后"
+                "由人工显式开启二维投影（禁止 LLM/工具自动传 true）"
+            ),
+            "data_source": "simulation",
+            "warehouse_type": warehouse_type,
+            "observed_layers": sorted(_observed_layers),
+            "fail_closed": True,
+            "projection_accepted": False,
+            "manual_approval_required": True,
+            "assumptions": [
+                "二维投影对多层 AS/RS 不成立：提升机换层时间是路径时间的显著部分",
+                "本结果未做任何计算，不存在伪拥堵指标",
+            ],
+        }
     try:
         import pymapf  # type: ignore
     except ImportError:
@@ -106,15 +210,30 @@ def plan_mapf(
             "grid_size": [rows, cols],
         }
 
-    # 起点取前 N 个不同的可通行格；MAPF 不允许多个 agent 共享起点。
-    starts = passable[: len(goals)]
+    # 起点取与目标不重合的不同可通行格：既不能多 agent 共享起点，也不能起点=终点。
+    goal_cells = {cell for cell, _ in goals}
+    start_candidates = [cell for cell in passable if cell not in goal_cells]
+    if len(start_candidates) < len(goals):
+        return {
+            "ok": False,
+            "error": (
+                f"平面网格仅 {rows}x{cols}，除去 {len(goal_cells)} 个目标格后可用起点不足 "
+                f"{len(goals)} 个，无法构造无冲突多 AGV 起点；不返回伪拥堵指标"
+            ),
+            "data_source": "simulation",
+            "grid_size": [rows, cols],
+        }
+    starts = start_candidates[: len(goals)]
     agents = [
         pymapf.Agent(f"AGV-{i + 1}", starts[i], cell)
         for i, (cell, _) in enumerate(goals)
     ]
     try:
         problem = pymapf.MAPFProblem(pymapf.GridMap(grid), agents)
-        solver = algorithm if algorithm in pymapf.available_solvers() else "prioritized"
+        requested_solver = str(algorithm or "prioritized").strip().lower()
+        available = set(pymapf.available_solvers())
+        solver = requested_solver if requested_solver in available else "prioritized"
+        solver_fallback = requested_solver != solver
         solution = pymapf.solve(problem, solver)
     except Exception as exc:  # noqa: BLE001
         return {
@@ -163,12 +282,33 @@ def plan_mapf(
         "data_source": "simulation",
         "assumptions": [
             "AGV 在(row_no,col_no)巷道平面行走，多层/双深位库位映射到同一平面格",
-            "起点取真实库位平面格中前 N 个不同格作为 AGV 待命位，非真实 AGV 停车位",
-            "prioritized 求无冲突路径；拥堵热区=多 AGV 经过同一平面格的次数",
+            "库位坐标包围盒整面可通行，库位格作为目标点；未建模货架立柱等实体障碍",
+            "起点取目标格以外的前 N 个不同可通行格作为 AGV 待命位（起点≠终点、互不重合），非真实 AGV 停车位",
+            f"求解器={solver}（{MAPF_SOLVER_QUALITY.get(solver, MAPF_SOLVER_QUALITY['prioritized'])['solution_quality']}）；拥堵热区=多 AGV 经过同一平面格的次数",
             "等待步数为路径中原地停留次数，仅软件仿真，不是真实 AGV 遥测",
             "拥堵热区最多展示前10个，其余数量见 hotspots_truncated",
-        ],
+        ]
+        + (
+            ["[披露] 多层立库已显式允许二维投影：未计提升机换层时间，行程被系统性低估，不可用于多层实际排程"]
+            if _is_multilevel else []
+        ),
+        "warehouse_type": warehouse_type,
+        "multilevel_projection_allowed": bool(_is_multilevel),
+        "projection_accepted": bool(_is_multilevel),
+        "manual_approval_required": bool(_is_multilevel),
+        "projection_risk_warning": (
+            "二维投影未计提升机换层时间，系统性低估行程，须人工审批/审计后方可解读，禁止自动采用"
+            if _is_multilevel else None
+        ),
         "solver": solver,
+        "solver_requested": requested_solver,
+        "solver_fallback": solver_fallback,
+        "solution_quality": MAPF_SOLVER_QUALITY.get(
+            solver, MAPF_SOLVER_QUALITY["prioritized"]
+        )["solution_quality"],
+        "optimality_note": MAPF_SOLVER_QUALITY.get(
+            solver, MAPF_SOLVER_QUALITY["prioritized"]
+        )["optimality_note"],
         "grid_size": [rows, cols],
         "agent_count": len(agents),
         "makespan": int(solution.makespan),

@@ -14,6 +14,13 @@ from app.audit.executor import ApiExecutor, AuditOnlyExecutor, build_executor
 from app.main import app
 
 
+class NoTraceStore:
+    """api 模式执行测试必须提供可用审计存储，否则幂等护栏 fail-closed。"""
+
+    def execution_traces(self, suggestion_id):
+        return []
+
+
 def _write_config(
     tmp_path: Path,
     *,
@@ -42,6 +49,8 @@ def _write_config(
         "api": {
             "base_url": "http://mock.local",
             "timeout_seconds": 3,
+            "execution_requires_postcheck": True,
+            "postcheck": {"path": "/postcheck"},
             "endpoints": {"suggest_replenishment": endpoint},
         },
         "sql": {
@@ -95,10 +104,10 @@ def test_guard_accepts_whitelisted_expression(monkeypatch, tmp_path):
 
     _install_mock_transport(monkeypatch, handler)
     config = _write_config(tmp_path, guard="result.total >= 1 and body.code == 200")
-    outcome = ApiExecutor(config).execute(_suggestion())
+    outcome = ApiExecutor(config, NoTraceStore()).execute(_suggestion(), override_token="test-approver-token")
 
     assert outcome.status == "executed"
-    assert calls == ["GET", "POST"]
+    assert calls == ["GET", "POST", "GET"]  # precheck + 写库 + postcheck 读回
     assert outcome.detail["precheck"]["passed"] is True
     assert outcome.detail["business_write"] is True
 
@@ -121,7 +130,7 @@ def test_illegal_guard_rejects_before_any_request(monkeypatch, tmp_path, guard):
         return httpx.Response(200, json={"code": 200, "result": {"total": 2}})
 
     _install_mock_transport(monkeypatch, handler)
-    outcome = ApiExecutor(_write_config(tmp_path, guard=guard)).execute(_suggestion())
+    outcome = ApiExecutor(_write_config(tmp_path, guard=guard), NoTraceStore()).execute(_suggestion(), override_token="test-approver-token")
 
     assert outcome.status == "failed"
     assert outcome.detail["business_write"] is False
@@ -138,7 +147,7 @@ def test_failed_assertion_blocks_write_request(monkeypatch, tmp_path):
 
     _install_mock_transport(monkeypatch, handler)
     config = _write_config(tmp_path, fail_message="装载明细为空，拒绝覆盖重算库存")
-    outcome = ApiExecutor(config).execute(_suggestion())
+    outcome = ApiExecutor(config, NoTraceStore()).execute(_suggestion(), override_token="test-approver-token")
 
     assert outcome.status == "failed"
     assert methods == ["GET"]
@@ -154,7 +163,7 @@ def test_precheck_exception_fails_safe(monkeypatch, tmp_path):
         raise httpx.ConnectError("precheck backend down")
 
     _install_mock_transport(monkeypatch, handler)
-    outcome = ApiExecutor(_write_config(tmp_path)).execute(_suggestion())
+    outcome = ApiExecutor(_write_config(tmp_path), NoTraceStore()).execute(_suggestion(), override_token="test-approver-token")
 
     assert outcome.status == "failed"
     assert methods == ["GET"]
@@ -172,7 +181,7 @@ def test_dry_run_prints_masked_request_and_sends_no_write(monkeypatch, tmp_path,
 
     _install_mock_transport(monkeypatch, handler)
     config = _write_config(tmp_path, mode="dry_run")
-    outcome = ApiExecutor(config).execute(_suggestion())
+    outcome = ApiExecutor(config, NoTraceStore()).execute(_suggestion(), override_token="test-approver-token")
     printed = capsys.readouterr().out
 
     assert methods == ["GET"]
@@ -196,7 +205,7 @@ def test_audit_only_keeps_behavior_and_never_snapshots(monkeypatch):
     monkeypatch.setattr("app.audit.executor.httpx.request", fail_request)
     config = load_execution_config()
     executor = build_executor(config, NoSnapshotStore())
-    outcome = executor.execute({"id": 1, "suggestion_type": "suggest_replenishment"})
+    outcome = executor.execute({"id": 1, "suggestion_type": "suggest_replenishment"}, override_token="test-approver-token")
 
     assert config.mode == "audit_only"
     assert isinstance(executor, AuditOnlyExecutor)
@@ -219,6 +228,9 @@ class FakeSnapshotStore:
             raise RuntimeError("audit db down")
         self.saved.append((suggestion_id, table_name, dict(payload)))
 
+    def execution_traces(self, suggestion_id):
+        return []
+
 
 def test_snapshot_is_taken_before_write(monkeypatch, tmp_path):
     methods: list[str] = []
@@ -232,10 +244,10 @@ def test_snapshot_is_taken_before_write(monkeypatch, tmp_path):
     config = _write_config(
         tmp_path, snapshot_tables=["inventory"], snapshot_where={"id": "${input_params.id}"}
     )
-    outcome = ApiExecutor(config, store).execute(_suggestion())
+    outcome = ApiExecutor(config, store).execute(_suggestion(), override_token="test-approver-token")
 
     assert outcome.status == "executed"
-    assert methods == ["GET", "POST"]
+    assert methods == ["GET", "POST", "GET"]  # 快照/校验读 + 写库 + postcheck 读回
     assert store.fetch_calls == 1
     assert store.saved[0][0] == 7
     assert store.saved[0][2]["primary_key"] == "id"
@@ -251,7 +263,7 @@ def test_snapshot_failure_blocks_write(monkeypatch, tmp_path):
 
     _install_mock_transport(monkeypatch, handler)
     config = _write_config(tmp_path, snapshot_tables=["inventory"])
-    outcome = ApiExecutor(config, FakeSnapshotStore(fail_save=True)).execute(_suggestion())
+    outcome = ApiExecutor(config, FakeSnapshotStore(fail_save=True)).execute(_suggestion(), override_token="test-approver-token")
 
     assert outcome.status == "failed"
     assert methods == ["GET"]

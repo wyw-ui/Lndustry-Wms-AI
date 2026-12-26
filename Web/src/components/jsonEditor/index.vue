@@ -29,7 +29,7 @@ const props = defineProps({
 		required: false, // 不是必需的
 	},
 });
-const jsonEditorVueRef = useTemplateRef('jsonEditorVueRef');
+const jsonEditorVueRef = useTemplateRef<{ jsonEditor: { focus: () => void } }>('jsonEditorVueRef');
 const internalJsonObj = ref(props.jsonObj);
 const emit = defineEmits(['update:jsonObj']);
 
@@ -59,6 +59,6 @@ watch(
 );
 
 onMounted(() => {
-	jsonEditorVueRef.value.jsonEditor.focus();
+	jsonEditorVueRef.value?.jsonEditor.focus();
 });
 </script>

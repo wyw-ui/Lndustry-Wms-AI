@@ -221,7 +221,7 @@ const cronValue: WritableComputedRef<string> = computed({
 		if (state.ruleForm.args == value) return;
 		const newValue = value.trim();
 		// 第二个参数值参阅 https://furion.baiqian.ltd/docs/cron#2624-cronstringformat-%E6%A0%BC%E5%BC%8F%E5%8C%96
-		let cronStringFormatValue = -1;
+		let cronStringFormatValue: number;
 		// 如果是 Macro 标识符，使用默认格式
 		if (newValue.startsWith('@'))
 			cronStringFormatValue = 0; // 默认格式，书写顺序：分 时 天 月 周

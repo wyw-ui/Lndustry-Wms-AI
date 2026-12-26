@@ -93,7 +93,7 @@ const submit = () => {
       await getAPI(SysDatabaseApi).apiSysDatabaseCreateEntityPost(state.ruleForm);
       closeDialog();
       ElMessage.success('生成成功');
-    } catch (e) { /* empty */ }
+    } catch (_e) { /* empty */ }
     state.loading = false;
 	});
 };

@@ -115,7 +115,7 @@ def test_hallucination_check_accepts_thousands_separator_and_ordinal():
 
 def test_api_executor_rejects_missing_endpoint():
     config = ExecutionConfig(mode="api", raw={"api": {"base_url": "http://127.0.0.1:5005"}})
-    outcome = ApiExecutor(config).execute({"suggestion_type": "unknown_type"})
+    outcome = ApiExecutor(config).execute({"suggestion_type": "unknown_type"}, override_token="test-approver-token")
     assert outcome.status == "failed"
     assert "未配置" in outcome.message
     assert "请联系管理员" in outcome.message
@@ -203,7 +203,26 @@ def test_forecast_demand_filters_future_and_deduplicates_sku():
     rows = forecast_demand(movements, days=7, as_of=as_of)
     assert len(rows) == 1
     assert rows[0]["historical_out_qty"] == "15"
-    assert rows[0]["sample_days"] == 2
+    # 窗口覆盖到决策日（as_of）：12-17、12-18 有出库，12-19 为零出库日，共 3 天
+    assert rows[0]["sample_days"] == 3
+
+
+def test_forecast_demand_sku_code_exact_match_beats_substring():
+    as_of = datetime(2026, 12, 19)
+    movements = [
+        StockMovement(
+            id=1, sku_id=1, sku_code="SKU-1", quantity=Decimal("10"),
+            movement_type="SALES_OUT", direction=2, occurred_at=as_of - timedelta(days=1),
+        ),
+        StockMovement(
+            id=2, sku_id=2, sku_code="SKU-10", quantity=Decimal("999"),
+            movement_type="SALES_OUT", direction=2, occurred_at=as_of - timedelta(days=1),
+        ),
+    ]
+    rows = forecast_demand(movements, sku_code="SKU-1", days=7, as_of=as_of)
+    assert len(rows) == 1
+    assert rows[0]["sku_code"] == "SKU-1"
+    assert rows[0]["historical_out_qty"] == "10"
 
 
 def test_forecast_demand_clamps_zero_days():
@@ -293,7 +312,8 @@ def test_opcua_source_does_not_treat_localhost_port_as_simulation(monkeypatch):
     wms_base_var.set("http://127.0.0.1:5005")
     wms_token_var.set("")
     result = OpcUaSignalAdapter().read_status()
-    assert result["source"] == "real"
+    # 第 57 轮 P1-J：端点字符串既不是仿真判据，也不是 real 判据；未声明 source 一律 unknown。
+    assert result["source"] == "unknown" and result["source_explicitly_declared"] is False
 
 
 def test_ocr_blocking_difference_sets_ok_false():
@@ -317,8 +337,9 @@ def test_simulated_agv_adapter_is_bounded():
 
 def test_forecast_labor_zero_samples_needs_no_staff():
     result = forecast_labor([], [], days=7)
-    assert result["suggested_headcount"] == 0
-    assert result["no_demand_note"]
+    assert result["suggested_headcount"] is None
+    assert result["data_status"] == "insufficient_data"
+    assert result["no_demand_note"] and result["insufficient_data_reason"]
 
 
 def test_rollback_transition_is_documented():
@@ -462,7 +483,8 @@ def test_anomalies_skip_legacy_inbound_codes_not_in_enum():
     assert detect_anomalies([legacy], [], []) == []
 
 
-def test_api_require_token_startup_validation(monkeypatch):
+def test_api_service_token_startup_validation(monkeypatch):
+    """api 启动校验：单账号现场用 WMS_API_TOKEN 服务账号，缺失拒绝启动。"""
     monkeypatch.delenv("WMS_API_TOKEN", raising=False)
     config = ExecutionConfig(mode="api", raw={"api": {"require_token": True}})
     with pytest.raises(StartupConfigError, match="WMS_API_TOKEN"):
@@ -476,13 +498,35 @@ def test_api_require_token_startup_validation(monkeypatch):
     ExecutionConfig(mode="dry_run", raw={"api": {"require_token": True}}).validate_startup()
 
 
-def test_fulfillment_status_9_counts_as_abnormal():
+def test_fulfillment_status_9_is_normal_terminal_for_order():
+    """缺陷修复：9=已出库是出库单正常终态，不得按异常判高风险。"""
     order = FulfillmentOrder(
         id=1, order_no="ABN-9", status=9, plan_time=datetime(2026, 12, 19)
     )
     rows = predict_fulfillment_risk(
         [order],
-        params={"cancel_statuses": [7, 8], "abnormal_statuses": [5, 6, 9]},
+        params={
+            "cancel_statuses": [7, 8],
+            "order_abnormal_statuses": [5, 6, 8],
+            "task_abnormal_statuses": [5, 6, 7, 8, 9],
+        },
+    )
+    assert rows[0]["risk_level"] != "高"
+
+
+def test_fulfillment_status_9_still_abnormal_for_task():
+    """任务侧 9 仍是异常完成态，单独配置不能被订单口径牵连。"""
+    order = FulfillmentOrder(
+        id=2, order_no="ABN-9-TASK", status=2, task_status=9,
+        plan_time=datetime(2026, 12, 19),
+    )
+    rows = predict_fulfillment_risk(
+        [order],
+        params={
+            "cancel_statuses": [7, 8],
+            "order_abnormal_statuses": [5, 6, 8],
+            "task_abnormal_statuses": [5, 6, 7, 8, 9],
+        },
     )
     assert rows[0]["risk_level"] == "高"
 
@@ -706,8 +750,23 @@ def test_opcua_endpoint_string_no_longer_marks_simulation(monkeypatch):
     )
     wms_base_var.set("http://127.0.0.1:5005")
     wms_token_var.set("")
-    # 端点含 simulation 字样但后台未显式声明 → 不再误判为仿真。
-    assert OpcUaSignalAdapter().read_status()["source"] == "real"
+    # 端点含 simulation 字样但后台未显式声明 → 不误判仿真，也不默认 real，须 unknown。
+    assert OpcUaSignalAdapter().read_status()["source"] == "unknown"
+
+
+def test_opcua_requires_explicit_source_for_real(monkeypatch):
+    monkeypatch.setattr(
+        OpcUaSignalAdapter,
+        "_post",
+        lambda self, path, body: {
+            "ok": True,
+            "data": {"connected": True, "source": "real", "endpoint": "opc.tcp://127.0.0.1:53530/OPCUA/RealServer"},
+        },
+    )
+    wms_base_var.set("http://127.0.0.1:5005")
+    wms_token_var.set("")
+    result = OpcUaSignalAdapter().read_status()
+    assert result["source"] == "real" and result["source_explicitly_declared"] is True
 
 
 def test_collect_warnings_gathers_shapes_and_dedupes():
@@ -863,3 +922,35 @@ def test_status_contradiction_avoids_false_positives():
     assert has_contradictory_status(
         "风险低", executed, allowed_text="风险低是什么意思"
     ) is False
+
+
+def test_known_tool_consistency_check_flags_disagreement_without_overriding(monkeypatch):
+    """P0-4：开启一致性校验后，分类器与主模型分歧只打标、不覆盖主模型工具调用。"""
+    import asyncio
+
+    from app.agent import orchestrator
+    from app.tools.registry import ToolDefinition, ToolRegistry
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(name="query_inventory", description="q", parameters={"type": "object", "properties": {"keyword": {"type": "string"}}}),
+        lambda **kwargs: kwargs,
+    )
+    registry.register(
+        ToolDefinition(name="predict_stockout", description="q", parameters={"type": "object", "properties": {}}),
+        lambda **kwargs: kwargs,
+    )
+
+    async def fake_resolve(question, client, names):
+        return {"tool": "predict_stockout", "raw": "predict_stockout", "method": "llm-classification"}
+
+    monkeypatch.setattr(orchestrator, "resolve_intent", fake_resolve)
+    monkeypatch.setenv("AI_KNOWN_TOOL_CONSISTENCY_CHECK", "1")
+    calls = [{"function": {"name": "query_inventory", "arguments": {"keyword": "A"}}}]
+    corrected, intent = asyncio.run(orchestrator._route_by_meaning("哪些货快缺货", calls, registry, None))
+    # 主模型调用被保留（不覆盖）
+    assert corrected[0]["function"]["name"] == "query_inventory"
+    # 分歧被标记
+    assert intent is not None and intent.get("disagreement") is True
+    assert intent.get("classifier_tool") == "predict_stockout"
+    monkeypatch.delenv("AI_KNOWN_TOOL_CONSISTENCY_CHECK", raising=False)

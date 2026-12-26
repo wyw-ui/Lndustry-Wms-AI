@@ -2,6 +2,15 @@
 # 原则：算法函数是纯函数，不直接读配置；由工具层读取本文件后注入参数。
 # 测评提示：以下阈值均为业务经验值，需结合现场容器/货位实测标定。
 
+# 主数据质量先验阈值（第 51 轮 §3.4）
+master_data:
+  # asrs_3d + fail_closed 下缺 layer_no 比例超过该阈值时，升级为 high severity
+  # （与 blocking 同级提示：建议先补主数据，不要开启 asrs_3d）
+  missing_layer_high_severity_pct: 20.0
+  # 第 52 轮 §3.5：20% 阈值来源标注（经验值，未现场标定；输出高危提示时须带「阈值未校准」）
+  missing_layer_high_severity_pct_source: expert_guess
+  missing_layer_high_severity_pct_calibrated: false
+
 # 波次组合硬约束
 wave:
   # 单波最大订单数（既有 soft 上限，提升为硬约束）
@@ -13,12 +22,50 @@ wave:
   max_volume_cm3_per_wave: 2000000
   # 单波总重量硬上限（kg）
   max_weight_kg_per_wave: 500
+  # SEED 策略最小 SHIFT 局部搜索轮数：调用方传 0 时也保证至少跑这么多轮，
+  # 避免 SEED 退化为"带 seed 偏置但无局部搜索"的贪心；上限 100 由算法硬限制。
+  seed_min_local_search: 10
+  # SEED 局部搜索换入阈值：默认极小正数=只接受严格改进（避免平局等价解来回震荡）；
+  # 0=允许平局换座探索，负数=允许小幅劣化换入。
+  # 实测平局换座会出现"换座 20 次但簇结构 0 变化"的震荡，故默认关闭。
+  seed_ls_gain_tolerance: 1.0e-9
+  # P0-3 立库物理约束诊断：平库默认关闭；warehouse_type=asrs|asrs_3d|multilayer 时自动启用。
+  # 用真实库位坐标估算单波巷道数/拣货点数/堆垛机节拍占用；超限或参数未标定时
+  # 标 blocking=true 并排除出建议中心白名单，不允许用假设值放行。
+  physical:
+    enabled: false
+    require_calibration: true     # 未标定时 fail-closed，不得用假设值告警放行
+    stacker_minutes_per_stop: 0   # 单点堆垛机节拍（分钟），0=未标定
+    max_aisles_per_wave: 0        # 单波巷道数上限，0=未标定
+    max_stops_per_wave: 0         # 单波拣货点上限，0=未标定
+    max_wave_minutes: 0           # 单波堆垛机占用分钟上限，0=未标定
+
+# 波次收益函数（漏单权重模式；调用方读取后显式注入 objective，算法保持纯函数）
+objective:
+  # total_urgent（默认，选①精确）：漏单基价 = max(5, 3×本批紧急单数+1)，漏单永远最贵；
+  # max_wave（选②回退）：漏单基价 = max(5, 3×单波最大订单数+1)，存在已知跨波反超边界。
+  uncovered_weight_mode: total_urgent
+  # 第 56 轮 P1-3：大单量漏单一票否决（100 单权重 100，其他维度被淹没）。
+  # null=不截断、由业务先确认是否接受；设正数后 wave_objective 显式截断并输出
+  # weights.uncovered_weight_cap_applied / uncovered_weight_raw。
+  uncovered_weight_cap: null
+  # 触发大单量一票否决风险披露的漏单权重阈值（经验值，未现场标定，须业务签字）
+  large_batch_veto_threshold: 50.0
 
 # 需求预测
 forecast:
   # 趋势分母下限：trend=(recent-early)/max(early, early_floor)
   # 旧键 trend_smoothing 仍兼容，但语义为分母下限而非加法平滑项
   early_floor: 1.0
+  # D-3 / P2-C/P2-D：物料模糊匹配边界与优先级。默认「编码在前」命名规范，
+  # 优先级=精确 > 编码全词/前缀 > 名称全词/词首 > (可选)后缀；中间子串不匹配。
+  # 后缀匹配默认关闭，避免 AB 误命中「物料-AB」。命中 >2 个物料时：
+  # 若全部为编码前缀且 ≤ max_family_prefix_matches，则按家族前缀返回多条预测（不打断）；
+  # 否则输出 ambiguous + matched_codes 要求澄清。
+  # 若目标客户物料命名规范为「编码在后」，须业务签字后显式开启 name_match_suffix: true。
+  max_contains_matches: 2
+  max_family_prefix_matches: 5
+  name_match_suffix: false
   # 趋势钳制区间
   trend_min: -0.9
   trend_max: 2.0
@@ -27,13 +74,65 @@ forecast:
   # 暂取 20.0 使本地留出样本 100% 落入区间，现场必须用真实历史重新标定。
   confidence_low_pct: 0.8
   confidence_high_pct: 20.0
+  # P1-2：interval_mode 默认 auto——有 ≥min_seasonal_samples 天历史时自动用滚动留出
+  # 残差 τ 分位数（统计区间）；样本不足降级固定 [0.8,20] 包络并输出 interval_degraded=true。
+  # 显式 envelope/residual 可覆盖；short_window_weight>0 时让短窗斜率参与趋势。
+  interval_mode: auto
+  residual_tau_low: 0.1
+  residual_tau_high: 0.9
+  short_window_weight: 0.0
+  short_window_days: 7
   # 轻量季节基线：有记录样本日达到 min_seasonal_samples 天才启用
   seasonal_period_days: 7
   min_seasonal_samples: 14
   seasonal_blend: 0.4
+  # 第 37 轮 A8：去季节趋势开关（默认 legacy 保持已验收基线）；
+  # 可选值见 app/algorithms/intelligence.py 的 trend_mode 参数（整周期对齐 + 归一化季节因子 +
+  # 总量守恒），输出 seasonality_diagnostics 含 legacy 趋势对照；须现场 ≥8 周真实历史回测后再定主口径。
+  trend_mode: legacy
   # 缺货风险分级天数阈值（按可售天数，不随预测窗口自动缩放）
   risk_high_days: 7
   risk_medium_days: 14
+  # 在线质量评估与降级：滚动留出回测，超阈值降级为历史日均 + 波动提示
+  quality:
+    enabled: true
+    train_days: 45
+    holdout_days: 14
+    max_skus: 10
+    mape_degrade_threshold: 50.0
+    wmape_degrade_threshold: 50.0
+  # P0-2 间歇需求增强（默认关闭，保持已验收基线）：
+  # intermittent_diagnostics=true 时每条预测回显需求分档(smooth/erratic/intermittent/lumpy)
+  # 与 ADI/CV²/零出库占比；intermittent_matrix.enabled=true 时在 meta 输出方法对比矩阵
+  # (Croston/SBA/TSB/均值按档位 WMAPE)，现场据此用 method_route 决定各档位方法。
+  # 阈值 ADI<1.32 / CV²<0.49 与平滑系数见 app/algorithms/intermittent.py，可按现场数据调整。
+  intermittent_diagnostics: false
+  intermittent_matrix:
+    enabled: false
+    min_history: 7
+    croston_alpha: 0.2
+    sba_alpha: 0.2
+    tsb_alpha: 0.2
+    tsb_beta: 0.05
+    method_route:
+      smooth: mean
+      erratic: tsb
+      intermittent: sba
+      lumpy: tsb
+  # ML 对照模型：numpy 岭回归 + 时间特征 + 外部因子；可选 lightgbm（需另行安装）。
+  # 输出放在 meta.ml_baseline_comparison，与基线并列，现场按留出 MAPE 决定主模型。
+  ml:
+    enabled: true
+    model: ridge  # ridge | lightgbm（未安装时自动回退 ridge）
+    holdout_days: 14
+    min_train_days: 45
+    ridge_alpha: 1.0
+  # 外部因子：默认关闭；现场拿到授权数据源后配置 CSV 或 HTTP，系数缺失按中性 1.0。
+  external_factors:
+    enabled: false
+    csv_path: config/forecast_factors.csv
+    http_url: ""
+    lookback_days: 180
 
 # 人力预测权重（经验值，后续可用历史工时做 OLS 校准）
 labor:
@@ -47,6 +146,36 @@ labor:
 replenishment:
   # 补货提前期天数；工具层从这里注入，不再写死
   lead_time_days: 3
+  # 跨仓单仓缺口口径：
+  #   max_gap（默认）= 补货量抬到最大单仓缺口，兼容既有验收，保守但可能总库存过剩；
+  #   net_gap = 先调拨后补货，补货量按净需求，单仓缺口走 suggest_transfer。
+  # 现场确认调拨流程后改为 net_gap（需同步 algorithm_section 注入，见 intelligence_tools）。
+  cross_warehouse_shortage_policy: max_gap
+  # P0-3 统计学安全库存（默认关闭，保持已验收基线 max(min_stock, 日均×LT)）：
+  # 开启后补货量 = max(0, ROP + EOQ - 可用 - 在途窗口内)；
+  # SS = z×σ_d×√LT + z×d̄×σ_LT；ROP = d̄×LT + SS；MOQ/包装单位向上取整。
+  # service_level 0.95→z≈1.645；lead_time_p90_days 仅当>lead_time_days 时计入提前期波动项。
+  # demand_stddev 缺省时由工具层按历史出库日序列计算；仍无历史则用 CV 兜底并披露来源。
+  # 第 37 轮 A9：policy 显式区分补货策略——RS（默认，订货上限 S=max(min_stock,ROP+EOQ)）
+  # 与 sQ（再订货点+固定批量：库存位置≤ROP 触发，批量取 order_quantity 优先于 EOQ，
+  # 单批不足时披露 batches_needed）；须业务签字选择策略，避免 (s,Q) 重复计入提前期需求。
+  safety_stock:
+    enabled: false
+    policy: RS
+    order_quantity: 0
+    service_level: 0.95
+    # P1-7：z 可显式配置（缺省按 service_level 推导，95%→1.645）；
+    # σ_LT 优先用历史入库单 plan_time→actual_time 标准差，缺失时用 P90−均值近似，
+    # 均无则在 safety_stock.warnings 明确披露低估风险，不静默按 0 处理。
+    z: null
+    lead_time_stddev_days: null
+    lead_time_p90_days: 0
+    fallback_cv: 0.5
+    order_cost: 0
+    holding_rate: 0
+    unit_price: 0
+    moq: 0
+    pack_size: 0
 
 # 跨仓调拨
 transfer:
@@ -65,9 +194,31 @@ slotting:
   hard_reject_overload: true
   # COI 惩罚权重：coi_penalty = (volume / order_frequency) * coi_weight
   coi_weight: 0.001
+  # FEFO 有需求但未接入批次到期日时的低层优先惩罚：score -= fefo_layer_penalty × 层号。
+  # 临期物料放低层更易先拣出，是降级补偿而非真实效期排序；0 表示关闭，须现场业务确认
+  fefo_layer_penalty: 2.0
   # 现场可配的库位状态字典
   available_location_statuses: ["AVAILABLE", "ENABLED", "1"]
   unavailable_location_statuses: ["DISABLED", "LOCKED", "BLOCKED", "0"]
+  # 第 38 轮 P0-2：距离模型 flat（默认，平面欧氏）| asrs_3d（水平欧氏 + 层高折算垂直代价）。
+  # 多层立库检测到层号差异且垂直代价未标定时，禁止静默按 1.0 计算：默认 fail_closed
+  # 直接拒绝建议（不是 0 候选）；显式 warn 仅作平面诊断参考并强制 blocking=true /
+  # suggestion_center_whitelisted=false / auto_approve_allowed=false，禁止进入建议中心或审批。
+  # 标定口径：vertical_weight=(层高米/提升机速度)/(格距米/水平速度)，layer_height_units=层高米/格距米。
+  distance_model: flat
+  vertical_weight: null
+  layer_height_units: null
+  # distance_calibrated 三态：null=未声明（按两项系数是否 ≠1.0 推断）；
+  # false=显式关闭；true=显式声明已标定（现场真实系数恰好为 1.0/1.0 时必须显式设 true）。
+  # 默认 null 且两项系数均为 null → calibrated=false，多层立库默认 fail_closed，不静默按 1.0 计算。
+  distance_calibrated: null
+  asrs_uncalibrated_policy: fail_closed
+  # N-3 / D-1：asrs_3d 下库位缺层号的保守口径，默认 fail_closed（不得作为候选，禁止按 0 层乐观近似）；
+  # worst_case=按访问代价更大方向的已知层号极值近似（备选，须现场接受保守偏差并签字）。
+  # layer_direction：higher_is_farther（默认，层号越大访问代价越大）| lower_is_farther（反向编号，层号越小越高）。
+  # 方向约定同时作用于 asrs_3d 垂直代价与重货层惩罚，现场反向编号须显式配置并签字。
+  asrs_missing_layer_policy: fail_closed
+  layer_direction: higher_is_farther
 
 # 货位优化
 reslot:
@@ -75,6 +226,9 @@ reslot:
   heavy_weight_kg: 20
   # 重品层惩罚系数
   layer_penalty: 2.0
+  # 物料缺重量时的承重不确定性惩罚：库位承重上限越小/未知，惩罚越大，
+  # 使缺重量物料不被推荐到承重余量极小的库位；与 slotting 缺重量降权口径一致。
+  missing_weight_penalty: 10.0
   # 共现奖励
   affinity_bonus: 3.0
   # ABC 热度分层比例（经验值，需现场确认）
@@ -82,9 +236,26 @@ reslot:
   abc_b_ratio: 0.3
   # 现场可配的可用库位状态
   available_location_statuses: ["AVAILABLE", "ENABLED", "1"]
+  # 与 slotting 统一的分层距离模型与未标定护栏（见 slotting 段注释）
+  distance_model: flat
+  vertical_weight: null
+  layer_height_units: null
+  # distance_calibrated 三态：null=未声明（按两项系数是否 ≠1.0 推断）；
+  # false=显式关闭；true=显式声明已标定（现场真实系数恰好为 1.0/1.0 时必须显式设 true）。
+  # 默认 null 且两项系数均为 null → calibrated=false，多层立库默认 fail_closed，不静默按 1.0 计算。
+  distance_calibrated: null
+  asrs_uncalibrated_policy: fail_closed
+  # N-3 / D-1：asrs_3d 下库位缺层号的保守口径，默认 fail_closed（不得作为候选，禁止按 0 层乐观近似）；
+  # worst_case=按访问代价更大方向的已知层号极值近似（备选，须现场接受保守偏差并签字）。
+  # layer_direction：higher_is_farther（默认，层号越大访问代价越大）| lower_is_farther（反向编号，层号越小越高）。
+  # 方向约定同时作用于 asrs_3d 垂直代价与重货层惩罚，现场反向编号须显式配置并签字。
+  asrs_missing_layer_policy: fail_closed
+  layer_direction: higher_is_farther
 
 # 拣货路径：未标定格距时保持“坐标格”相对值；现场标定后输出米与更可信分钟数
 pick_path:
+  # 巷道轴：row | col；留空时输出「默认轴不一致」告警，须现场按主数据标定
+  aisle_axis: ""
   # 每格实际米数；0=未标定，>0=启用物理米换算
   meters_per_grid: 0
   # 现场步行速度，米/分钟
@@ -123,12 +294,26 @@ anomaly:
   severity_ratio_threshold: 0.05
   # 用比例判高前的最小绝对差异，避免 1/1 这种小基数误报
   severity_ratio_min_abs: 2
+  # P2 统计基线异常（默认关闭）：状态枚举只能抓「状态不对」，抓不到「状态对但耗时异常」。
+  # 用当前未完成/正常任务快照的 created_at→finish_time 分布算 P95，超时长标中severity。
+  # 需 ≥min_samples 条带时间样本才计算，否则跳过；现场须用真实历史时长分布标定。
+  # P2-8：样本≥30 时默认开启滚动留出统计基线（异常不入基线），并输出 severity_basis；
+  # 现场可用 scripts/calibrate_anomaly_thresholds.py 按历史任务时长推荐分位数阈值。
+  statistical_baseline:
+    enabled: true
+    mode: rolling
+    min_samples: 30
+    baseline_window: 30
+    duration_pct: 0.95
 fulfillment:
   # 真实 WmsOutboundOrderStatusEnum：0=已作废（不参与履约风险），9=已出库（正常终态）。
   cancel_statuses: [0]
-  # 该集合同时作用于 order.status 与 task.status；9 对出库单是已出库，
-  # 目前沿用既定口径不拆，风险见 docs/审查意见逐条核对结论.md 第 6.2 节。
-  abnormal_statuses: [5, 6, 9]
+  # 履约风险按「单据状态」与「任务状态」分别配置，禁止共用同一集合：
+  # 9 对出库单是正常终态已出库，不能判高风险；对任务仍是异常完成态。
+  order_abnormal_statuses: [5, 6, 8]
+  task_abnormal_statuses: [5, 6, 7, 8, 9]
+  # 向后兼容：只有在新键缺失时才回退旧键（审查文档 6.2 节的遗留缺陷已修复）。
+  abnormal_statuses: [5, 6, 8]
   # 延迟超过该小时数升级为高风险
   high_delay_hours: 24
 maintenance:
@@ -140,3 +325,31 @@ maintenance:
 backend_arbitration:
   candidate_prior_base: 0
   candidate_prior_step: 0
+
+# 第 49 轮：手调权重来源与校准状态（机器可消费，防止把 expert_guess 当现场标定值）
+# 仅当客户业务专家按《算法假设与业务确认清单》逐项签字并用实际执行成本回归校准后，
+# 才可将 calibrated 改为 true 并填写 signed_by / signed_at / evidence_ref。
+weight_calibration:
+  calibrated: false
+  source: expert_guess
+  signoff_required: true
+  display_text: "权重未校准（业务经验值，须现场真实成本标定与业务签字）"
+  signed_by: null
+  signed_at: null
+  evidence_ref: null
+  covered_params:
+    - "objective.uncovered_weight_mode"
+    - "wave.weights（停留点/拆单/紧急未靠前/未聚合/漏单/漏紧急）"
+    - "forecast.confidence_low_pct / confidence_high_pct"
+    - "fulfillment.high_delay_hours"
+    - "labor.weight_per_order / weight_per_task / weight_per_pick_line"
+    - "slotting.affinity_bonus / coi_weight"
+    - "reslot.heavy_weight_kg / layer_penalty"
+
+# 第 57 轮 P1-J：业务日切/夜班跨日归属默认安全（unknown，不自动归日）
+# 客户书面定义业务日历、日切点与夜班归属前，禁止按本机时区或自然日猜测。
+business_day:
+  cutoff_hour: null
+  night_shift_policy: unknown
+  timezone_required: true
+  unconfigured_behavior: unknown_no_auto_assign

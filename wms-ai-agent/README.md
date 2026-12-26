@@ -29,7 +29,7 @@ LLM_MODEL=qwen2.5:14b
 
 也支持 `LLM_BACKEND=vllm`（OpenAI 兼容 `/v1`，Qwen2.5 需 `--enable-auto-tool-choice --tool-call-parser hermes`）。三项留空则回退到本地 3B。切换后重启服务，`/health` 的 `llm` 段显示实际后端。
 
-**注意**：开发期测试地址（如 `192.168.3.23`）不得写入交付配置。启动脚本会读 `LLM_BASE_URL` 判断：远程时不启动也不检查本地 Ollama。
+**注意**：开发期测试地址（示例内网 IP）不得写入交付配置或文档。启动脚本会读 `LLM_BASE_URL` 判断：远程时不启动也不检查本地 Ollama。
 
 ## 一键启动全部服务（推荐，脱离会话）
 
@@ -78,7 +78,7 @@ $ git check-ignore -v wms-ai-agent/.env
 | --- | --- | --- |
 | 标准语义模型 / 端口 | `app/domain/` | Warehouse / Zone / Location / Sku / InventoryItem / StockMovement；`WmsAdapter` 抽象接口 |
 | 数据源适配器 | `app/adapters/sql_adapter.py` | 读 YAML 映射 → 生成参数化 SQL → 映射回标准模型；不含具体表名 |
-| 只读工具 | `app/tools/` | 15 个只读工具：库存查询、三类仓储算法、9 类预测/预警/异常/路径能力；写操作仅占位、未启用 |
+| 只读工具 | `app/tools/` | 27 个只读工具（`/tools` 实测）：基础查询3 + 全菜单1 + 仓储算法3 + 智能算法9 + 平台融合2 + OPC2 + 仿真3 + 盘点核查4；写工具仅占位、未启用 |
 | 算法引擎 | `app/algorithms/` | 纯 Python：波次组合、库位分配、货位优化、需求/缺货/补货/调拨/人力/异常/履约/维护/拣货路径；不做 I/O |
 | Agent 编排 | `app/agent/` | **固定原生 function calling（AGENT_MODE=native），prompt 降级路径已删除**；不降级、不空结果 |
 | 配置 | `config/adapters/*.yaml` | 唯一出现具体表名/列名的地方 |
@@ -93,7 +93,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8100
 ```
 
 - `GET /health`：DB 与 Ollama 连通状态、当前适配器、工具列表（HTTP 200）
-- `GET /tools`：15 个只读工具与 Ollama function calling schema
+- `GET /tools`：27 个只读工具与 Ollama function calling schema
 - `POST /chat`：`{"message": "电机还有多少库存？"}`，也支持三类算法问题：
   - 「帮我给待出库订单组合波次」→ `suggest_waves`
   - 「电机放哪个库位合适？」→ `suggest_locations`
@@ -134,5 +134,5 @@ python -m pytest -q
 ## 不降级策略
 
 - `AGENT_MODE=native`，Orchestrator 已删除 prompt fallback；首轮未触发工具时仅做一次原生 function calling 重试。
-- 9 类智能能力均基于真实数据或 seed 补充数据给出具体数字/编码/建议；数据不足时由 seed 脚本补齐，不返回空建议。
+- 9 类智能能力基于真实数据给出具体数字/编码/建议；数据不足时明确为空并给出原因，不返回 0 或伪建议。seed 脚本仅用于开发/演示，不属于生产数据来源。
 - 所有工具只读；写操作占位保持禁用，任何建议需人工确认后经业务 API 执行。

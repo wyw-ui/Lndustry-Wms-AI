@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 ACTOR = "ai-staleness-sweeper"
 ACTIONABLE_STATUS = 2
+STALE_PREFIX = "[已过期·需重新生成]"
 RULES_PATH = BASE_DIR / "config" / "staleness_rules.yaml"
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 STATUS_LABELS = {
@@ -115,6 +116,49 @@ class StaleRule:
                 for k, v in (labels.get(str(raw.get("entity") or "")) or {}).items()
             },
         )
+
+
+@dataclass(frozen=True)
+class StalePolicy:
+    """P3-10 过期建议展示与执行闭环口径。"""
+
+    on_stale: str = "reject"
+    display: str = "mark_red"
+    hide_from_confirm: bool = True
+    execute_expired: str = "block"
+    recalculation: str = "manual_regenerate"
+    stale_prefix: str = STALE_PREFIX
+    user_guidance: str = "业务对象状态已变化，建议已失效并标红；请重新提问生成最新建议，勿直接执行旧建议。"
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any] | None) -> "StalePolicy":
+        raw = raw or {}
+        return cls(
+            on_stale=str(raw.get("on_stale") or "reject"),
+            display=str(raw.get("display") or "mark_red"),
+            hide_from_confirm=bool(raw.get("hide_from_confirm", True)),
+            execute_expired=str(raw.get("execute_expired") or "block"),
+            recalculation=str(raw.get("recalculation") or "manual_regenerate"),
+            stale_prefix=str(raw.get("stale_prefix") or STALE_PREFIX),
+            user_guidance=str(raw.get("user_guidance") or cls.user_guidance),
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "on_stale": self.on_stale,
+            "display": self.display,
+            "hide_from_confirm": self.hide_from_confirm,
+            "execute_expired": self.execute_expired,
+            "recalculation": self.recalculation,
+            "stale_prefix": self.stale_prefix,
+            "user_guidance": self.user_guidance,
+        }
+
+
+@lru_cache(maxsize=1)
+def load_policy() -> StalePolicy:
+    data = yaml.safe_load(RULES_PATH.read_text(encoding="utf-8")) or {}
+    return StalePolicy.from_mapping(data.get("policy"))
 
 
 @lru_cache(maxsize=1)
@@ -327,6 +371,7 @@ class StalenessSweeper:
             connection.close()
 
     def sweep_once(self) -> dict[str, Any]:
+        policy = load_policy()
         result: dict[str, Any] = {
             "checked": 0,
             "stale": 0,
@@ -334,6 +379,7 @@ class StalenessSweeper:
             "errors": [],
             "details": [],
             "by_type": {},
+            "policy": policy.as_dict(),
         }
         try:
             pending = self.store.list("pending", self.config.lookback_limit)
@@ -365,11 +411,24 @@ class StalenessSweeper:
                     if not stale:
                         continue
                     result["stale"] += 1
-                    self.store.reject(sid, ACTOR, reason)
+                    full_reason = (
+                        reason if reason.startswith(policy.stale_prefix)
+                        else f"{policy.stale_prefix}{reason}"
+                    )
+                    self.store.reject(sid, ACTOR, full_reason)
                     result["rejected"] += 1
                     by_type["rejected"] += 1
                     result["details"].append(
-                        {"id": sid, "type": rule.label, "reason": reason, "keys": keys}
+                        {
+                            "id": sid,
+                            "type": rule.label,
+                            "reason": full_reason,
+                            "keys": keys,
+                            "display": policy.display,
+                            "hide_from_confirm": policy.hide_from_confirm,
+                            "recalculation_required": policy.recalculation == "manual_regenerate",
+                            "user_guidance": policy.user_guidance,
+                        }
                     )
                 except Exception as exc:
                     result["errors"].append({"id": sid, "error": str(exc)})

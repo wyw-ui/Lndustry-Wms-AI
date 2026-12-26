@@ -52,7 +52,7 @@
 	const emit = defineEmits(['update:modelValue']);
 
 	/** 绑定值就是物料 id（skuId），与原来 WmsRefSelect 的用法保持一致 */
-	const modelValue = defineModel<number>();
+	const modelValue = defineModel<number | undefined>();
 
 	const dialogRef = ref();
 	/** 已选物料对象（用于回显名称），未命中缓存时按 id 回查详情 */

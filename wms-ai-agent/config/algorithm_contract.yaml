@@ -1,0 +1,120 @@
+# 算法口径契约（第 50 轮）：关键口径的可机器校验真源
+# 由 scripts/check_algorithm_contract.py 在 CI 中校验与 algorithm_params.yaml、
+# 源码常量及《WMS-AI全能力总览.md》一致性；改口径必须同步三方，漂移即 CI 失败。
+contract_version: 1.0.0
+
+forecast:
+  mape_degrade_threshold: 50.0
+  wmape_degrade_threshold: 50.0
+  decision_usable_when_degraded: false
+  unpredicted_rows_explicit: true
+  local_sample_wmape_pct: 18.7
+  local_sample_mape_pct: 21.5
+  local_sample_sample_size: "3 个可评估 SKU / 11 条留出标签 < min_samples_per_metric=30（insufficient_power）"
+  global_decision_usable: false
+  local_sample_note: "MAPE 21.5% / WMAPE 18.7% 仅反映本地样例（3 SKU/11 标签，insufficient_power，全局 decision_usable=false），不代表现场精度；decision_usable=false 时禁止作为补货依据"
+  withdrawn_note: "历史旧 WMAPE/MAPE 值来自不同历史快照/旧分母口径，原始分子分母未归档不可复算，已全部撤回；仅《算法回测报告.md》第 2 节保留撤回审计记录，禁止在总览/接口总览/前端/契约/测试中复述旧数字或作为当前值引用"
+  interval_pinball_ratio_to_point: 1.572
+  interval_decision_verdict: "当前区间按 pinball 口径劣于零宽参照（ratio=1.572>1），仅作经验包络，不得用于决策"
+  labor_empty_sample_status: insufficient_data
+  # 第 51 轮 §3.2 产品决策：统计功效不足且 pinball 1.572>1，
+  # 因此 decision_usable=false 时默认不展示区间（不作为补货依据），仅展示点预测+降级文案。
+  interval_display_policy: hide_when_decision_unusable
+  interval_display_note: "decision_usable=false 时默认不展示预测区间（区间信息量有限，不作为补货依据）；仅 decision_usable=true 时可展示区间并标注须现场重标定"
+
+wave:
+  production_strategies: ["AUTO", "SKU", "CATEGORY", "PRIORITY"]
+  diagnostic_strategies: ["SAVINGS", "SEED"]
+  # 第 56 轮 P1-1：SAVINGS 与 SEED 同等待遇——自动降级至仅诊断，不参与默认推荐
+  savings_demotion:
+    strategy: SAVINGS
+    status: diagnostic_only
+    threshold_pct: 10.0
+    min_consecutive_batches: 2
+    basis: synthetic_stress_test
+    calibrated: false
+    business_signoff_required: true
+    scenario_signoff_question: "SAVINGS 是否仅适用于「节约步行优先、允许拆单/延迟」的特定场景？不得由算法默认替客户做价值判断"
+    note: "合成大样本 150 单 +18.1%、300 单 +14.4%、500 单 +6.0% 劣于 AUTO；连续 ≥2 批劣化 >10% 即自动降级仅诊断"
+  auto_is_meta_strategy: true
+  auto_meta_candidates: ["AUTO", "SKU", "PRIORITY"]
+  auto_is_optimal: false
+  auto_positioning: "AUTO 是稳健元策略/默认，不是业务成本最优；最优依赖订单结构"
+  auto_comparison_field: auto_vs_best_alternative
+  # 第 51 轮 §3.3：CATEGORY 保留手选但排除出元策略在线选优，必须显式披露
+  auto_meta_exclusion:
+    strategy: CATEGORY
+    reason: "合成压测 150/300 单显著劣化（42.6/80.75），保留手选但排除出元策略在线选优；须现场真实历史回测后再评估是否纳入"
+    disclosed_fields: ["candidates_evaluated", "excluded_candidates"]
+    # 第 52 轮 §3.4：排除决策基于合成数据，置信度低，必须标为暂定并设现场复核条件
+    exclusion_basis: synthetic_stress_test
+    confidence: low
+    exclusion_provisional: true
+    recheck_condition: "现场 ≥8 周真实历史回测后必须复核；若真实数据显示 CATEGORY 在目标场景最优，须加回 auto_meta_candidates"
+  uncovered_weight_mode: total_urgent
+  score_formula: "停留点/订单 + 2×拆单 + 3×紧急未靠前 + 1×未聚合 + 漏单权重(按批动态) + 3×漏紧急"
+  weight_calibrated: false
+  weight_source: expert_guess
+
+fail_closed:
+  warehouses_empty: deny
+  postcheck_missing_in_api_mode: deny
+  asrs_missing_layer_policy: fail_closed
+  missing_layer_high_severity_pct: 20.0
+  # 第 52 轮 §3.5：20% 阈值属经验值，未现场标定，输出 high 提示时必须带「阈值未校准」
+  missing_layer_high_severity_pct_source: expert_guess
+  missing_layer_high_severity_pct_calibrated: false
+  distance_calibrated_unknown_multilayer: fail_closed
+  blocking_physical_waves: excluded_from_suggestion_center
+
+simulation:
+  model_assumptions_required: true
+  multi_layer_mapf: false
+  no_lift: true
+  zero_queue: true
+  not_site_commitment: true
+  # 第 57 轮 P1-I：多层二维投影默认 false，仅人工审批 + 显式环境开关生效
+  allow_multilevel_projection_default: false
+  multilevel_projection_requires_manual_approval: true
+  multilevel_projection_env_gate: WMS_ALLOW_MULTILEVEL_PROJECTION
+  projection_response_fields: ["projection_accepted", "projection_risk_warning", "manual_approval_required"]
+
+business_day:
+  # 第 57 轮 P1-J：业务日切规则未签字前默认 unknown，不自动归日
+  cutoff_hour: null
+  night_shift_policy: unknown
+  unconfigured_behavior: unknown_no_auto_assign
+
+# 第 53 轮 §3.4：统计/评测阈值来源真源，与 §3.5 缺层号阈值 source 标注口径一致
+statistical_thresholds:
+  min_samples_per_metric: 30
+  min_holdout_samples: 30
+  source: statistical_rule_of_thumb
+  calibrated: false
+  note: "n≥30 为 CLT 经验法则（非统计功效计算）；现场真实样本到位后须复核，不得当作已标定阈值"
+  live_llm_threshold_source: expert_guess
+  live_llm_thresholds_calibrated: false
+  live_llm_threshold_note: "live_llm_thresholds 未被真实 LLM 灰度验证，live_llm_measured=true 前不得用于质量达标宣称"
+
+release_gate:
+  default_release_allowed: false
+  gates: ["G-1", "G-2", "G-3", "G-4", "G-5"]
+  g5_human_signature_required: true
+
+# 文档对账锚点：总览必须逐字包含这些口径短句，防止「第 N 轮重写文档」后漂移
+doc_anchors:
+  - "AUTO 是稳健元策略/默认，不是业务成本最优；最优依赖订单结构"
+  - "MAPE 21.5% / WMAPE 18.7% 仅反映本地样例（3 SKU/11 标签，insufficient_power，全局 decision_usable=false），不代表现场精度；decision_usable=false 时禁止作为补货依据"
+  - "当前区间按 pinball 口径劣于零宽参照（ratio=1.572>1），仅作经验包络，不得用于决策"
+  - "停留点/订单 + 2×拆单 + 3×紧急未靠前 + 1×未聚合 + 漏单权重(按批动态) + 3×漏紧急"
+  - "warehouses 为空即拒绝（fail-closed）"
+  - "api 模式写映射 postcheck 缺失即拒绝启动与执行（fail-closed）"
+  - "CATEGORY 保留生产手选但排除出 AUTO 元策略候选（合成压测 150/300 单显著劣化），返回值显式披露 candidates_evaluated 与 excluded_candidates"
+  - "decision_usable=false 时默认不展示预测区间（区间信息量有限，不作为补货依据）"
+  - "缺层号比例 > 20% 时升级为 high severity，与 blocking 同级提示：建议先补齐层号主数据，不要开启 asrs_3d"
+  - "CATEGORY 排除依据为合成压测（exclusion_basis=synthetic_stress_test、confidence=low、exclusion_provisional=true），现场 ≥8 周真实历史回测后必须复核"
+  - "缺层号 20% 高危阈值来源为 expert_guess、未现场标定（missing_layer_high_severity_pct_calibrated=false），输出 high 提示时须带「阈值未校准」"
+  - "min_samples_per_metric=30 与 min_holdout_samples=30 来源为 statistical_rule_of_thumb（CLT 经验法则，未标定），live_llm_thresholds 来源为 expert_guess（未真实 LLM 验证）"
+  - "SAVINGS 与 SEED 同等待遇：自动降级为仅诊断策略（实验/仅诊断），不参与默认推荐；连续 ≥2 批劣于 AUTO 超过 10% 即触发，须业务签字确认专属场景"
+  - "合成数据只证明框架弹性，不是客户精度承诺；客户真实 8–12 周回测、站台队列、AGV 节拍与 24 项业务假设签字不可由合成数据消解"
+  - "UI/报告必须同时展示 weights.max_urgent_count、uncovered_weight_mode、weight_floor_applied，禁止跨批直接比较 score"

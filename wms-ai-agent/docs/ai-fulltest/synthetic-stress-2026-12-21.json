@@ -1,0 +1,756 @@
+{
+  "generated_at": "2026-12-26T08:56:08",
+  "seed_policy": "确定性随机种子（100+size / 200+size / 300+size / 7000+noise / 900）",
+  "disclaimer": "合成数据只证明框架弹性，不是客户精度承诺；不构成真实数据决策质量证明或准确率承诺。",
+  "forecast_model_note": "主口径生成模型 = 线性趋势(drift=1+0.002×d) + 周季节(工作日×1.25/周末×0.75) + 乘性噪声 U(1-noise,1+noise)；这与 forecast_demand 的『近期趋势 + 周季节基线』假设一致，因此该口径的低 MAPE 只证明『用对的模型预测对的数据』，不是客户精度承诺。另附 step（第 54 天起 3 倍阶跃，训练期后段可见）与 spike（留出期 2 倍尖峰，训练期无信号）两种非算法假设数据，用于测真实精度上限。",
+  "savings_demotion": {
+    "strategy": "SAVINGS",
+    "threshold_pct": 10.0,
+    "min_consecutive_batches": 2,
+    "max_consecutive_batches_over_threshold": 2,
+    "batches_over_threshold": [
+      "150",
+      "300"
+    ],
+    "max_worse_pct": 18.1,
+    "demoted": true,
+    "status": "diagnostic_only",
+    "recommended_for_default": false,
+    "basis": "synthetic_stress_test",
+    "calibrated": false,
+    "business_signoff_required": true,
+    "note": "SAVINGS 连续多批劣于 AUTO 超过阈值，已自动降级为仅诊断策略，不参与默认推荐；业务须签字确认是否仅适用于「节约步行优先、允许拆单/延迟」场景"
+  },
+  "strategy_discrimination": {
+    "60": {
+      "orders": 60,
+      "scores": {
+        "AUTO": 17.75,
+        "SKU": 16.68,
+        "CATEGORY": 17.77,
+        "PRIORITY": 17.83,
+        "SAVINGS": 16.85
+      },
+      "score_spread": 1.15,
+      "waves": {
+        "AUTO": 19,
+        "SKU": 19,
+        "CATEGORY": 19,
+        "PRIORITY": 19,
+        "SAVINGS": 19
+      },
+      "covered": {
+        "AUTO": 60,
+        "SKU": 60,
+        "CATEGORY": 60,
+        "PRIORITY": 60,
+        "SAVINGS": 60
+      },
+      "discriminated": true,
+      "breakdown": {
+        "AUTO": {
+          "score": 17.75,
+          "total_walk_grid": 105,
+          "split_penalty": 0,
+          "deadline_risk": 4,
+          "merge_penalty": 4,
+          "uncovered": 0
+        },
+        "SKU": {
+          "score": 16.68,
+          "total_walk_grid": 101,
+          "split_penalty": 0,
+          "deadline_risk": 3,
+          "merge_penalty": 6,
+          "uncovered": 0
+        },
+        "CATEGORY": {
+          "score": 17.77,
+          "total_walk_grid": 106,
+          "split_penalty": 0,
+          "deadline_risk": 4,
+          "merge_penalty": 4,
+          "uncovered": 0
+        },
+        "PRIORITY": {
+          "score": 17.83,
+          "total_walk_grid": 110,
+          "split_penalty": 0,
+          "deadline_risk": 3,
+          "merge_penalty": 7,
+          "uncovered": 0
+        },
+        "SAVINGS": {
+          "score": 16.85,
+          "total_walk_grid": 111,
+          "split_penalty": 0,
+          "deadline_risk": 3,
+          "merge_penalty": 6,
+          "uncovered": 0
+        }
+      },
+      "savings_vs_auto_pct": -5.1
+    },
+    "150": {
+      "orders": 150,
+      "scores": {
+        "AUTO": 39.57,
+        "SKU": 32.51,
+        "CATEGORY": 42.6,
+        "PRIORITY": 33.79,
+        "SAVINGS": 46.75
+      },
+      "score_spread": 14.24,
+      "waves": {
+        "AUTO": 39,
+        "SKU": 39,
+        "CATEGORY": 41,
+        "PRIORITY": 39,
+        "SAVINGS": 39
+      },
+      "covered": {
+        "AUTO": 150,
+        "SKU": 150,
+        "CATEGORY": 150,
+        "PRIORITY": 150,
+        "SAVINGS": 150
+      },
+      "discriminated": true,
+      "breakdown": {
+        "AUTO": {
+          "score": 39.57,
+          "total_walk_grid": 236,
+          "split_penalty": 0,
+          "deadline_risk": 12,
+          "merge_penalty": 2,
+          "uncovered": 0
+        },
+        "SKU": {
+          "score": 32.51,
+          "total_walk_grid": 227,
+          "split_penalty": 0,
+          "deadline_risk": 9,
+          "merge_penalty": 4,
+          "uncovered": 0
+        },
+        "CATEGORY": {
+          "score": 42.6,
+          "total_walk_grid": 240,
+          "split_penalty": 0,
+          "deadline_risk": 13,
+          "merge_penalty": 2,
+          "uncovered": 0
+        },
+        "PRIORITY": {
+          "score": 33.79,
+          "total_walk_grid": 268,
+          "split_penalty": 0,
+          "deadline_risk": 9,
+          "merge_penalty": 5,
+          "uncovered": 0
+        },
+        "SAVINGS": {
+          "score": 46.75,
+          "total_walk_grid": 263,
+          "split_penalty": 0,
+          "deadline_risk": 13,
+          "merge_penalty": 6,
+          "uncovered": 0
+        }
+      },
+      "savings_vs_auto_pct": 18.1
+    },
+    "300": {
+      "orders": 300,
+      "scores": {
+        "AUTO": 78.63,
+        "SKU": 77.49,
+        "CATEGORY": 80.75,
+        "PRIORITY": 78.93,
+        "SAVINGS": 89.93
+      },
+      "score_spread": 12.44,
+      "waves": {
+        "AUTO": 80,
+        "SKU": 80,
+        "CATEGORY": 83,
+        "PRIORITY": 79,
+        "SAVINGS": 81
+      },
+      "covered": {
+        "AUTO": 300,
+        "SKU": 300,
+        "CATEGORY": 300,
+        "PRIORITY": 300,
+        "SAVINGS": 300
+      },
+      "discriminated": true,
+      "breakdown": {
+        "AUTO": {
+          "score": 78.63,
+          "total_walk_grid": 488,
+          "split_penalty": 0,
+          "deadline_risk": 25,
+          "merge_penalty": 2,
+          "uncovered": 0
+        },
+        "SKU": {
+          "score": 77.49,
+          "total_walk_grid": 448,
+          "split_penalty": 0,
+          "deadline_risk": 24,
+          "merge_penalty": 4,
+          "uncovered": 0
+        },
+        "CATEGORY": {
+          "score": 80.75,
+          "total_walk_grid": 525,
+          "split_penalty": 0,
+          "deadline_risk": 25,
+          "merge_penalty": 4,
+          "uncovered": 0
+        },
+        "PRIORITY": {
+          "score": 78.93,
+          "total_walk_grid": 578,
+          "split_penalty": 0,
+          "deadline_risk": 23,
+          "merge_penalty": 8,
+          "uncovered": 0
+        },
+        "SAVINGS": {
+          "score": 89.93,
+          "total_walk_grid": 580,
+          "split_penalty": 0,
+          "deadline_risk": 26,
+          "merge_penalty": 10,
+          "uncovered": 0
+        }
+      },
+      "savings_vs_auto_pct": 14.4
+    },
+    "500": {
+      "orders": 500,
+      "scores": {
+        "AUTO": 121.53,
+        "SKU": 120.39,
+        "CATEGORY": 120.7,
+        "PRIORITY": 119.87,
+        "SAVINGS": 128.87
+      },
+      "score_spread": 9.0,
+      "waves": {
+        "AUTO": 134,
+        "SKU": 135,
+        "CATEGORY": 133,
+        "PRIORITY": 132,
+        "SAVINGS": 134
+      },
+      "covered": {
+        "AUTO": 500,
+        "SKU": 500,
+        "CATEGORY": 500,
+        "PRIORITY": 500,
+        "SAVINGS": 500
+      },
+      "discriminated": true,
+      "breakdown": {
+        "AUTO": {
+          "score": 121.53,
+          "total_walk_grid": 763,
+          "split_penalty": 0,
+          "deadline_risk": 39,
+          "merge_penalty": 3,
+          "uncovered": 0
+        },
+        "SKU": {
+          "score": 120.39,
+          "total_walk_grid": 693,
+          "split_penalty": 0,
+          "deadline_risk": 38,
+          "merge_penalty": 5,
+          "uncovered": 0
+        },
+        "CATEGORY": {
+          "score": 120.7,
+          "total_walk_grid": 849,
+          "split_penalty": 0,
+          "deadline_risk": 39,
+          "merge_penalty": 2,
+          "uncovered": 0
+        },
+        "PRIORITY": {
+          "score": 119.87,
+          "total_walk_grid": 937,
+          "split_penalty": 0,
+          "deadline_risk": 35,
+          "merge_penalty": 13,
+          "uncovered": 0
+        },
+        "SAVINGS": {
+          "score": 128.87,
+          "total_walk_grid": 937,
+          "split_penalty": 0,
+          "deadline_risk": 39,
+          "merge_penalty": 10,
+          "uncovered": 0
+        }
+      },
+      "savings_vs_auto_pct": 6.0
+    }
+  },
+  "weight_modes": {
+    "60": {
+      "orders": 60,
+      "total_urgent_weight": 13.0,
+      "max_wave_weight": 16.0,
+      "plan_time_order_count": 12,
+      "urgent_source": "computed",
+      "max_urgent_count": 4,
+      "signature_same": true,
+      "score_tu": 14.77,
+      "score_mw": 14.77,
+      "uncovered_tu": 0,
+      "uncovered_mw": 0,
+      "weight_triggered": false
+    },
+    "150": {
+      "orders": 150,
+      "total_urgent_weight": 40.0,
+      "max_wave_weight": 16.0,
+      "plan_time_order_count": 41,
+      "urgent_source": "computed",
+      "max_urgent_count": 13,
+      "signature_same": true,
+      "score_tu": 38.65,
+      "score_mw": 38.65,
+      "uncovered_tu": 0,
+      "uncovered_mw": 0,
+      "weight_triggered": false
+    },
+    "300": {
+      "orders": 300,
+      "total_urgent_weight": 64.0,
+      "max_wave_weight": 16.0,
+      "plan_time_order_count": 65,
+      "urgent_source": "computed",
+      "max_urgent_count": 21,
+      "signature_same": true,
+      "score_tu": 64.69,
+      "score_mw": 64.69,
+      "uncovered_tu": 0,
+      "uncovered_mw": 0,
+      "weight_triggered": false
+    },
+    "500": {
+      "orders": 500,
+      "total_urgent_weight": 118.0,
+      "max_wave_weight": 16.0,
+      "plan_time_order_count": 117,
+      "urgent_source": "computed",
+      "max_urgent_count": 39,
+      "signature_same": true,
+      "score_tu": 113.46,
+      "score_mw": 113.46,
+      "uncovered_tu": 0,
+      "uncovered_mw": 0,
+      "weight_triggered": false
+    }
+  },
+  "weight_decision_boundary": {
+    "total_urgent": {
+      "uncovered_weight": 25.0,
+      "plan_a": {
+        "score": 27.96,
+        "uncovered": 1,
+        "deadline_risk": 0,
+        "merge_penalty": 2,
+        "total_walk_grid": 23
+      },
+      "plan_b": {
+        "score": 26.96,
+        "uncovered": 0,
+        "deadline_risk": 8,
+        "merge_penalty": 2,
+        "total_walk_grid": 23
+      },
+      "verdict": "B 更优（不漏单）",
+      "chosen": "B"
+    },
+    "max_wave": {
+      "uncovered_weight": 16.0,
+      "plan_a": {
+        "score": 18.96,
+        "uncovered": 1,
+        "deadline_risk": 0,
+        "merge_penalty": 2,
+        "total_walk_grid": 23
+      },
+      "plan_b": {
+        "score": 26.96,
+        "uncovered": 0,
+        "deadline_risk": 8,
+        "merge_penalty": 2,
+        "total_walk_grid": 23
+      },
+      "verdict": "A 更优（漏单换紧急靠前）",
+      "chosen": "A"
+    },
+    "verdict_reversed": true
+  },
+  "seed_equivalence": {
+    "60": {
+      "orders": 60,
+      "waves_auto": 18,
+      "waves_seed": 18,
+      "signature_identical": true,
+      "different_waves": 0,
+      "ls_rounds": 30,
+      "ls_swaps": 0,
+      "ls_diag": "WH1:empty1/single0/cap1/sim12; WH2:empty1/single0/cap1/sim14; WH3:empty0/single1/cap5/sim7",
+      "ls_warehouses": 3
+    },
+    "150": {
+      "orders": 150,
+      "waves_auto": 42,
+      "waves_seed": 42,
+      "signature_identical": true,
+      "different_waves": 0,
+      "ls_rounds": 30,
+      "ls_swaps": 0,
+      "ls_diag": "WH1:empty0/single1/cap1/sim29; WH2:empty0/single1/cap4/sim36; WH3:empty0/single1/cap2/sim36",
+      "ls_warehouses": 3
+    },
+    "300": {
+      "orders": 300,
+      "waves_auto": 82,
+      "waves_seed": 82,
+      "signature_identical": true,
+      "different_waves": 0,
+      "ls_rounds": 30,
+      "ls_swaps": 0,
+      "ls_diag": "WH1:empty1/single0/cap4/sim61; WH2:empty0/single1/cap2/sim72; WH3:empty0/single1/cap7/sim71",
+      "ls_warehouses": 3
+    },
+    "500": {
+      "orders": 500,
+      "waves_auto": 141,
+      "waves_seed": 141,
+      "signature_identical": true,
+      "different_waves": 0,
+      "ls_rounds": 30,
+      "ls_swaps": 0,
+      "ls_diag": "WH1:empty0/single1/cap6/sim111; WH2:empty0/single1/cap4/sim117; WH3:empty1/single0/cap5/sim115",
+      "ls_warehouses": 3
+    }
+  },
+  "forecast_ceiling": {
+    "noise_0": {
+      "regime": "trend_seasonal",
+      "noise": 0.0,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.0105,
+      "MAPE": 0.0109
+    },
+    "noise_0.15": {
+      "regime": "trend_seasonal",
+      "noise": 0.15,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.0221,
+      "MAPE": 0.021
+    },
+    "noise_0.4": {
+      "regime": "trend_seasonal",
+      "noise": 0.4,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.0401,
+      "MAPE": 0.0406
+    },
+    "noise_0.8": {
+      "regime": "trend_seasonal",
+      "noise": 0.8,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.0896,
+      "MAPE": 0.0901
+    },
+    "regime_step_noise_0": {
+      "regime": "step",
+      "noise": 0.0,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.0666,
+      "MAPE": 0.0666
+    },
+    "regime_step_noise_0.15": {
+      "regime": "step",
+      "noise": 0.15,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.0686,
+      "MAPE": 0.0677
+    },
+    "regime_step_noise_0.4": {
+      "regime": "step",
+      "noise": 0.4,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.0621,
+      "MAPE": 0.0645
+    },
+    "regime_step_noise_0.8": {
+      "regime": "step",
+      "noise": 0.8,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.1002,
+      "MAPE": 0.0999
+    },
+    "regime_spike_noise_0": {
+      "regime": "spike",
+      "noise": 0.0,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.5051,
+      "MAPE": 0.5051
+    },
+    "regime_spike_noise_0.15": {
+      "regime": "spike",
+      "noise": 0.15,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.5061,
+      "MAPE": 0.5055
+    },
+    "regime_spike_noise_0.4": {
+      "regime": "spike",
+      "noise": 0.4,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.4974,
+      "MAPE": 0.4971
+    },
+    "regime_spike_noise_0.8": {
+      "regime": "spike",
+      "noise": 0.8,
+      "history_days": 84,
+      "skus_evaluated": 60,
+      "WMAPE": 0.5035,
+      "MAPE": 0.502
+    }
+  },
+  "simulation_sensitivity": {
+    "calibration_params": {
+      "meters_per_grid": 0,
+      "walk_speed_m_per_min": 60,
+      "pick_minutes_per_stop": 2
+    },
+    "sensitivity_baseline_is_synthetic": true,
+    "baseline": 33.3,
+    "sensitivity": {
+      "meters_per_grid": [
+        {
+          "factor": 0.75,
+          "value": 0.75,
+          "makespan": 32.9
+        },
+        {
+          "factor": 1.0,
+          "value": 1.0,
+          "makespan": 33.3
+        },
+        {
+          "factor": 1.25,
+          "value": 1.25,
+          "makespan": 33.5
+        },
+        {
+          "factor": 1.5,
+          "value": 1.5,
+          "makespan": 33.8
+        }
+      ],
+      "walk_speed_m_per_min": [
+        {
+          "factor": 0.75,
+          "value": 45.0,
+          "makespan": 33.6
+        },
+        {
+          "factor": 1.0,
+          "value": 60.0,
+          "makespan": 33.3
+        },
+        {
+          "factor": 1.25,
+          "value": 75.0,
+          "makespan": 33.0
+        },
+        {
+          "factor": 1.5,
+          "value": 90.0,
+          "makespan": 32.7
+        }
+      ],
+      "pick_minutes_per_stop": [
+        {
+          "factor": 0.75,
+          "value": 1.5,
+          "makespan": 25.3
+        },
+        {
+          "factor": 1.0,
+          "value": 2.0,
+          "makespan": 33.3
+        },
+        {
+          "factor": 1.25,
+          "value": 2.5,
+          "makespan": 41.3
+        },
+        {
+          "factor": 1.5,
+          "value": 3.0,
+          "makespan": 49.3
+        }
+      ]
+    },
+    "agv_count": [
+      {
+        "virtual_agv_count": 0,
+        "makespan": 33.3
+      },
+      {
+        "virtual_agv_count": 4,
+        "makespan": 33.3
+      },
+      {
+        "virtual_agv_count": 8,
+        "makespan": 33.3
+      },
+      {
+        "virtual_agv_count": 12,
+        "makespan": 33.3
+      }
+    ],
+    "agv_count_bottleneck": [
+      {
+        "virtual_agv_count": 0,
+        "makespan": 47.8
+      },
+      {
+        "virtual_agv_count": 4,
+        "makespan": 47.8
+      },
+      {
+        "virtual_agv_count": 8,
+        "makespan": 47.8
+      },
+      {
+        "virtual_agv_count": 12,
+        "makespan": 47.8
+      },
+      {
+        "virtual_agv_count": 24,
+        "makespan": 47.8
+      }
+    ],
+    "agv_bottleneck_sensitive": false,
+    "sparse_baseline": 34.1,
+    "sparse_meters_per_grid": [
+      {
+        "factor": 0.75,
+        "value": 0.75,
+        "makespan": 31.5
+      },
+      {
+        "factor": 1.0,
+        "value": 1.0,
+        "makespan": 34.1
+      },
+      {
+        "factor": 1.25,
+        "value": 1.25,
+        "makespan": 36.6
+      },
+      {
+        "factor": 1.5,
+        "value": 1.5,
+        "makespan": 39.2
+      }
+    ],
+    "platform_queue_assumption": "站台/出入库口按零排队、无穷容量建模；真实站台缓存位上限与月台排队未建模。本测试的弹性区间只覆盖格距/步速/拣选分钟三个时间参数，站台是排队模型，其弹性须现场采集站台队列数据后另测，不能用时间参数区间替代。"
+  },
+  "jobasrp_sweep": {
+    "sweep": [
+      {
+        "order_size": 60,
+        "runs": [
+          {
+            "improve_iterations": 0,
+            "joint_cost": 361.0,
+            "baseline_cost_each_order_alone": 987.0,
+            "improvement_pct": 63.42,
+            "accepted_swaps": 0
+          },
+          {
+            "improve_iterations": 10,
+            "joint_cost": 338.0,
+            "baseline_cost_each_order_alone": 987.0,
+            "improvement_pct": 65.75,
+            "accepted_swaps": 10
+          },
+          {
+            "improve_iterations": 40,
+            "joint_cost": 298.0,
+            "baseline_cost_each_order_alone": 987.0,
+            "improvement_pct": 69.81,
+            "accepted_swaps": 34
+          }
+        ],
+        "improved": true
+      },
+      {
+        "order_size": 120,
+        "runs": [
+          {
+            "improve_iterations": 0,
+            "joint_cost": 753.0,
+            "baseline_cost_each_order_alone": 2025.0,
+            "improvement_pct": 62.81,
+            "accepted_swaps": 0
+          },
+          {
+            "improve_iterations": 10,
+            "joint_cost": 725.0,
+            "baseline_cost_each_order_alone": 2025.0,
+            "improvement_pct": 64.2,
+            "accepted_swaps": 10
+          },
+          {
+            "improve_iterations": 40,
+            "joint_cost": 667.0,
+            "baseline_cost_each_order_alone": 2025.0,
+            "improvement_pct": 67.06,
+            "accepted_swaps": 40
+          }
+        ],
+        "improved": true
+      }
+    ],
+    "any_improved": true,
+    "note": "improve_iterations=0 无局部交换；>0 才启用跨批交换。any_improved=true 表示这段代码在合成大样本上确实降低联合成本，非死代码；=false 表示即便大样本也无改进空间，须如实标注为低价值路径。"
+  },
+  "remaining_items": [
+    "客户真实 8–12 周回测：MAPE 89% 是本地样例、合成干净数据 WMAPE 1% 不能替代客户数据；现场真实 MAPE >50% 必须 UI 降级（P1-4）。",
+    "站台/出入库口零排队假设：合成数据无法消除，必须现场采集站台队列数据后再标定（P1-5）。",
+    "AGV 台数不敏感：合成场景堆垛机节拍主导、AGV 非瓶颈；不代表真实场景无影响，须现场多库位瓶颈场景重测（P1-5）。",
+    "24 项业务假设签字（含漏 1 单罚 100 是否合理、SAVINGS 专属场景定位、跨批动态权重是否可接受）：属价值判断，须业务专家确认（P1-3）。",
+    "OPC UA / AGV / 摄像头 / OCR / ROI / 跨系统幂等：现场依赖，合成数据不能替代。",
+    "业务日切、行级权限、出库异常状态 9：规则/权限问题，不是样本量问题。",
+    "数据权限仅到仓库级（单账号现场口径）、统一 warnings 中心、独立线程池等：工程取舍/遗留，非数据可解。"
+  ]
+}

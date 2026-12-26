@@ -86,7 +86,7 @@
 
 <script lang="ts" setup name="loginAccount">
 import {reactive, ref, onMounted, defineAsyncComponent, onUnmounted, watch} from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import { ElMessage, InputInstance } from 'element-plus';
 import { storeToRefs } from 'pinia';
 import { feature, getAPI } from '/@/utils/axios-utils';
@@ -212,7 +212,7 @@ const onRegister = async () => {
 			state.ruleForm.tenantId ??= props.tenantInfo.id ?? props.tenantInfo.list[0]?.value ?? undefined;
 			const [err, res] = await feature(getAPI(SysAuthApi).apiSysAuthUserRegistrationPost({...state.ruleForm, password: password } as any));
 
-			if (res?.data?.code === 200) {
+			if (res?.status === 200) {
 				const registerText = '欢迎加入, 请使用默认密码登录！';
 				ElMessage.success(registerText);
 				emits('goLogin');
@@ -221,7 +221,7 @@ const onRegister = async () => {
 
 			if (err) {
 				getCaptcha(); // 重新获取验证码
-			} else if (res.type != 'success') {
+			} else if (res?.status !== 200) {
 				getCaptcha(); // 重新获取验证码
 				ElMessage.error('message.register.注册失败！');
 			}

@@ -4,7 +4,7 @@
 		<el-descriptions :column="3" border size="small">
 			<el-descriptions-item label="复核单号">{{ order.orderNo ?? '-' }}</el-descriptions-item>
 			<el-descriptions-item label="出库订单号">{{ order.outboundOrderNo ?? '-' }}</el-descriptions-item>
-			<el-descriptions-item label="状态"><g-sys-dict v-model="order.status" code="WmsRecheckStatusEnum" /></el-descriptions-item>
+			<el-descriptions-item label="状态"><g-sys-dict :model-value="order.status" code="WmsRecheckStatusEnum" /></el-descriptions-item>
 			<el-descriptions-item label="仓库">{{ warehouseName }}</el-descriptions-item>
 			<el-descriptions-item label="复核员">{{ order.checkerUserName || '-' }}</el-descriptions-item>
 			<el-descriptions-item label="创建人">{{ order.createUserName || '-' }}</el-descriptions-item>
@@ -22,10 +22,10 @@
 			<el-divider content-position="left" style="margin: 16px 0 12px">关联出库订单</el-divider>
 			<el-descriptions :column="3" border size="small">
 				<el-descriptions-item label="来源预约单号">{{ order.outboundOrder.reserveNo || '-' }}</el-descriptions-item>
-				<el-descriptions-item label="出库类型"><g-sys-dict v-model="order.outboundOrder.type" code="WmsOutboundTypeEnum" /></el-descriptions-item>
-				<el-descriptions-item label="订单状态"><g-sys-dict v-model="order.outboundOrder.status" code="WmsOutboundOrderStatusEnum" /></el-descriptions-item>
+				<el-descriptions-item label="出库类型"><g-sys-dict :model-value="order.outboundOrder.type" code="WmsOutboundTypeEnum" /></el-descriptions-item>
+				<el-descriptions-item label="订单状态"><g-sys-dict :model-value="order.outboundOrder.status" code="WmsOutboundOrderStatusEnum" /></el-descriptions-item>
 				<el-descriptions-item label="收货方">{{ order.outboundOrder.merchantName || '-' }}</el-descriptions-item>
-				<el-descriptions-item label="优先级"><g-sys-dict v-model="order.outboundOrder.priority" code="WmsPriorityEnum" /></el-descriptions-item>
+				<el-descriptions-item label="优先级"><g-sys-dict :model-value="order.outboundOrder.priority" code="WmsPriorityEnum" /></el-descriptions-item>
 				<el-descriptions-item label="计划出库时间">{{ order.outboundOrder.planTime || '-' }}</el-descriptions-item>
 				<el-descriptions-item label="收货地址" :span="3">{{ order.outboundOrder.address || '-' }}</el-descriptions-item>
 			</el-descriptions>

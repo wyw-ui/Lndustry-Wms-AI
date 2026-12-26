@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 from typing import Any
@@ -21,12 +20,20 @@ class CreateSuggestionRequest(BaseModel):
 
 
 class ApproveRequest(BaseModel):
-    approver: str = Field(..., min_length=1, description="审批人，必填")
+    # P0-4：approver 为操作人自述（仅作现场知情记录，不是身份认证结果）；
+    # approver_verified 预留独立审批凭证/认证主体，合规审计场景须由 WMS 侧校验后传入。
+    approver: str = Field(..., min_length=1, description="操作人自述姓名，仅作知情记录，非认证审批人")
+    approver_verified: str | None = Field(
+        default=None, description="独立认证审批人（二次 token/OTP/WMS 用户会话解析），当前单账号口径可为空"
+    )
     note: str = Field(..., min_length=1, description="审批意见，必填")
 
 
 class RejectRequest(BaseModel):
-    approver: str = Field(..., min_length=1, description="审批人，必填")
+    approver: str = Field(..., min_length=1, description="操作人自述姓名，仅作知情记录，非认证审批人")
+    approver_verified: str | None = Field(
+        default=None, description="独立认证审批人，当前单账号口径可为空"
+    )
     reason: str = Field(..., min_length=1, description="拒绝原因，必填")
 
 
@@ -48,7 +55,6 @@ def _http_error(exc: Exception) -> HTTPException:
 async def create_suggestion(
     payload: CreateSuggestionRequest, request: Request
 ) -> dict[str, Any]:
-    ""
     try:
         suggestion = await _service(request).create(
             payload.suggestion_type,
@@ -99,7 +105,7 @@ async def approve_suggestion(
 ) -> dict[str, Any]:
     try:
         return await _service(request).approve(
-            suggestion_id, payload.approver, payload.note
+            suggestion_id, payload.approver, payload.note, payload.approver_verified
         )
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -111,7 +117,7 @@ async def reject_suggestion(
 ) -> dict[str, Any]:
     try:
         return await _service(request).reject(
-            suggestion_id, payload.approver, payload.reason
+            suggestion_id, payload.approver, payload.reason, payload.approver_verified
         )
     except Exception as exc:
         raise _http_error(exc) from exc

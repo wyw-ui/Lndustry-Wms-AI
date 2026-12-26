@@ -1,0 +1,262 @@
+# 写工具/写端点副作用分级契约（第 55 轮 P0-2）
+# 真源：本文件 + app/audit/executor.py::FORBIDDEN_EXECUTION_REASONS / ALLOWED_EXECUTION_CONTRACT_REFS
+# + config/api-contract.json::executionMappings + config/execution.yaml
+# 由 scripts/check_write_tool_contract.py 在 CI 中全量交叉校验，漂移即阻断。
+contract_version: 1.0.0
+source_of_truth: config/write_tool_contract.yaml
+
+side_effect_levels:
+  read_only: 不写业务库，仅查询/计算/展示
+  replayable_write: 有业务级或统一幂等机制，重复下发可安全回放原结果
+  approval_required_write: 必须人工审批后执行，未接统一幂等时须业务级去重+写后读回确认
+  non_idempotent_overwrite: 覆盖重算或不可逆写，禁止自动重试、禁止 AI 自动下发
+
+required_fields:
+  - side_effect_level
+  - idempotent
+  - approval_required
+  - compensation
+  - scope_required
+  - retry_policy
+  - timeout_seconds
+  - unit
+  - timezone
+  - forbidden_for_ai
+
+all_ai_tools_read_only: true
+all_ai_tools_read_only_note: >-
+  AI 侧 27 个工具在 app/tools/registry.py 中默认 read_only=True，
+  且 WRITE_TOOL_STUBS 均 enabled=false；所有业务写入必须经人工审批后由
+  app/audit/executor.py 按本契约调用 WMS/执行单端点。
+
+cross_system_consistency:
+  write_before_check: "写前查 ai_executor_dedup + suggestion.execution_result + WMS bySuggestion 只读回查"
+  write_after_check: "写后按 postcheck 读回确认；读回失败 fail-closed（idempotency_inconsistent 拒绝重试）"
+  timeout_policy: "网络超时/5xx 记 uncertain，禁止自动重试，转人工核查"
+  refresh_total_policy: "覆盖重算全库存，禁止自动重试；调用前必须备份 wms_inventory"
+  business_dedup_endpoints: "wmsWave.addWave / wmsWave.issue / wmsRack3D.createTask 已有业务级去重但未接统一 Idempotency-Key，G-2 未签前不得宣称跨实例幂等"
+
+endpoints:
+  wmsAiExecution.create:
+    side_effect_level: replayable_write
+    idempotent: true
+    idempotency_mechanism: "Idempotency-Key header + bySuggestion readback（uk_wms_ai_execution_idem）"
+    approval_required: true
+    compensation: "人工审核执行单并冲销/作废；不支持自动回滚"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: idempotent_replay_only
+    timeout_seconds: 3
+    unit: execution_order
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: false
+    business_write: "生成待处理执行工单"
+
+  wmsWave.addWave:
+    side_effect_level: approval_required_write
+    idempotent: false
+    idempotency_mechanism: "业务级按订单/波次去重；未接统一 Idempotency-Key"
+    approval_required: true
+    compensation: "人工在 WMS 作废/重排波次，禁止 AI 自动作废"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: manual_confirm_before_retry
+    timeout_seconds: 3
+    unit: wave
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: false
+    business_write: "真实创建波次"
+
+  wmsWave.issue:
+    side_effect_level: approval_required_write
+    idempotent: false
+    idempotency_mechanism: "业务级按波次状态去重；未接统一 Idempotency-Key"
+    approval_required: true
+    compensation: "人工核查已下发拣货任务并回退，禁止 AI 自动作废"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: manual_confirm_before_retry
+    timeout_seconds: 3
+    unit: wave
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: false
+    business_write: "下发波次拣货任务"
+
+  wmsRack3D.createTask:
+    side_effect_level: approval_required_write
+    idempotent: false
+    idempotency_mechanism: "locationId+containerCode+建议ID / from+to+建议ID 业务级去重；未接统一 Idempotency-Key"
+    approval_required: true
+    compensation: "人工取消设备任务并复位库位/托盘关联"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: manual_confirm_before_retry
+    timeout_seconds: 3
+    unit: device_task
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: false
+    business_write: "真实创建入库/移库设备任务"
+
+  wmsInventory.refreshTotal:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "无；覆盖重算不可安全重放"
+    approval_required: true
+    compensation: "调用前必须备份 wms_inventory；损坏仅能从备份恢复"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: inventory_ledger
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "覆盖重算全库存，非幂等，单次误调可毁掉账面库存"
+
+  wmsInventorySn.generateCodes:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "无；重复调用产生不可逆编码膨胀"
+    approval_required: true
+    compensation: "人工清理错误序列号，需客户确认"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: serial_number_batch
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "批量生成序列号，重复调用产生不可逆编码膨胀"
+
+  wmsLocation.batchAdd:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "无；重复调用造成主数据重复污染"
+    approval_required: true
+    compensation: "人工核对并清理重复库位主数据"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: location_batch
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "批量建库位，重复调用造成主数据重复污染"
+
+  wmsContainer.batchAdd:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "无；重复调用造成主数据重复污染"
+    approval_required: true
+    compensation: "人工核对并清理重复容器主数据"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: container_batch
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "批量建容器，重复调用造成主数据重复污染"
+
+  wmsWaveStrategyConfig.setAutoSwitch:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "全局开关无幂等语义"
+    approval_required: true
+    compensation: "人工恢复原全局策略配置"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: global_switch
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "全局自动分波策略开关，影响全仓作业，不允许 AI 改动"
+
+  wmsTask.deviceCallback:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "设备回调入口，AI 不得伪造"
+    approval_required: true
+    compensation: "人工核对设备与任务状态一致性"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: device_callback
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "设备回调入口，应由 PLC/设备直连，AI 伪造将破坏任务状态机"
+
+  wmsTaskDispatch.clearPalletForInbound:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "不可逆清托"
+    approval_required: true
+    compensation: "人工盘点并重建托盘关联"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: pallet_binding
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "清托操作不可逆，可能丢失在库托盘关联"
+
+  wmsInventorySn.writeOff:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "不可逆核销"
+    approval_required: true
+    compensation: "人工按审批单恢复序列号台账"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: serial_number
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "序列号核销不可逆，禁止 AI 自动写库"
+
+  wmsCheckOrder.inputRealQty:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "实盘覆盖写"
+    approval_required: true
+    compensation: "人工双人复核并修正盘点单"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: check_order
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "盘点实盘数覆盖，需人工双人复核，禁止 AI 直接覆盖"
+
+  wmsCheckOrder.boardCheck:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "复盘看板覆盖写"
+    approval_required: true
+    compensation: "人工复核并修正复盘结果"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: check_order
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "复盘看板覆盖写入，需人工复核"
+
+  wmsWave.void:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "作废不可逆"
+    approval_required: true
+    compensation: "人工重建波次，禁止 AI 自动作废"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: wave
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "波次作废不可逆，禁止 AI 自动下发"
+
+  wmsOutboundOrder.void:
+    side_effect_level: non_idempotent_overwrite
+    idempotent: false
+    idempotency_mechanism: "作废不可逆"
+    approval_required: true
+    compensation: "人工重建出库单，禁止 AI 自动作废"
+    scope_required: [warehouse_codes, user_id, roles]
+    retry_policy: never_auto_retry
+    timeout_seconds: 3
+    unit: outbound_order
+    timezone: WMS_DECISION_TIMEZONE
+    forbidden_for_ai: true
+    forbidden_reason: "出库单作废不可逆，禁止 AI 自动下发"

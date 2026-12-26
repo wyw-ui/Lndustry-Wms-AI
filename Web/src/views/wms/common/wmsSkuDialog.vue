@@ -95,7 +95,7 @@
 	import { ref } from 'vue';
 	import { useWmsTable } from './useWmsTable';
 	import { fmtDecimalColumn } from './format';
-	import { putSkus } from './skuCache';
+
 	import { wmsItemCategoryApi, wmsItemSkuApi } from '/@/api/wms';
 
 	const props = withDefaults(

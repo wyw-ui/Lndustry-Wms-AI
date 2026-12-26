@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "reason": "Options API SFC 依赖 Vue 语言服务对 this / template 上下文的类型推断；本项目未安装 vue-tsc，直接把 @vue/compiler-sfc 的 compileScript 输出交给 tsc 会产生大量非代码缺陷的 this.* 误报。故零债门禁的 tsc 范围锁定为全部 .ts 与全部 <script setup lang=\"ts\"> SFC；Options API SFC 仍由全量 ESLint（0 error / 0 warning）与无效命名导入扫描覆盖。新增 Options API SFC 必须显式登记本清单。",
+  "toolchain_boundary": "vue-tsc 未安装（node_modules/vue-tsc 不存在）；不可宣称 Options API SFC 已通过 tsc 全量类型检查。",
+  "files": [
+    { "path": "src/components/dragVerify/dragVerify.vue", "category": "vendored_options_api", "note": "第三方拖动验证组件，Options API + this.*" },
+    { "path": "src/components/dragVerify/dragVerifyImg.vue", "category": "vendored_options_api", "note": "第三方拖动验证组件，Options API + this.*" },
+    { "path": "src/components/dragVerify/dragVerifyImgChip.vue", "category": "vendored_options_api", "note": "第三方拖动验证组件，Options API + this.*" },
+    { "path": "src/components/dragVerify/dragVerifyImgRotate.vue", "category": "vendored_options_api", "note": "第三方拖动验证组件，Options API + this.*" },
+    { "path": "src/components/scEcharts/index.vue", "category": "legacy_options_api_js", "note": "Options API 无 lang=ts，由 ESLint 覆盖" },
+    { "path": "src/views/home/widgets/components/echarts.vue", "category": "legacy_options_api_js", "note": "Options API 无 lang=ts，由 ESLint 覆盖" },
+    { "path": "src/views/home/widgets/components/progressing.vue", "category": "legacy_options_api_ts", "note": "Options API + this.*，需 vue-tsc 方可精确类型检查" }
+  ]
+}

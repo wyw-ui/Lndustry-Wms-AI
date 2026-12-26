@@ -10,7 +10,7 @@ export const StringToObj = (value: any): any => {
 			if (typeof obj == 'object') {
 				return obj;
 			} else return value;
-		} catch (e) {
+		} catch (_e) {
 			return value;
 		}
 	} else return value;

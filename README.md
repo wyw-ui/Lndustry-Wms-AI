@@ -53,6 +53,25 @@
 23. ES 日志：通过 NEST 组件实现日志存取到 Elasticsearch 日志系统。
 24. 开放授权：支持OAuth 2.0开放标准授权登录，比如微信。
 25. APIJSON：适配腾讯APIJSON协议，支持后端0代码，[使用文档](https://github.com/liaozb/APIJSON.NET)。
-26. 数据库视图：基于SqlSugar生成查询SQL + 表实体维护视图，可维护性更强。
+26. 数据库视图：基于SqlSugar生成查询SQL + 表实体维护视图，可维护性更强
+
+---
+
+## 🚀 WMS-AI 全栈整体包 · 一键启动（含数据库自动导入）
+
+本工程已提供「前端 Web + 后端 Admin.NET + MySQL 数据库基线 + AI Agent」整体打包与一键启动方案：
+
+| 入口 | 作用 |
+|---|---|
+| `一键启动.bat` | 自动确保 MySQL 可用 → **自动导入数据库基线（幂等、不覆盖现场数据）** → 启动后端/AI/前端 → 健康检查 |
+| `一键停止.bat` | 停止本包启动的服务（不误伤其他程序） |
+| `状态检查.bat` | 查看各服务端口与健康状态 |
+| `一键打包.bat` | 重新生成 `release/WMS-AI-AllInOne` 独立发布包与 zip 归档 |
+
+- 独立发布包目录：`release/WMS-AI-AllInOne/`（含 `database/` 三库幂等基线、`config/deploy.json`、`scripts/`、`docs/一键启动部署手册.md`）
+- 数据库基线：`admin_wms`（62 表）、`admin_wms_biz`（61 表）、`wms_ai_audit`（8 表），排除 5GB 级 `sys_log_op` 运行日志数据，仅保留建表结构；SHA-256 校验 + `CREATE TABLE IF NOT EXISTS` / `INSERT IGNORE` 幂等导入
+- 端口：前端 `8888`、后端 `5005`、AI `8100`、Ollama `11435`、MySQL `3306`；默认账号 `superAdmin.NET / 123456`
+- 全新环境重建库：`一键启动.bat -ResetDatabase -ConfirmReset`（双重确认，会清空三库现场数据）
+- 详细配置、凭据同步与排障见 `release/WMS-AI-AllInOne/docs/一键启动部署手册.md`。
 
 

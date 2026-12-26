@@ -154,7 +154,7 @@ const openEditApprovalFlow = (row: ApprovalFlowOutput) => {
 };
 
 // 打开打印页面
-const openEditDialog = (row: ApprovalFlowOutput) => {
+const _openEditDialog = (row: ApprovalFlowOutput) => {
 	state.dialogTitle = '编辑审批流';
 	editDialogRef.value.openDialog(row);
 };

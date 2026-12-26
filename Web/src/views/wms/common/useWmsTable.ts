@@ -121,7 +121,7 @@ export function useWmsTable(fetchFn: (params: any) => Promise<any>, options?: { 
  * 统一的删除确认：所有 WMS 页面的删除交互保持一致
  * @returns 是否删除成功
  */
-export async function confirmDelete(title: string, text: string): Promise<boolean> {
+export async function confirmDelete(_title: string, text: string): Promise<boolean> {
 	try {
 		await ElMessageBox.confirm(text, '提示', { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' });
 		return true;

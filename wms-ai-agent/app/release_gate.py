@@ -1,0 +1,235 @@
+"""第 42 轮 P3-C：上市前 5 条硬门禁（G-1~G-5）机器可查状态。
+
+真源：config/release_gate.json（不信任顶层 release_allowed 字段，按每条门禁的
+status/signed_by/signed_at/evidence_ref 实时计算），经 GET /release-gate 只读公开。
+未全部签字时 release_allowed 恒为 false，并列出 blockers，杜绝「道义约束不可验证」。
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+from typing import Any
+import threading
+
+import yaml
+
+_ROOT = Path(__file__).resolve().parents[1]
+_CONFIG = _ROOT / "config" / "release_gate.json"
+_LOCK = threading.Lock()
+_CACHE: dict[str, Any] = {}
+G5_EVIDENCE_MARKERS = ("sampling_log.json", "g5_sampling_verify.json")
+
+
+def _g5_local_report(gate: dict[str, Any], config_path: Path | None) -> tuple[bool, dict[str, Any] | None]:
+    """第 47 轮 C-3：读取本地可读的 G-5 复算报告，返回 (校验是否通过, 报告内容)。
+
+    - 报告路径为受控归档 URI 或本机不存在文件 → (True, None)：以结构化回填字段为准，不误判放行失败；
+    - 报告存在 → 必须可解析且 ok=True、hash_algorithm=SHA-256，否则 (False, None)。
+    报告中的 informational 警示字段（recheck_advised / short_interval_warning）仅供签字人参考，
+    不参与 ok 判定，也不阻断 release_allowed。
+    """
+    report = gate.get("g5_verify_report")
+    if not isinstance(report, str) or not report.strip() or report.strip().startswith("controlled://"):
+        return True, None
+    path = Path(report.strip())
+    if not path.is_absolute() and config_path is not None:
+        path = (config_path.parent / path).resolve()
+    if not path.is_file():
+        return True, None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False, None
+    if not isinstance(payload, dict):
+        return False, None
+    if payload.get("ok") is not True or payload.get("hash_algorithm") != "SHA-256":
+        return False, None
+    return True, payload
+
+
+def _g5_evidence_ok(gate: dict[str, Any], config_path: Path | None) -> bool:
+    """第 46 轮：G-5 签字证据机器校验，杜绝「指向任意备忘录」或专家人工挑选样本放行。
+
+    受控归档路径若不在本机可读，以回填的结构化字段（g5_verify_ok / g5_sampling_method）为准；
+    本地可读的复算报告则逐条复核 ok=True 与 hash_algorithm=SHA-256。
+    """
+    ref = str(gate.get("evidence_ref") or "").strip()
+    if not all(marker in ref for marker in G5_EVIDENCE_MARKERS):
+        return False
+    if gate.get("g5_sampling_method") != "reproducible_hash":
+        return False
+    if gate.get("g5_verify_ok") is not True:
+        return False
+    ok, _ = _g5_local_report(gate, config_path)
+    return ok
+
+
+def _freshness_module() -> Any:
+    """按文件路径加载部署新鲜度门禁（不依赖 sys.path/cwd）。"""
+    script = _ROOT / "scripts" / "check_deployment_freshness.py"
+    if not script.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("_wms_deployment_freshness", script)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _auth_scope() -> dict[str, Any]:
+    """第 58 轮 P0-A：读取权限范围真源；环境变量可将其切到 multi_account（触发 M-1 硬阻断）。"""
+    path = _ROOT / "config" / "auth_scope.yaml"
+    try:
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        cfg = {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    env_mode = os.environ.get("WMS_AUTH_MODE", "").strip().lower()
+    mode = str(cfg.get("auth_mode") or "single_service_account").strip().lower()
+    if env_mode and env_mode != mode:
+        mode = "multi_account"  # 任一来源声明多账号即按多账号保守阻断
+    return {
+        "auth_mode": mode,
+        "service_account_token_env": cfg.get("service_account_token_env"),
+        "operator_identity": cfg.get("operator_identity"),
+        "approval_identity_trust": cfg.get("approval_identity_trust"),
+        "user_level_row_isolation": (
+            "not_applicable_single_account" if mode == "single_service_account"
+            else "required_rbac_abac_row_scope"
+        ),
+        "multi_account_switch_requires": cfg.get("multi_account_switch_requires"),
+        "customer_informed_signoff_gate": cfg.get("customer_informed_signoff_gate"),
+        "audit_fields": cfg.get("audit_fields") or [],
+        "scope_boundary_note": cfg.get("scope_boundary_note"),
+    }
+
+
+def _machine_blockers(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """第 58 轮 P0-A/P1-F：多账号范围阻断与发布包新鲜度机器阻断（签字不可替代）。"""
+    out: list[dict[str, Any]] = []
+    auth = _auth_scope()
+    for item in data.get("machine_release_blockers") or []:
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        bid = str(entry.get("id"))
+        if bid == "M-1":
+            if auth["auth_mode"] == "single_service_account":
+                entry["status"] = "NOT_APPLICABLE_SINGLE_ACCOUNT"
+                entry["single_account_scope"] = auth
+            else:
+                entry["status"] = "BLOCKED"
+                entry["block_reason"] = (
+                    "auth_mode=multi_account：必须实现 RBAC/ABAC 行级策略与越权测试，签字不可替代"
+                )
+        elif bid == "M-2":
+            mod = _freshness_module()
+            if mod is None:
+                entry["status"] = "BLOCKED"
+                entry["freshness_error"] = "check_deployment_freshness.py 不可加载"
+            else:
+                fr = mod.check()
+                entry["status"] = "PASSED" if fr.get("ok") else "BLOCKED"
+                entry["freshness"] = {
+                    k: fr.get(k) for k in (
+                        "package", "checked_files", "matching_files", "ok", "next_action"
+                    )
+                }
+        if str(entry.get("status") or "").upper() not in {"PASSED", "NOT_APPLICABLE_SINGLE_ACCOUNT"}:
+            out.append(entry)
+    return out
+
+
+def load_release_gate(path: Path | None = None) -> dict[str, Any]:
+    target = path or _CONFIG
+    try:
+        stamp = (target.stat().st_mtime_ns, target.stat().st_size)
+        # M-2 动态依赖一键包新鲜度，包更新时同样刷新缓存
+        try:
+            mod = _freshness_module()
+            pkg = mod.latest_package() if mod else None
+            stamp = stamp + ((pkg.stat().st_mtime_ns, pkg.stat().st_size) if pkg else (0, 0))
+        except Exception:
+            stamp = stamp + (0, 0)
+    except OSError:
+        return {"version": "none", "gates": [], "release_allowed": False, "blockers": [],
+                "machine_blockers": [], "machine_blocker_ids": []}
+    key = str(target)
+    with _LOCK:
+        cached = _CACHE.get(key)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+    data = json.loads(target.read_text(encoding="utf-8"))
+    result = release_gate_status(data, target)
+    with _LOCK:
+        _CACHE[key] = (stamp, result)
+    return result
+
+
+def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -> dict[str, Any]:
+    """按门禁逐条证据计算放行状态；任何门禁未签齐即阻断。"""
+    gates = list(data.get("gates") or [])
+    blockers: list[str] = []
+    g5_recheck_advised: bool | None = None
+    g5_short_interval_warning: str | None = None
+    g5_independent_recheck_by: str | None = None
+    for gate in gates:
+        if not isinstance(gate, dict):
+            continue
+        gid = str(gate.get("id") or "UNKNOWN")
+        incomplete = (
+            str(gate.get("status") or "").upper() != "SIGNED"
+            or not str(gate.get("signed_by") or "").strip()
+            or not str(gate.get("signed_at") or "").strip()
+            or not str(gate.get("evidence_ref") or "").strip()
+        )
+        local_ok = True
+        if gid == "G-5":
+            local_ok, report = _g5_local_report(gate, config_path)
+            if report is not None:
+                g5_recheck_advised = report.get("recheck_advised") is True
+                g5_short_interval_warning = report.get("short_interval_warning")
+            recheck_by = str(gate.get("g5_independent_recheck_by") or "").strip()
+            g5_independent_recheck_by = recheck_by or None
+        if incomplete or (gid == "G-5" and (not local_ok or not _g5_evidence_ok(gate, config_path))):
+            blockers.append(gid)
+    # 第 48 轮 B-3：<60s informational 不改变 release_allowed，但「已复核」须有机器可查凭据，
+    # 未填写时持续警告，避免「看到建议」与「完成复核」混为一谈。
+    recheck_acknowledged = (
+        g5_recheck_advised is True and bool(g5_independent_recheck_by)
+        if g5_recheck_advised is not None else None
+    )
+    recheck_warning = (
+        "抽样耗时 <60s，verify 建议独立复核；签字人须确认已独立复核并填写 "
+        "g5_independent_recheck_by（本字段为 informational，不阻断 release_allowed）"
+        if g5_recheck_advised is True and not g5_independent_recheck_by else None
+    )
+    machine_blockers = _machine_blockers(data)
+    auth = _auth_scope()
+    return {
+        "version": data.get("version"),
+        "updatedAt": data.get("updatedAt"),
+        "machine_source_of_truth": data.get("machine_source_of_truth"),
+        "query_endpoint": data.get("query_endpoint"),
+        "archive_policy": data.get("archive_policy"),
+        "gates": gates,
+        "gate_count": len(gates),
+        "signed_count": len(gates) - len(blockers),
+        "blockers": blockers,
+        "machine_blockers": machine_blockers,
+        "machine_blocker_ids": [str(b.get("id")) for b in machine_blockers],
+        "auth_scope": auth,
+        "release_allowed": bool(gates) and not blockers and not machine_blockers,
+        # 第 47 轮 C-3：<60s informational 警示带出至 /release-gate，签字人可见但不阻断
+        # None 表示本地无可读复算报告（受控归档路径），签字人须查阅受控报告
+        "g5_recheck_advised": g5_recheck_advised,
+        "g5_short_interval_warning": g5_short_interval_warning,
+        "g5_independent_recheck_by": g5_independent_recheck_by,
+        "g5_recheck_acknowledged": recheck_acknowledged,
+        "g5_recheck_warning": recheck_warning,
+        "notice": "代码侧闭环 ≠ 可上市；缺任一门禁签字不得宣称生产可用",
+    }

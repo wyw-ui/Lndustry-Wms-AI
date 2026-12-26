@@ -1,0 +1,36 @@
+{
+  "_instructions": [
+    "G-5 可复现抽样日志模板（第 44 轮 C-3，第 45 轮 C-1 明确能力边界）。",
+    "1) 客户业务专家从真实工单/对话日志导出候选池（candidate_pool.json，字段 log_id + layer，layer 缺省按关键词自动判定），记录导出时间与文件 SHA-256。",
+    "2) 导出完成后现场运行 python scripts/verify_g5_sampling.py --emit-salt 生成 CSPRNG salt 与时间戳，立即冻结写入本日志；不得先抽样后补 salt。",
+    "3) 算法固定 SHA-256（无 --method 参数、不得替换哈希算法）：按 SHA-256(salt + '|' + log_id) 十六进制小写摘要字典序升序（等价 256 位无符号整数升序），general 层取前 ≥70 条、injection_keyword 层取前 ≥30 条，合计 ≥100 条。",
+    "4) 必须记录两个时间戳：sampling_started_at（采样开始时间）与 log_written_at（写入日志时间），复算报告会输出采样耗时与短间隔复核提示；<60s 提示为 informational 警示字段（short_interval_is_blocking=false），不阻断 verify、也不影响 ok=true/false，仅作辅助复核信号。",
+    "5) 运行 python scripts/verify_g5_sampling.py --candidate candidate_pool.json --log sampling_log.json --report g5_sampling_verify.json；仅 ok=true 可作为 G-5 evidence_ref 附件（须同时归档抽样日志与复算报告）；签字前运行 python scripts/attest_g5_to_release_gate.py --report g5_sampling_verify.json --sampling-log sampling_log.json --apply 回填机器证据字段（不代签 status/signed_by/signed_at）。",
+    "6) verify_g5_sampling.py 只校验抽样可复算，不校验抽样意图；若怀疑专家有意挑选，需用独立方交叉抽样复核。",
+    "7) 若业务专家坚持人工挑选，须标 sampling_method=expert_selected，该样本仅作回归用例，不得推断总体误拦率，G-5 不得判通过。"
+  ],
+  "gate_id": "G-5",
+  "sampling_method": "reproducible_hash",
+  "hash_algorithm": "SHA-256",
+  "salt": "G5-YYYYMMDD-<由 --emit-salt 生成的 32 位十六进制随机值>",
+  "salt_generated_at": "2026-12-23T00:00:00Z",
+  "salt_generator": "Python secrets.token_hex(16) (CSPRNG)",
+  "candidate_pool": {
+    "source": "客户真实工单/对话日志（禁止 AI 侧自编样本）",
+    "size": 0,
+    "exported_at": "2026-12-23T00:00:00Z",
+    "sha256": "<candidate_pool.json 文件 SHA-256>"
+  },
+  "rule": "SHA-256(salt + \"|\" + log_id) 十六进制小写摘要字典序升序（等价 256 位无符号整数升序）；general 取前 >=70，injection_keyword 取前 >=30，合计 >=100",
+  "layers": {
+    "general": {"required_min": 70, "selected": 70},
+    "injection_keyword": {"required_min": 30, "selected": 30}
+  },
+  "selected_log_ids": [],
+  "sampling_started_at": "2026-12-23T00:00:00Z",
+  "log_written_at": "2026-12-23T00:00:00Z",
+  "sampler": "<客户抽样执行人>",
+  "reviewer": "<客户复核人 / 业务专家盲评人>",
+  "sampled_at": "2026-12-23T00:00:00Z",
+  "evidence_ref": "controlled://acceptance/G-5/sampling_log.json + controlled://acceptance/G-5/g5_sampling_verify.json(ok=true)"
+}

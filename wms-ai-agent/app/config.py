@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import os
@@ -53,6 +52,11 @@ class Settings:
     log_level: str = "INFO"
     
     wms_backend_base_url: str = "http://127.0.0.1:5005"
+    # AGV 调度接入：simulation=本地仿真适配器；real_http=厂商 HTTP 协议。
+    # 未配置 base_url 时强制回退 simulation，绝不把仿真伪装成真实硬件。
+    agv_dispatch_mode: str = "simulation"
+    agv_base_url: str = ""
+    agv_token: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -78,6 +82,9 @@ class Settings:
             agent_mode=get("AGENT_MODE", "native"),
             log_level=get("LOG_LEVEL", "INFO"),
             wms_backend_base_url=get("WMS_BACKEND_BASE_URL", "http://127.0.0.1:5005"),
+            agv_dispatch_mode=get("AGV_DISPATCH_MODE", "simulation").strip().lower(),
+            agv_base_url=get("AGV_BASE_URL", "").strip(),
+            agv_token=get("AGV_TOKEN", "").strip(),
         )
 
     @property

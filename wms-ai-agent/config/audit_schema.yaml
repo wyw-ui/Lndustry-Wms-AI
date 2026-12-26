@@ -9,6 +9,10 @@ tables:
   approval_log_archive: ai_approval_log_archive
   # 执行前业务行逻辑快照（23.1 接口风险兜底）；仅 api/sql 模式产生。
   snapshot: ai_execution_snapshot
+  # P0-C：跨实例/重启持久化的执行器写去重表（suggestion_id + 参数摘要）。
+  executor_dedup: ai_executor_dedup
+  # P3-B：跨实例共享的现场标定值（DB 真源，本地 YAML 仅离线兜底）。
+  calibration: ai_calibration
 
 columns:
   suggestion:
@@ -42,6 +46,18 @@ columns:
     table_name: table_name
     rows_json: rows_json
     created_at: created_at
+  executor_dedup:
+    suggestion_id: suggestion_id
+    digest: digest
+    status: status
+    created_at: created_at
+    updated_at: updated_at
+  calibration:
+    param_key: param_key
+    param_value: param_value
+    saved_at: saved_at
+    saved_by: saved_by
+    evidence_json: evidence_json
 
 ddl:
   suggestion: |
@@ -91,6 +107,27 @@ ddl:
       PRIMARY KEY (id),
       KEY idx_suggestion (suggestion_id),
       KEY idx_table (table_name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+
+  executor_dedup: |
+    CREATE TABLE IF NOT EXISTS {table} (
+      suggestion_id BIGINT NOT NULL,
+      digest CHAR(64) NOT NULL,
+      status VARCHAR(32) NOT NULL,
+      created_at DATETIME(6) NOT NULL,
+      updated_at DATETIME(6) NOT NULL,
+      PRIMARY KEY (suggestion_id, digest),
+      KEY idx_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+
+  calibration: |
+    CREATE TABLE IF NOT EXISTS {table} (
+      param_key VARCHAR(64) NOT NULL,
+      param_value DOUBLE NOT NULL,
+      saved_at DATETIME(6) NOT NULL,
+      saved_by VARCHAR(128) NOT NULL,
+      evidence_json TEXT NULL,
+      PRIMARY KEY (param_key)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 
 statuses: [pending, approved, rejected, executed, failed, rolled_back, cancelled]

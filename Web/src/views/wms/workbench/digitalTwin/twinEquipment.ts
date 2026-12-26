@@ -12,11 +12,11 @@ import {
 	CARTON_FEED_DOCK,
 	CARTON_SUPPLY,
 	CONVEYOR_HALF_W,
+	GANTRY,
 	INBOUND_LINE,
 	INBOUND_SUPPLY,
 	INBOUND_Z,
 	INSPECT_X,
-	LINE_TOP,
 	OUTBOUND_LINE,
 	OUTBOUND_Z,
 	ROBOT,
@@ -97,6 +97,15 @@ export interface AgvLoopHandle {
 	forward(u: number, targetU: number): number;
 }
 
+/** 纸箱拆托桁架抓手：沿导轨行走 + 升降 + 吸盘搬运一只纸箱（跨过端罩顶板落到供料皮带头） */
+export interface DepalletizerHandle {
+	restX: number;
+	dropX: number;
+	beamZ: number;
+	/** x 导轨位置；lift 相对零位升降量；carriedRelZ 非空时显示所搬纸箱（相对横梁的 Z 偏移） */
+	setPose(x: number, lift: number, carriedRelZ: number | null): void;
+}
+
 /** 纸箱配送专线（独立小环线）：纸箱来料位 ↔ 纸箱上料接驳位，不与主环线共用路线 */
 export interface CartonLoopHandle {
 	curve: THREE.CatmullRomCurve3;
@@ -114,6 +123,7 @@ export interface EquipmentBuild {
 	inspection: InspectionHandle;
 	loop: AgvLoopHandle;
 	cartonLoop: CartonLoopHandle;
+	depalletizer: DepalletizerHandle;
 	feedCartons: THREE.Mesh[];
 	acquireUnit(): LoadUnit;
 	releaseUnit(unit: LoadUnit): void;
@@ -173,54 +183,54 @@ export function createStackerRig(kit: TwinKit, mats: TwinMaterials, cfg: { homeX
 	}
 
 	// ===== 顶部横梁 + 天轨导轮 + 卷扬机构 =====
-	kit.boxMesh(root, mats.machineYellow, [0.52, 0.3, 1.5], [0, height + 0.06, 0]);
+	kit.boxMesh(root, mats.machineYellow, [0.52, 0.3, 1.5], [0, height + 0.12, 0]);
 	for (const wx of [-0.32, 0.32]) {
 		for (const wz of [-0.5, 0.5]) {
-			kit.cylMesh(root, mats.machineDark, 0.1, 0.12, [wx, height + 0.14, wz], [Math.PI / 2, 0, 0], 16);
+			kit.cylMesh(root, mats.machineDark, 0.1, 0.12, [wx, height + 0.065, wz], [Math.PI / 2, 0, 0], 16);
 		}
 	}
-	kit.cylMesh(root, mats.machineDark, 0.17, 0.16, [0, height + 0.26, 0.34], [Math.PI / 2, 0, 0], 18);
-	kit.boxMesh(root, mats.machineGray, [0.34, 0.22, 0.3], [0, height + 0.24, -0.36]);
+	kit.cylMesh(root, mats.machineDark, 0.17, 0.16, [0, height + 0.42, 0.34], [Math.PI / 2, 0, 0], 18);
+	kit.boxMesh(root, mats.machineGray, [0.34, 0.22, 0.3], [0, height + 0.38, -0.36]);
 
-	// ===== 载货台（原点 = 台面顶面） =====
+	// ===== 载货台（原点 = 台面顶面；台面沿 Z 加长至 2.6 m 托住大行程货叉） =====
 	const carriage = new THREE.Group();
 	carriage.position.y = 1.15;
 	root.add(carriage);
-	kit.boxMesh(carriage, mats.machineDark, [1.9, 0.1, 1.58], [0, -0.05, 0]);
+	kit.boxMesh(carriage, mats.machineDark, [1.9, 0.1, 2.6], [0, -0.05, 0]);
 	for (const sx of [-1, 1]) {
-		kit.roundMesh(carriage, mats.machineYellow, [0.14, 0.26, 1.7], [sx * 0.98, 0.02, 0]);
+		kit.roundMesh(carriage, mats.machineYellow, [0.14, 0.26, 2.6], [sx * 0.98, 0.02, 0]);
 		for (const sz of [-1, 1]) {
-			kit.boxMesh(carriage, mats.machineDark, [0.56, 0.34, 0.1], [sx * 0.8, 0.02, sz * 0.26]);
-			kit.cylMesh(carriage, mats.rail, 0.065, 0.16, [sx * 0.96, 0.02, sz * 0.2], [0, 0, 0], 12);
-			kit.cylMesh(carriage, mats.rail, 0.065, 0.16, [sx * 0.64, 0.02, sz * 0.2], [0, 0, 0], 12);
+			kit.boxMesh(carriage, mats.machineDark, [0.56, 0.34, 0.1], [sx * 0.8, 0.02, sz * 1.22]);
+			kit.cylMesh(carriage, mats.rail, 0.065, 0.16, [sx * 0.96, 0.02, sz * 1.18], [0, 0, 0], 12);
+			kit.cylMesh(carriage, mats.rail, 0.065, 0.16, [sx * 0.64, 0.02, sz * 1.18], [0, 0, 0], 12);
 		}
 	}
-	for (const sz of [-1, 1]) kit.boxMesh(carriage, mats.machineYellow, [1.96, 0.16, 0.1], [0, -0.02, sz * 0.82]);
+	for (const sz of [-1, 1]) kit.boxMesh(carriage, mats.machineYellow, [1.96, 0.16, 0.1], [0, -0.02, sz * 1.25]);
 	for (const sx of [-1, 1]) {
-		kit.boxMesh(carriage, mats.machineYellow, [0.055, 0.055, 1.66], [sx * 0.97, 0.62, 0]);
-		for (const sz of [-0.8, 0, 0.8]) kit.boxMesh(carriage, mats.machineYellow, [0.05, 0.58, 0.05], [sx * 0.97, 0.33, sz]);
+		kit.boxMesh(carriage, mats.machineYellow, [0.055, 0.055, 2.5], [sx * 0.97, 0.62, 0]);
+		for (const sz of [-1.2, 0, 1.2]) kit.boxMesh(carriage, mats.machineYellow, [0.05, 0.58, 0.05], [sx * 0.97, 0.33, sz]);
 	}
 	for (const sz of [-1, 1]) {
-		kit.boxMesh(carriage, mats.machineYellow, [1.94, 0.05, 0.05], [0, 0.5, sz * 0.82]);
-		kit.boxMesh(carriage, mats.machineYellow, [1.94, 0.05, 0.05], [0, 0.62, sz * 0.82]);
+		kit.boxMesh(carriage, mats.machineYellow, [1.94, 0.05, 0.05], [0, 0.5, sz * 1.22]);
+		kit.boxMesh(carriage, mats.machineYellow, [1.94, 0.05, 0.05], [0, 0.62, sz * 1.22]);
 	}
-	kit.boxMesh(carriage, mats.ledAmber, [1.3, 0.05, 0.04], [0, 0.68, 0.79]);
+	kit.boxMesh(carriage, mats.ledAmber, [1.3, 0.05, 0.04], [0, 0.68, 1.24]);
 
-	// ===== 三级伸缩货叉 =====
+	// ===== 三级伸缩货叉（stage1 3.0 m / stage2 3.4 m，深位 5 m 行程不脱节） =====
 	const stage1 = new THREE.Group();
 	stage1.position.set(0, 0.02, 0);
 	carriage.add(stage1);
 	for (const sx of [-0.5, 0.5]) {
-		kit.boxMesh(stage1, mats.rail, [0.15, 0.09, 1.56], [sx, 0.06, 0]);
+		kit.boxMesh(stage1, mats.rail, [0.15, 0.09, 3.0], [sx, 0.06, 0]);
 	}
-	for (const sz of [-0.6, 0.6]) kit.boxMesh(stage1, mats.machineDark, [1.16, 0.08, 0.1], [0, 0.05, sz]);
+	for (const sz of [-1.3, 1.3]) kit.boxMesh(stage1, mats.machineDark, [1.16, 0.08, 0.1], [0, 0.05, sz]);
 	const stage2 = new THREE.Group();
 	stage1.add(stage2);
 	for (const sx of [-0.5, 0.5]) {
-		kit.boxMesh(stage2, mats.steelBright, [0.2, 0.075, 1.74], [sx, 0.12, 0]);
+		kit.boxMesh(stage2, mats.steelBright, [0.2, 0.075, 3.4], [sx, 0.12, 0]);
 	}
-	kit.boxMesh(stage2, mats.machineDark, [1.18, 0.09, 0.14], [0, 0.11, -0.72]);
-	kit.boxMesh(stage2, mats.machineDark, [1.18, 0.09, 0.14], [0, 0.11, 0.72]);
+	kit.boxMesh(stage2, mats.machineDark, [1.18, 0.09, 0.14], [0, 0.11, -1.5]);
+	kit.boxMesh(stage2, mats.machineDark, [1.18, 0.09, 0.14], [0, 0.11, 1.5]);
 
 	// 载货托盘（搬运中显示：托盘 + 2 层 × 4 箱）
 	const carry = new THREE.Group();
@@ -254,8 +264,8 @@ export function createStackerRig(kit: TwinKit, mats: TwinMaterials, cfg: { homeX
 	const setPose = (x: number, deckY: number, forkExt: number, carrying: boolean): void => {
 		root.position.set(x, 0, aisleZ);
 		carriage.position.y = deckY;
-		stage1.position.z = forkExt * 0.45;
-		stage2.position.z = forkExt * 0.55;
+		stage1.position.z = forkExt * 0.42;
+		stage2.position.z = forkExt * 0.58;
 		carry.visible = carrying;
 		const top = height - 0.02;
 		const bottom = deckY + 0.78;
@@ -272,22 +282,23 @@ export function createStackerRig(kit: TwinKit, mats: TwinMaterials, cfg: { homeX
 export function createAgvRig(kit: TwinKit, mats: TwinMaterials): AgvRig {
 	const root = new THREE.Group();
 	root.name = 'agv';
-	kit.roundMesh(root, mats.conveyorBlue, [2.08, 0.32, 1.24], [0, 0.36, 0]);
-	kit.roundMesh(root, mats.machineDark, [2.14, 0.14, 1.3], [0, 0.18, 0]);
-	kit.boxMesh(root, mats.steelBright, [1.8, 0.05, 1.02], [0, 0.545, 0]);
-	kit.boxMesh(root, mats.machineDark, [1.66, 0.05, 0.94], [0, 0.59, 0]);
+	kit.roundMesh(root, mats.conveyorBlue, [2.2, 0.32, 1.72], [0, 0.36, 0]);
+	kit.roundMesh(root, mats.machineDark, [2.26, 0.14, 1.8], [0, 0.18, 0]);
+	kit.boxMesh(root, mats.steelBright, [1.94, 0.05, 1.64], [0, 0.545, 0]);
+	kit.boxMesh(root, mats.machineDark, [1.86, 0.05, 1.56], [0, 0.59, 0]);
 	for (const wx of [-0.62, 0.62]) {
-		for (const wz of [-0.643, 0.643]) {
+		for (const wz of [-0.78, 0.78]) {
 			kit.cylMesh(root, mats.rubber, 0.15, 0.12, [wx, 0.15, wz], [Math.PI / 2, 0, 0], 16);
 		}
 	}
-	for (const sx of [-1, 1]) kit.roundMesh(root, mats.rubber, [0.14, 0.22, 1.1], [sx * 1.06, 0.3, 0]);
-	kit.boxMesh(root, mats.ledCyan, [0.04, 0.07, 0.78], [1.045, 0.45, 0]);
-	kit.boxMesh(root, mats.ledRed, [0.04, 0.055, 0.58], [-1.045, 0.45, 0]);
-	kit.cylMesh(root, mats.machineDark, 0.09, 0.2, [0.82, 0.71, 0], undefined, 16);
-	kit.cylMesh(root, mats.ledCyan, 0.076, 0.04, [0.82, 0.83, 0], undefined, 16);
+	for (const sx of [-1, 1]) kit.roundMesh(root, mats.rubber, [0.14, 0.22, 1.5], [sx * 1.11, 0.3, 0]);
+	kit.boxMesh(root, mats.ledCyan, [0.04, 0.07, 0.78], [1.085, 0.45, 0]);
+	kit.boxMesh(root, mats.ledRed, [0.04, 0.055, 0.58], [-1.085, 0.45, 0]);
+	// LiDAR 移到托盘前沿外侧，避免穿过托盘与纸箱
+	kit.cylMesh(root, mats.machineDark, 0.09, 0.2, [1.04, 0.62, 0], undefined, 16);
+	kit.cylMesh(root, mats.ledCyan, 0.076, 0.04, [1.04, 0.74, 0], undefined, 16);
 	for (const sz of [-1, 1]) {
-		kit.boxMesh(root, mats.machineYellow, [1.2, 0.06, 0.02], [0, 0.34, sz * 0.628]);
+		kit.boxMesh(root, mats.machineYellow, [1.5, 0.06, 0.02], [0, 0.34, sz * 0.868]);
 	}
 	// 车载托盘货物（托盘 + 2 层 × 4 箱，与线边货载一致）
 	const cargo = new THREE.Group();
@@ -362,7 +373,7 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 		pallet.castShadow = true;
 		pallet.receiveShadow = true;
 		parent.add(pallet);
-		const [cw, ch, cd] = opts.carton ?? [0.74, 0.5, 0.58];
+		const [cw, ch, cd] = opts.carton ?? [0.7, 0.5, 0.54];
 		const slots: Array<[number, number]> = [
 			[-0.39, -0.32],
 			[0.39, -0.32],
@@ -374,7 +385,7 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 			const count = Math.min(4, layers[li]);
 			for (let k = 0; k < count; k++) {
 				const [ox, oz] = slots[k];
-				const hh = ch * (0.95 + rand() * 0.08);
+				const hh = ch * (0.95 + rand() * 0.05);
 				const box = new THREE.Mesh(cartonGeo, mats.cardboard);
 				box.scale.set(cw, hh, cd);
 				box.position.set(x + ox + (rand() - 0.5) * 0.04, y + hh / 2, z + oz + (rand() - 0.5) * 0.04);
@@ -383,7 +394,7 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 				box.receiveShadow = true;
 				parent.add(box);
 			}
-			y += ch + 0.012;
+			y += ch + 0.015;
 		}
 		if (opts.wrap) {
 			const stackH = y - (baseY + PALLET_TOP);
@@ -499,7 +510,7 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 		kit.boxMesh(group, mats.machineWhite, [0.62, 0.16, 1.3], [ix, 2.52, iz]);
 		kit.boxMesh(group, mats.ledCyan, [0.7, 0.04, 1.1], [ix, 2.43, iz]);
 		// 称重台面 + 称重传感器（滚筒下方）
-		kit.boxMesh(group, mats.steelBright, [1.1, 0.04, 1.5], [ix, 0.78, iz], undefined, { cast: false });
+		kit.boxMesh(group, mats.steelBright, [1.1, 0.04, 1.5], [ix, 0.76, iz], undefined, { cast: false });
 		for (const sz of [-1, 1]) {
 			for (const sx of [-0.45, 0.45]) {
 				kit.cylMesh(group, mats.machineYellow, 0.055, 0.1, [ix + sx, 0.81, iz + sz * 0.55], undefined, 10);
@@ -542,12 +553,10 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 	// 3. 纸箱供料皮带线（绿色箭头皮带，东 → 西 进入码垛单元）
 	// =====================================================================
 	const feedCartons: THREE.Mesh[] = [];
-	let cartonBeltLen = 0;
 	{
 		const x0 = ROBOT.beltX0;
 		const x1 = ROBOT.beltX1;
 		const len = x0 - x1;
-		cartonBeltLen = len;
 		const cx = (x0 + x1) / 2;
 		const w = 1.18;
 		const z = ROBOT.beltZ;
@@ -571,23 +580,27 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 			}
 			kit.boxMesh(group, mats.conveyorBlue, [0.07, 0.07, w + 0.1], [x, 0.24, z]);
 		}
-		// 上料端罩（东端，遮挡纸箱循环重生点）
-		for (const sz of [-1, 1]) {
-			kit.boxMesh(group, mats.machineYellow, [0.12, 1.5, 0.12], [x0 + 0.32, 0.75, z + sz * (w / 2 + 0.22)]);
+		// 上料端罩（门式进料框，跨于皮带东端落料口东侧：桁架从罩顶上方跨过，在罩口西侧落料）
+		const hoodX = x0 + 1.05;
+		for (const hx of [hoodX - 0.55, hoodX + 0.55]) {
+			for (const sz of [-1, 1]) {
+				kit.boxMesh(group, mats.machineYellow, [0.12, 1.42, 0.12], [hx, 0.71, z + sz * (w / 2 + 0.22)]);
+			}
 		}
-		kit.boxMesh(group, mats.machineWhite, [1.1, 0.08, w + 0.6], [x0 + 0.32, 1.54, z]);
-		kit.boxMesh(group, mats.ledGreen, [0.95, 0.06, 0.1], [x0 + 0.32, 1.47, z + w / 2 + 0.22]);
+		kit.boxMesh(group, mats.machineWhite, [1.2, 0.08, w + 0.6], [hoodX, 1.42, z]);
+		kit.boxMesh(group, mats.ledGreen, [1.1, 0.06, 0.1], [hoodX, 1.5, z + w / 2 + 0.22]);
 		// 上料端标牌
-		kit.boxMesh(group, mats.columnSteel, [0.05, 2.1, 0.05], [x0 + 0.32, 1.05, z + w / 2 + 0.44]);
-		kit.boxMesh(group, mats.columnSteel, [0.05, 2.1, 0.05], [x0 - 0.9, 1.05, z + w / 2 + 0.44]);
-		addSign('纸箱供料线', 'CARTON FEED · RB-01', 'amber', 1.9, 0.46, [x0 - 0.28, 2.16, z + w / 2 + 0.46], 0);
-		// 皮带上的循环纸箱（位置由联动控制器驱动）
+		for (const sx of [hoodX - 0.6, hoodX + 0.6]) {
+			kit.boxMesh(group, mats.columnSteel, [0.05, 2.1, 0.05], [sx, 1.05, z + w / 2 + 0.44]);
+		}
+		addSign('纸箱供料线', 'CARTON FEED · RB-01', 'amber', 1.9, 0.46, [hoodX, 2.16, z + w / 2 + 0.46], 0);
+		// 供料皮带上的纸箱（位置与显隐由联动控制器 / 拆托桁架驱动）
 		const feedGeo = cartonGeo;
 		for (let i = 0; i < 7; i++) {
 			const c = new THREE.Mesh(feedGeo, mats.cardboard);
-			c.scale.set(0.66, 0.48, 0.52);
-			c.position.set(x0, top + 0.24, z);
-			c.rotation.y = (rand() - 0.5) * 0.1;
+			c.scale.set(0.7, 0.5, 0.54);
+			c.position.set(x0, top + 0.25, z);
+			c.rotation.y = 0;
 			c.castShadow = true;
 			c.visible = false;
 			group.add(c);
@@ -688,7 +701,7 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 		kit.boxMesh(wrist, mats.ledGreen, [0.03, 0.1, 0.42], [0.41, 0, 0]);
 		// 抓取中的纸箱（工具局部 +X = 向下；中心距腕关节 0.75）
 		const carried = new THREE.Mesh(cartonGeo, mats.cardboard);
-		carried.scale.set(0.5, 0.7, 0.54);
+		carried.scale.set(0.5, 0.54, 0.7);
 		carried.position.set(0.75, 0, 0);
 		carried.castShadow = true;
 		carried.visible = false;
@@ -719,15 +732,15 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 		};
 		const setTool = (x: number, y: number, z: number): void => setIK(x, y + 0.25, z);
 		robotHandle = { root: robot, carried, setTool, setCarried: (v) => (carried.visible = v) };
-		setTool(ROBOT.pickX, ROBOT.beltTop + 0.24 + 0.42, ROBOT.beltZ);
+		setTool(ROBOT.pickX, ROBOT.beltTop + 0.25 + 0.42, ROBOT.beltZ);
 	}
 
-	// ---- 空托盘库（入库线西端头：叠放 6 只托盘 + 导向柱） ----
+	// ---- 空托盘库（入库线西侧围栏内西北角：叠放 5 只托盘 + 导向柱） ----
 	{
 		const px0 = ROBOT.palmX;
 		const pz0 = ROBOT.palmZ;
 		kit.boxMesh(group, mats.machineDark, [2.0, 0.1, 1.86], [px0, 0.05, pz0]);
-		for (let i = 0; i < 6; i++) {
+		for (let i = 0; i < 5; i++) {
 			const p = new THREE.Mesh(palletGeo, mats.palletWood);
 			p.position.set(px0, 0.1 + i * 0.152, pz0);
 			p.rotation.y = ((i % 3) - 1) * 0.02;
@@ -747,13 +760,13 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 		const spz = INBOUND_SUPPLY.z;
 		const pw = 1.9;
 		const pd = 1.8;
-		kit.boxMesh(group, mats.concrete, [pw, 0.035, pd], [spx, 0.018, spz], undefined, { cast: false });
+		kit.boxMesh(group, mats.concrete, [pw, 0.030, pd], [spx, 0.015, spz], undefined, { cast: false });
 		for (const sx of [-1, 1]) {
 			for (const sz of [-1, 1]) {
 				const px = spx + sx * (pw / 2 - 0.04);
 				const pz = spz + sz * (pd / 2 - 0.04);
-				kit.boxMesh(group, mats.hazard, [0.4, 0.014, 0.1], [px, 0.036, pz], [0, 0, 0], { cast: false });
-				kit.boxMesh(group, mats.hazard, [0.1, 0.014, 0.4], [px - sx * 0.15, 0.036, pz - sz * 0.15], [0, 0, 0], { cast: false });
+				kit.boxMesh(group, mats.hazard, [0.4, 0.014, 0.1], [px, 0.024, pz], [0, 0, 0], { cast: false });
+				kit.boxMesh(group, mats.hazard, [0.1, 0.014, 0.4], [px - sx * 0.15, 0.024, pz - sz * 0.15], [0, 0, 0], { cast: false });
 			}
 		}
 		kit.cylMesh(group, mats.columnSteel, 0.04, 1.35, [spx - 0.55, 0.675, spz - 1.12], undefined, 10);
@@ -766,13 +779,13 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 		const sz = CARTON_SUPPLY.z;
 		const pw = CARTON_SUPPLY.padW;
 		const pd = CARTON_SUPPLY.padD;
-		kit.boxMesh(group, mats.concrete, [pw, 0.035, pd], [sx, 0.018, sz], undefined, { cast: false });
+		kit.boxMesh(group, mats.concrete, [pw, 0.030, pd], [sx, 0.015, sz], undefined, { cast: false });
 		for (const ix of [-1, 1]) {
 			for (const iz of [-1, 1]) {
 				const px = sx + ix * (pw / 2 - 0.04);
 				const pz = sz + iz * (pd / 2 - 0.04);
-				kit.boxMesh(group, mats.hazard, [0.4, 0.014, 0.1], [px, 0.036, pz], [0, 0, 0], { cast: false });
-				kit.boxMesh(group, mats.hazard, [0.1, 0.014, 0.4], [px - ix * 0.15, 0.036, pz - iz * 0.15], [0, 0, 0], { cast: false });
+				kit.boxMesh(group, mats.hazard, [0.4, 0.014, 0.1], [px, 0.024, pz], [0, 0, 0], { cast: false });
+				kit.boxMesh(group, mats.hazard, [0.1, 0.014, 0.4], [px - ix * 0.15, 0.024, pz - iz * 0.15], [0, 0, 0], { cast: false });
 			}
 		}
 		const signZ = sz - pd / 2 - 0.28;
@@ -781,38 +794,58 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 	}
 
 	// ---- 纸箱上料接驳位（AGV 卸整托 → 拆托上料进纸箱供料线上料端：底板 + 四角黄黑标识 + 立牌 + 拆托桁架） ----
+	let depalletizer: DepalletizerHandle;
 	{
 		const dx = CARTON_FEED_DOCK.x;
 		const dz = CARTON_FEED_DOCK.z;
 		const pw = CARTON_FEED_DOCK.padW;
 		const pd = CARTON_FEED_DOCK.padD;
-		kit.boxMesh(group, mats.concrete, [pw, 0.035, pd], [dx, 0.018, dz], undefined, { cast: false });
+		kit.boxMesh(group, mats.concrete, [pw, 0.030, pd], [dx, 0.015, dz], undefined, { cast: false });
 		for (const ix of [-1, 1]) {
 			for (const iz of [-1, 1]) {
 				const px = dx + ix * (pw / 2 - 0.04);
 				const pz = dz + iz * (pd / 2 - 0.04);
-				kit.boxMesh(group, mats.hazard, [0.4, 0.014, 0.1], [px, 0.036, pz], [0, 0, 0], { cast: false });
-				kit.boxMesh(group, mats.hazard, [0.1, 0.014, 0.4], [px - ix * 0.15, 0.036, pz - iz * 0.15], [0, 0, 0], { cast: false });
+				kit.boxMesh(group, mats.hazard, [0.4, 0.014, 0.1], [px, 0.024, pz], [0, 0, 0], { cast: false });
+				kit.boxMesh(group, mats.hazard, [0.1, 0.014, 0.4], [px - ix * 0.15, 0.024, pz - iz * 0.15], [0, 0, 0], { cast: false });
 			}
 		}
 		const signZ = dz - pd / 2 - 0.28;
 		kit.cylMesh(group, mats.columnSteel, 0.04, 1.35, [dx - 0.75, 0.675, signZ], undefined, 10);
 		addSign('纸箱上料接驳位', 'CARTON FEED · AGV DROP', 'amber', 2.1, 0.42, [dx, 1.42, signZ], 0);
-		// 拆托上料桁架：双导轨自供料端罩顶伸向接驳位上方，取箱横梁 + 升降杆 + 吸盘抓手
-		const rx0 = -13.3;
-		const rx1 = dx + 1.1;
+		// 拆托上料桁架：双导轨自端罩东侧立柱伸到落料点上方（从端罩顶板上方跨过），取箱横梁 + 升降杆 + 吸盘抓手 + 随行纸箱
+		const railY = GANTRY.railY;
+		const rx0 = GANTRY.dropX - 0.38;
+		const rx1 = dx + 1.35;
 		const rcx = (rx0 + rx1) / 2;
 		const rlen = rx1 - rx0;
-		const railY = 1.63;
 		for (const rz of [10.15, 11.55]) {
 			kit.boxMesh(group, mats.conveyorBlue, [rlen, 0.1, 0.08], [rcx, railY, rz]);
 			kit.boxMesh(group, mats.machineYellow, [0.1, railY + 0.04, 0.1], [rx1 - 0.05, (railY + 0.04) / 2, rz]);
 			kit.boxMesh(group, mats.machineDark, [0.3, 0.03, 0.3], [rx1 - 0.05, 0.015, rz]);
 		}
-		const carriageX = dx - 0.85;
-		kit.boxMesh(group, mats.machineYellow, [0.16, 0.14, 1.58], [carriageX, railY + 0.12, 10.85]);
-		kit.boxMesh(group, mats.darkSteel, [0.12, 0.46, 0.12], [carriageX, 1.45, 10.85]);
-		kit.boxMesh(group, mats.steelBright, [0.82, 0.05, 0.64], [carriageX, 1.24, 10.85]);
+		const gantry = new THREE.Group();
+		gantry.position.set(GANTRY.restX, GANTRY.baseY, GANTRY.beamZ);
+		kit.boxMesh(gantry, mats.machineYellow, [0.16, 0.14, 1.58], [0, 0, 0]);
+		kit.boxMesh(gantry, mats.darkSteel, [0.12, 0.46, 0.12], [0, -0.3, 0]);
+		kit.boxMesh(gantry, mats.steelBright, [0.82, 0.05, 0.64], [0, -0.51, 0]);
+		const gantryCarton = new THREE.Mesh(cartonGeo, mats.cardboard);
+		gantryCarton.scale.set(0.7, 0.5, 0.54);
+		gantryCarton.position.set(0, -0.785, 0);
+		gantryCarton.castShadow = true;
+		gantryCarton.receiveShadow = true;
+		gantryCarton.visible = false;
+		gantry.add(gantryCarton);
+		group.add(gantry);
+		depalletizer = {
+			restX: GANTRY.restX,
+			dropX: GANTRY.dropX,
+			beamZ: GANTRY.beamZ,
+			setPose: (x, lift, carriedRelZ) => {
+				gantry.position.set(x, GANTRY.baseY + lift, GANTRY.beamZ);
+				gantryCarton.visible = carriedRelZ !== null;
+				if (carriedRelZ !== null) gantryCarton.position.z = carriedRelZ;
+			},
+		};
 	}
 
 	// ---- 电控柜 + 三色信号灯（单元东侧外） ----
@@ -829,9 +862,19 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 		}
 		kit.cylMesh(group, mats.machineDark, 0.035, 0.42, [cabX + 0.2, 1.75, cabZ], undefined, 10);
 		kit.cylMesh(group, mats.machineDark, 0.075, 0.07, [cabX + 0.2, 1.99, cabZ], undefined, 14);
-		kit.cylMesh(group, mats.ledGreen, 0.068, 0.11, [cabX + 0.2, 2.08, cabZ], undefined, 14);
-		kit.cylMesh(group, mats.ledAmber, 0.068, 0.11, [cabX + 0.2, 2.2, cabZ], undefined, 14);
-		kit.cylMesh(group, mats.ledRed, 0.068, 0.11, [cabX + 0.2, 2.32, cabZ], undefined, 14);
+		// 三色信号灯：运行中仅绿灯点亮，黄/红熄灭（不再三灯常亮）
+		const stackMats = [
+			[new THREE.MeshStandardMaterial({ color: 0x0b3a24, emissive: 0x3ce27a, emissiveIntensity: 2.4, roughness: 0.3 }), 2.08],
+			[new THREE.MeshStandardMaterial({ color: 0x2a1c08, emissive: 0xffa41c, emissiveIntensity: 0.16, roughness: 0.3 }), 2.2],
+			[new THREE.MeshStandardMaterial({ color: 0x2a1010, emissive: 0xff3b30, emissiveIntensity: 0.1, roughness: 0.3 }), 2.32],
+		] as Array<[THREE.MeshStandardMaterial, number]>;
+		for (const [mat, y] of stackMats) {
+			mat.userData.owned = true;
+			const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.11, 14), mat);
+			lamp.position.set(cabX + 0.2, y, cabZ);
+			lamp.castShadow = true;
+			group.add(lamp);
+		}
 	}
 
 	// =====================================================================
@@ -852,15 +895,16 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 			if (layers) {
 				addPalletStack(group, bx, 0, bz, layers, { wrap: opt.wrap });
 			} else if (opt.kind === 'double') {
+				// 沿 Z 前后排两托：北侧叠两空托、南侧一托码货，均在库位框内不互穿
 				for (let i = 0; i < 2; i++) {
 					const p = new THREE.Mesh(palletGeo, mats.palletWood);
-					p.position.set(bx - 0.65, i * 0.152, bz);
+					p.position.set(bx, i * 0.152, bz - 0.77);
 					p.rotation.y = 0.03 * i;
 					p.castShadow = true;
 					p.receiveShadow = true;
 					group.add(p);
 				}
-				addPalletStack(group, bx + 0.6, 0, bz + 0.05, [4]);
+				addPalletStack(group, bx, 0, bz + 0.77, [4]);
 			} else {
 				const p = new THREE.Mesh(palletGeo, mats.palletWood);
 				p.position.set(bx, 0, bz);
@@ -879,13 +923,13 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 		}
 		// AGV 卸货接驳位（3 个，紧贴暂存位南缘、南边搭接 AGV 主通道）：底板 + 四角黄黑标识
 		for (const bx of STAGING.xs) {
-			kit.boxMesh(group, mats.concrete, [STAGING.padW, 0.035, STAGING.padD], [bx, 0.018, STAGING.padZ], undefined, { cast: false });
+			kit.boxMesh(group, mats.concrete, [STAGING.padW, 0.030, STAGING.padD], [bx, 0.015, STAGING.padZ], undefined, { cast: false });
 			for (const sx of [-1, 1]) {
 				for (const sz of [-1, 1]) {
 					const px = bx + sx * (STAGING.padW / 2 - 0.04);
 					const pz = STAGING.padZ + sz * (STAGING.padD / 2 - 0.04);
-					kit.boxMesh(group, mats.hazard, [0.4, 0.014, 0.1], [px, 0.036, pz], [0, 0, 0], { cast: false });
-					kit.boxMesh(group, mats.hazard, [0.1, 0.014, 0.4], [px - sx * 0.15, 0.036, pz - sz * 0.15], [0, 0, 0], { cast: false });
+					kit.boxMesh(group, mats.hazard, [0.4, 0.014, 0.1], [px, 0.024, pz], [0, 0, 0], { cast: false });
+					kit.boxMesh(group, mats.hazard, [0.1, 0.014, 0.4], [px - sx * 0.15, 0.024, pz - sz * 0.15], [0, 0, 0], { cast: false });
 				}
 			}
 		}
@@ -1054,6 +1098,7 @@ export function buildEquipment(mats: TwinMaterials, tex: TwinTextures, kit: Twin
 		inspection,
 		loop,
 		cartonLoop,
+		depalletizer,
 		feedCartons,
 		acquireUnit,
 		releaseUnit,

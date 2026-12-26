@@ -67,7 +67,7 @@ const moveUser = (id: number, direction: 'up' | 'down') => {
 };
 watch(
 	localData,
-	(val, oldVal) => {
+	(_val, _oldVal) => {
 		// console.log('new: ', val);
 		// console.log('old:', oldVal);
 		// console.log('props.data: ', props.modelValue);

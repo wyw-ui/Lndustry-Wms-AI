@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -131,35 +132,60 @@ class HttpAgvAdapter(AgvDispatchAdapter):
 
     kind = "real_http"
 
+    DEFAULT_PATHS = {
+        "assign": "/agv/assign",
+        "status": "/agv/status",
+        "cancel": "/agv/cancel",
+        "complete": "/agv/complete",
+    }
+
     def __init__(self, base_url: str, paths: dict[str, str] | None = None, token: str = "") -> None:
         if not base_url:
             raise ValueError("真实 AGV 适配器需要 base_url")
         self.base_url = base_url.rstrip("/")
-        self.paths = paths or {
-            "assign": "/agv/assign",
-            "status": "/agv/status",
-            "cancel": "/agv/cancel",
-        }
+        # 路径可由 AGV_PATHS（JSON）覆盖，适配不同厂商协议，不改代码。
+        self.paths = dict(self.DEFAULT_PATHS)
+        if paths:
+            self.paths.update({key: str(value) for key, value in paths.items() if str(value).startswith("/")})
         self.token = token
+        self.timeout = max(1, int(os.environ.get("AGV_HTTP_TIMEOUT_SECONDS", "10")))
+        self.max_retries = max(0, int(os.environ.get("AGV_HTTP_RETRIES", "1")))
 
     def _post(self, command: str, body: dict[str, Any]) -> dict[str, Any]:
         path = self.paths.get(command)
         if not path:
             return {"ok": False, "source": self.kind, "error": f"未配置 {command} 命令路径"}
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", "X-Trace-Id": body.get("traceId", "")}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
-        req = urllib.request.Request(
-            f"{self.base_url}{path}",
-            data=json.dumps(body).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, ValueError) as exc:
-            return {"ok": False, "source": self.kind, "error": f"AGV 接口调用失败: {exc}"}
+        payload: dict[str, Any] | None = None
+        last_error: str = ""
+        for attempt in range(self.max_retries + 1):
+            req = urllib.request.Request(
+                f"{self.base_url}{path}",
+                data=json.dumps(body).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                last_error = ""
+                break
+            except (urllib.error.URLError, ValueError, TimeoutError) as exc:
+                last_error = f"AGV 接口调用失败: {exc}"
+                if attempt < self.max_retries:
+                    time.sleep(0.2 * (attempt + 1))
+        if last_error or payload is None:
+            return {"ok": False, "source": self.kind, "error": last_error or "AGV 接口无响应"}
+        # 厂商返回 code!=200 时不得把失败当成功（真实设备必须严格判定）。
+        code = payload.get("code") if isinstance(payload, dict) else None
+        if code is not None and str(code) not in {"200", "0", "success"}:
+            return {
+                "ok": False, "source": self.kind, "command": command,
+                "error": f"AGV 网关业务失败: code={code}, message={payload.get('message') or ''}",
+                "data": payload,
+            }
         return {"ok": True, "source": self.kind, "command": command, "data": payload}
 
     def assign(self, agv_id: str, target: str, task_no: str) -> dict[str, Any]:
@@ -170,6 +196,38 @@ class HttpAgvAdapter(AgvDispatchAdapter):
 
     def cancel(self, task_no: str) -> dict[str, Any]:
         return self._post("cancel", {"taskNo": task_no})
+
+    def complete(self, task_no: str) -> dict[str, Any]:
+        return self._post("complete", {"taskNo": task_no})
+
+    def health(self) -> dict[str, Any]:
+        """真实网关健康探测：只读取状态，不发调度命令。"""
+        return self._post("status", {})
+
+
+def build_agv_dispatch(mode: str, base_url: str = "", token: str = "") -> AgvDispatchAdapter:
+    """按配置选择 AGV 适配器。
+
+    启动期：mode=real_http 但 base_url 为空 → 直接抛错拒绝启动（不是回退）；
+    运行期：网关不可达由 HttpAgvAdapter 返回 ok=false + error，调用方按需决定是否降级，
+    绝不把仿真结果冒充真实硬件命令回执。
+    """
+    normalized = str(mode or "").strip().lower()
+    if normalized == "real_http":
+        if not base_url:
+            raise ValueError("AGV_DISPATCH_MODE=real_http 必须配置 AGV_BASE_URL")
+        import json as _json
+        raw_paths = os.environ.get("AGV_PATHS", "").strip()
+        paths: dict[str, str] = {}
+        if raw_paths:
+            try:
+                parsed = _json.loads(raw_paths)
+                if isinstance(parsed, dict):
+                    paths = {str(k): str(v) for k, v in parsed.items()}
+            except ValueError as exc:
+                raise ValueError(f"AGV_PATHS 不是合法 JSON: {exc}") from exc
+        return HttpAgvAdapter(base_url=base_url, paths=paths, token=token)
+    return SimulatedAgvAdapter()
 
 
 # ---------------------------------------------------------------------------
@@ -217,16 +275,28 @@ class OpcUaSignalAdapter(DeviceSignalAdapter):
         endpoint = str(result.get("endpoint") or result.get("serverUrl") or "") if isinstance(result, dict) else ""
         declared = str(result.get("source") or result.get("data_source") or "").strip().lower() if isinstance(result, dict) else ""
         is_sim = declared in {"simulation", "sim"}
-        source = "unconnected" if not connected else ("simulation" if is_sim else "real")
+        is_real = declared in {"real", "real_http", "opc_ua_real", "real_opc_ua"}
+        # 第 57 轮 P1-J：未显式声明 source 时默认 unknown，绝不默认 real；
+        # 未连接时 connected=false 且 source=unconnected。
+        if not connected:
+            source = "unconnected"
+        elif is_sim:
+            source = "simulation"
+        elif is_real:
+            source = "real"
+        else:
+            source = "unknown"
         payload: dict[str, Any] = {
             "ok": True,
             "source": source,
             "connected": connected,
             "endpoint": endpoint,
+            "source_explicitly_declared": bool(declared),
             "note": {
-                "unconnected": "后台未接 OPC UA 服务器，无设备实时信号",
-                "simulation": "后台连接的是仿真/本地 OPC UA 服务器，非真实设备信号",
-                "real": "后台连接真实 OPC UA 服务器；节点语义仍需现场标定",
+                "unconnected": "后台未接 OPC UA 服务器，无设备实时信号（connected=false）",
+                "simulation": "后台显式声明为仿真/本地 OPC UA 服务器，非真实设备信号",
+                "real": "后台显式声明连接真实 OPC UA 服务器；节点语义仍需现场标定",
+                "unknown": "后台已连接但未显式声明 source/data_source，按 unknown 处理，拒绝默认 real；须现场声明后重读",
             }[source],
         }
         if connected and node_ids:

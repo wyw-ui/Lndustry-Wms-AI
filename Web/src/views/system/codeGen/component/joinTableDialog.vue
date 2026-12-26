@@ -83,7 +83,7 @@ const TableChanged = async () => {
 	await getColumnInfoList();
   state.ruleForm.pidColumn = undefined;
 	state.ruleForm.fkDisplayColumnList = undefined;
-  state.ruleForm.fkLinkColumnName = state.columnData.find(x => "True" === x.columnKey)?.columnName;
+  state.ruleForm.fkLinkColumnName = state.columnData.find((x: any) => "True" === x.columnKey)?.columnName;
 };
 
 const getDbList = async () => {
@@ -121,8 +121,8 @@ const openDialog = async (row: any, title: string) => {
 
 // 关闭弹窗
 const closeDialog = () => {
-  state.ruleForm.fkColumnNetType = state.columnData.find(x => x.columnName == state.ruleForm.fkLinkColumnName)?.netType;
-  state.ruleForm.fkEntityName = state.tableData.find(x => x.tableName == state.ruleForm.fkTableName)?.entityName;
+  state.ruleForm.fkColumnNetType = state.columnData.find((x: any) => x.columnName == state.ruleForm.fkLinkColumnName)?.netType;
+  state.ruleForm.fkEntityName = state.tableData.find((x: any) => x.tableName == state.ruleForm.fkTableName)?.entityName;
 	if (state.ruleForm.effectType != 'ApiTreeSelector') state.ruleForm.pidColumn = null;
   emits('submitRefreshFk', state.ruleForm);
 	cancel();

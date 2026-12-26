@@ -1,0 +1,19 @@
+# 第 58 轮 P0-J：SAVINGS 合成降级的人工复核/恢复入口与审计真源
+# 合成压测降级不是生产永久结论；业务签字前默认隐藏且不参与默认推荐，
+# 亦不允许无恢复机制或凭合成数据永久封死。
+strategy: SAVINGS
+status: pending_manual_review
+basis: synthetic_stress_test
+calibrated: false
+business_signoff_required: true
+synthetic_only_permanent: false
+restore_entry: "python scripts/review_savings_demotion.py --action restore --reviewer <姓名> --business-signoff-ref <受控路径> --real-backtest-report <受控路径>"
+restore_requires:
+  - reviewer
+  - business_signoff_ref
+  - real_backtest_report
+  - reviewed_at
+audit_log: docs/ai-fulltest/savings_demotion_review_log.jsonl
+note: >-
+  默认 diagnostic_only（前端默认隐藏、后端强制 warning）；须业务签字确认专属场景
+  并提供真实回测报告后，方可经人工复核入口恢复评估；禁止仅凭合成数据永久降级或自动恢复。

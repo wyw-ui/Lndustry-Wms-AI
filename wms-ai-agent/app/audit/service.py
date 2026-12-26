@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import asyncio
@@ -55,9 +54,12 @@ class ApprovalService:
     async def log(self, suggestion_id: int) -> list[dict[str, Any]]:
         return await asyncio.to_thread(self.store.approval_log, suggestion_id)
 
-    async def approve(self, suggestion_id: int, approver: str, note: str) -> dict[str, Any]:
+    async def approve(
+        self, suggestion_id: int, approver: str, note: str,
+        approver_verified: str | None = None,
+    ) -> dict[str, Any]:
         approved = await asyncio.to_thread(
-            self.store.approve, suggestion_id, approver, note
+            self.store.approve, suggestion_id, approver, note, approver_verified
         )
         outcome: ExecutionOutcome = await asyncio.to_thread(
             self.executor.execute, approved
@@ -70,8 +72,11 @@ class ApprovalService:
         )
         return {"suggestion": final, "execution": outcome.as_dict()}
 
-    async def reject(self, suggestion_id: int, approver: str, reason: str) -> dict[str, Any]:
+    async def reject(
+        self, suggestion_id: int, approver: str, reason: str,
+        approver_verified: str | None = None,
+    ) -> dict[str, Any]:
         rejected = await asyncio.to_thread(
-            self.store.reject, suggestion_id, approver, reason
+            self.store.reject, suggestion_id, approver, reason, approver_verified
         )
         return {"suggestion": rejected, "execution": None}

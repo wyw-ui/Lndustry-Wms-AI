@@ -182,7 +182,7 @@ def main() -> None:
         raise RuntimeError("联调配置 mode 不是 api")
     service = ApprovalService(
         store=store,
-        executor=ApiExecutor(config),
+        executor=ApiExecutor(config, store),
         execution_mode="api",
         adapter="admin_net_wms",
         agent_mode="native",

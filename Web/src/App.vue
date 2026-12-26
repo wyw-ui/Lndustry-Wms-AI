@@ -43,7 +43,7 @@ const route = useRoute();
 const stores = useTagsViewRoutes();
 const storesThemeConfig = useThemeConfig();
 const { themeConfig } = storeToRefs(storesThemeConfig);
-const needUpdate = ref(false);
+const _needUpdate = ref(false);
 
 // 设置锁屏时组件显示隐藏
 const setLockScreen = computed(() => {

@@ -2,6 +2,17 @@
 # 业务表/列名来自 config/adapters/*.yaml；本文件只定义状态口径与取值路径。
 # 换 WMS 时先改适配器映射，再按新枚举改这里的 allowed_status / status_labels。
 version: 1
+# P3-10 过期建议行为口径（闭环）：巡检发现业务对象离开可操作状态后，
+# 通过状态机 reject 失效并标红展示，禁止原建议继续审批执行；
+# 用户想执行时须重新提问生成最新建议，不自动复用旧参数重算（避免绕过人工确认）。
+policy:
+  on_stale: reject
+  display: mark_red
+  hide_from_confirm: true
+  execute_expired: block
+  recalculation: manual_regenerate
+  stale_prefix: "[已过期·需重新生成]"
+  user_guidance: "业务对象状态已变化，建议已失效并标红；请重新提问生成最新建议，勿直接执行旧建议。"
 status_labels:
   outbound_order:
     0: 已取消

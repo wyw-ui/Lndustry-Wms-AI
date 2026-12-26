@@ -4,9 +4,11 @@ on:
   push:
     paths:
       - 'wms-ai-agent/**'
+      - 'Web/src/api/wms/contract.generated.ts'
   pull_request:
     paths:
       - 'wms-ai-agent/**'
+      - 'Web/src/api/wms/contract.generated.ts'
 
 jobs:
   lint-and-test:
@@ -28,12 +30,31 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install ruff
 
+      - name: Contract drift gate (api-contract.json -> generated clients/doc + state machine)
+        run: python scripts/generate_contract_clients.py --check
+
+      - name: Write-tool side-effect contract gate (P0-2)
+        run: python scripts/check_write_tool_contract.py
+
+      - name: Algorithm semantics drift gate (algorithm_contract.yaml -> params/source/docs)
+        run: python scripts/check_algorithm_contract.py --check
+
+      - name: Closure feedback schema drift gate (YAML fields = consumer code)
+        run: python scripts/check_closure_feedback_contract.py --check
+
+      - name: Agent quality evaluation gate (offline deterministic)
+        run: python scripts/agent_quality_eval.py
+
       - name: Lint - syntax gate (ruff E9, must pass)
         run: python -m ruff check --select E9 app tests scripts
 
       - name: Lint - full report (non-blocking)
         continue-on-error: true
         run: python -m ruff check app tests scripts
+
+      - name: Empty docstring report (non-blocking)
+        continue-on-error: true
+        run: python scripts/check_empty_docstrings.py
 
       - name: Unit tests
         run: python -m pytest -q

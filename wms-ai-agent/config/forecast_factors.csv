@@ -1,0 +1,3 @@
+﻿date,promotion,holiday,weather,shutdown,source,note
+2026-12-01,1.0,1.0,1.0,1.0,template,中性样例：现场填入真实促销/节假日/天气/停工系数后启用
+2026-12-02,1.0,1.0,1.0,1.0,template,系数为乘性因子；1.0=无影响；0=完全停摆；需业务授权数据源

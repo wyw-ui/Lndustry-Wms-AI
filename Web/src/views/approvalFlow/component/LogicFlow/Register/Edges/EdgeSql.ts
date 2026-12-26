@@ -26,12 +26,13 @@ class CustomEdgeModel2 extends BezierEdgeModel {
         // TODO
         const sourceNodeModel = this.graphModel.getNodeModelById(this.sourceNodeId);
         const sourceAnchor = sourceNodeModel
-            .getDefaultAnchor()
+            ?.getDefaultAnchor()
             .find((anchor) => anchor.id === this.sourceAnchorId);
         const targetNodeModel = this.graphModel.getNodeModelById(this.targetNodeId);
         const targetAnchor = targetNodeModel
-            .getDefaultAnchor()
+            ?.getDefaultAnchor()
             .find((anchor) => anchor.id === this.targetAnchorId);
+        if (!sourceAnchor || !targetAnchor) return;
         const startPoint = {
             x: sourceAnchor.x,
             y: sourceAnchor.y,

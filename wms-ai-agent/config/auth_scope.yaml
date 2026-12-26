@@ -1,0 +1,21 @@
+# 第 58 轮 P0-A：本期交付权限范围真源（机器可查，消除「单账号不做用户级校验」与 M-1 的口径冲突）
+# 本期按现场单账号口径交付：经 WMS 后端 API 使用服务账号令牌 WMS_API_TOKEN，
+# 操作人身份为自述（approval_identity_trust=unverified_claimed_only），不做用户级权限校验。
+# 若切换多账号，必须实现 RBAC/ABAC 行级策略与越权测试，M-1 自动恢复为恒 BLOCKED，签字不可替代。
+auth_mode: single_service_account
+service_account_token_env: WMS_API_TOKEN
+operator_identity: self_declared_unverified
+approval_identity_trust: unverified_claimed_only
+user_level_row_isolation: not_applicable_single_account
+multi_account_switch_requires: M-1_BLOCKED_rbac_abac_row_scope
+customer_informed_signoff_gate: G-1
+audit_fields:
+  - operator_claimed
+  - service_account
+  - warehouse_scope
+  - query_scope
+  - decision_timezone
+scope_boundary_note: >-
+  本期单账号交付不做用户级权限校验，客户须在 G-1 知情签字接受
+  approval_identity_trust=unverified_claimed_only 与服务账号令牌 + 审批留痕；
+  多账号模式属范围外，切换即触发 M-1 机器阻断。

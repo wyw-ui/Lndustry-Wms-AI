@@ -59,20 +59,20 @@
 安装：npm install ezuikit-js 或 pnpm add ezuikit-js
 -->
 <script lang="ts" setup name="video">
-import { reactive, ref, onMounted, nextTick, beforeDestroy } from 'vue';
+import { reactive, ref, onMounted } from 'vue';
 import EZUIKit from 'ezuikit-js'; //页面引用
 //import { ElNotification } from 'element-plus';
 //import { Search,ChatDotSquare,TopRight,Star,Operation,Setting,Connection,Discount,Open,Delete,Position,View,CopyDocument,DocumentChecked,VideoCamera} from '@element-plus/icons-vue';
-import mittBus from '/@/utils/mitt'; //事件总线mitt 解决打包后错误Uncaught (in promise) ReferenceError: Cannot access 'oe' before initialization
+import _mittBus from '/@/utils/mitt'; //事件总线mitt 解决打包后错误Uncaught (in promise) ReferenceError: Cannot access 'oe' before initialization
 
 let ezvizPlayOne = ref(null);
-let ezvizPlayTwo = ref(null);
-let ezvizPlayThree = ref(null);
-let ezvizPlayFour = ref(null);
+let _ezvizPlayTwo = ref(null);
+let _ezvizPlayThree = ref(null);
+let _ezvizPlayFour = ref(null);
 let viewtoolOne = ref();
-let viewtoolTwo = ref();
-let viewtoolThree = ref();
-let viewtoolFour = ref();
+let _viewtoolTwo = ref();
+let _viewtoolThree = ref();
+let _viewtoolFour = ref();
 
 interface Tree {
 	label: string;
@@ -89,9 +89,9 @@ const handleNodeClick = (data: Tree) => {
 };
 
 // 更新token
-function update_Token(e) {
+function update_Token(e: Event) {
 	//ezviz_video.ezvizToken=e.target.value;
-	console.log(e.target.value);
+	console.log((e.target as HTMLInputElement).value);
 	autoVideoOne('video-container');
 }
 
@@ -114,7 +114,7 @@ const ezviz_video = reactive({
 // });
 
 // 监控1，参数https://blog.csdn.net/weixin_53791978/article/details/126489296
-function autoVideoOne(params) {
+function autoVideoOne(_params: string) {
 	// 获取父节点的宽高
 	let divW = viewtoolOne.value.clientWidth;
 	let divH = viewtoolOne.value.clientHeight;

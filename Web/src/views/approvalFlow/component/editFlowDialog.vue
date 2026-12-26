@@ -60,7 +60,7 @@ var props = defineProps({
 });
 
 const emit = defineEmits(['reloadTable', 'updateFlow']);
-const flowData = ref({});
+const flowData = ref<Record<string, any>>({});
 const lf = ref<InstanceType<typeof LogicFlow>>();
 
 const drawer = ref(false);
@@ -72,7 +72,7 @@ const state = reactive({
 	isShowDialog: false,
 	ruleSource: {} as UpdateApprovalFlowInput,
 	nodeData: {},
-	graphData: {},
+	graphData: {} as Record<string, any>,
 });
 
 const openDialog = (row: ApprovalFlowOutput) => {
@@ -107,7 +107,7 @@ const cancel = () => {
 
 // 保存流程设计
 const submit = async () => {
-	flowData.value = lf.value?.getGraphData();
+	flowData.value = (lf.value?.getGraphData() ?? {}) as Record<string, any>;
 	state.ruleSource.flowJson = JSON.stringify(flowData.value);
 	await getAPI(ApprovalFlowApi).apiApprovalFlowUpdatePost(state.ruleSource);
 	emit('updateFlow', flowData.value);
@@ -125,7 +125,7 @@ const initGraph = () => {
 		// 背景网格大小
 		grid: {
 			size: 10,
-			type: 'dot',
+			type: 'dot' as const,
 		},
 		// 快捷键
 		keyboard: {
@@ -183,16 +183,16 @@ const initGraph = () => {
 // 框选
 const change = (val: boolean) => {
 	if (val) {
-		lf.value?.extension.selectionSelect.openSelectionSelect();
+		(lf.value?.extension.selectionSelect as { openSelectionSelect: () => void } | undefined)?.openSelectionSelect();
 	} else {
-		lf.value?.extension.selectionSelect.closeSelectionSelect();
+		(lf.value?.extension.selectionSelect as { closeSelectionSelect: () => void } | undefined)?.closeSelectionSelect();
 	}
 };
 
 // 获取数据
 const getData = () => {
 	var data = lf.value?.getGraphData();
-	state.graphData = data;
+	state.graphData = (data ?? {}) as Record<string, any>;
 	dataVisible.value = true;
 };
 

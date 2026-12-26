@@ -1,8 +1,8 @@
-""
 from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -135,6 +135,9 @@ class WaveSuggestion(BaseModel):
     capacity_status: str = "available"  # available / partial_data / no_data
     warnings: list[str] = Field(default_factory=list)
     requires_confirmation: bool = True
+    # P1-1（可选增强）：立库物理约束诊断（堆垛机节拍/巷道均衡/站台容量）。
+    # 仅当 capacity 注入 physical 配置时填充，不改 score 主口径。
+    physical_diagnostics: dict[str, Any] | None = None
 
 
 class SlotSuggestion(BaseModel):
@@ -143,15 +146,59 @@ class SlotSuggestion(BaseModel):
     row_no: int | None = None
     col_no: int | None = None
     layer_no: int | None = None
-    score: float = 0.0
+    # 坐标缺失无法计算距离时置 None（不输出 -inf：无穷大不是合法 JSON 数值）
+    score: float | None = 0.0
     matched_strategies: list[str] = Field(default_factory=list)
     risks: list[str] = Field(default_factory=list)
+    # P1-1 诊断：COI 策略下软因子的实际贡献量级（非排序改动，供审计 COI 是否被淹没）。
+    coi_diagnostic: dict[str, Any] | None = Field(
+        default=None,
+        description="COI=原始值, coi_component=加权贡献, affinity_bonus=对照量级, negligible=是否被淹没（布尔）",
+    )
 
 
 class DataQuality(BaseModel):
     sample_days: int = 0
     movement_count: int = 0
-    confidence: str = "low"
+    # 已弃用（保留一个版本兼容旧报表/第三方读取）：值等同 data_completeness，不得解读为推荐正确率。
+    confidence: str = Field(
+        default="low",
+        description="[已弃用] 等同 data_completeness，仅反映数据完整度，不是推荐正确率。",
+    )
+    # 数据完整度：仅反映样本跨度与流水规模，不代表推荐正确性。
+    data_completeness: str = Field(
+        default="low",
+        description="输入数据完整度（样本天数+流水规模），不是推荐正确率；推荐正确性须现场按业务规则逐条验收。",
+    )
+    # 输入数据质量置信度：0~1 经验分档，只是输入充分度，不是推荐正确率或统计置信度。
+    input_quality_confidence: float = Field(
+        default=0.0,
+        description="输入数据质量置信度（经验分档，随样本规模与缺重量比例变化）："
+                    "不是推荐正确率、不是历史命中率、不是统计置信区间；"
+                    "推荐正确率须现场按『重品不上高层』等规则逐条验收。",
+    )
+    # 已弃用别名（保留一个版本兼容旧报表）：与 input_quality_confidence 同值，禁止解读为推荐正确率。
+    recommendation_confidence: float = Field(
+        default=0.0,
+        description="[已弃用] 请使用 input_quality_confidence；本字段是输入数据质量置信度，不是推荐正确率。",
+    )
+    # 第 57 轮 P1-G：旧字段机器可读弃用标记，防止 0 建议 + 1.00 被误读为「推荐可信」
+    deprecated: bool = Field(
+        default=True,
+        description="旧字段 confidence / recommendation_confidence 已弃用（true）；前端不得渲染旧字段",
+    )
+    deprecated_fields: list[str] = Field(
+        default_factory=lambda: ["confidence", "recommendation_confidence"],
+        description="已弃用字段清单；仅保留一个版本兼容旧报表",
+    )
+    interpretation_warning: str = Field(
+        default=(
+            "input_quality_confidence 是输入数据质量经验分档，不是推荐正确率或统计置信度；"
+            "0 建议 + 1.00 仅表示输入数据完整但样本不足/无满足规则的建议，"
+            "须现场按业务规则逐条验收"
+        ),
+        description="0 建议 + 1.00 的强提示，UI 必须展示",
+    )
     warnings: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 

@@ -116,6 +116,26 @@ async def _write_probe(request: Request) -> dict[str, Any]:
 
 
 
+@app.get("/api/wms/postcheck")
+async def postcheck_probe(suggestionId: int = 0) -> dict[str, Any]:
+    """第 49 轮：postcheck 读回端点，供 api 模式 fail-closed 正链路验证。"""
+    connection = pymysql.connect(**_root_kwargs(TEST_DATABASE))
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"SELECT `id`, `suggestion_id`, `status` FROM `{PROBE_TABLE}` "
+                "WHERE `suggestion_id` = %s",
+                (suggestionId,),
+            )
+            rows = [
+                {"id": row[0], "suggestion_id": row[1], "status": row[2]}
+                for row in cursor.fetchall()
+            ]
+    finally:
+        connection.close()
+    return {"code": 200, "message": "ok", "result": rows}
+
+
 _MOCK_CONFIGS = [
     ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.yaml"),
     ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.test_api.yaml"),

@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import json
@@ -18,7 +17,11 @@ except ImportError:
 
 
 QUERY_TOOLS = {"query_inventory", "inventory_summary", "stock_movements", "list_records"}
-FINAL_RESULT_TOOLS = {"wms_recommend_putaway", "wms_recommend_pick"}
+FINAL_RESULT_TOOLS = {
+    "wms_recommend_putaway", "wms_recommend_pick",
+    "run_simulation", "plan_mapf", "solve_jobasrp",
+    "check_blind_input", "check_recheck", "trace_reconcile", "rollback_checklist",
+}
 DEFAULT_QUERY_LIMIT = 50
 
 
@@ -28,7 +31,6 @@ _ORDINAL_RE = re.compile(r"(?:第\s*)?\d+\s*(?:步|项|阶段|条|点)(?![A-Za-z
 
 
 def extract_numbers(text: Any) -> set[str]:
-    ""
     if text is None:
         return set()
     cleaned = _ORDINAL_RE.sub(" ", str(text))
@@ -40,7 +42,6 @@ def _tool_numbers(executed: list[dict[str, Any]]) -> set[str]:
 
 
 def _numeric_values(numbers: set[str]) -> set[Decimal]:
-    ""
     result: set[Decimal] = set()
     for item in numbers:
         try:
@@ -50,17 +51,21 @@ def _numeric_values(numbers: set[str]) -> set[Decimal]:
     return result
 
 
-def has_hallucinated_number(answer: str, executed: list[dict[str, Any]]) -> bool:
-    ""
+def has_hallucinated_number(
+    answer: str,
+    executed: list[dict[str, Any]],
+    allowed_text: str = "",
+) -> bool:
+    """第一层：数字白名单。`allowed_text` 传入用户原始问题，与其余三层同构放行用户自述数字。"""
     answer_numbers = extract_numbers(answer)
     if not answer_numbers:
         return False
-    tool_numbers = _tool_numbers(executed)
-    
+    tool_numbers = _tool_numbers(executed) | extract_numbers(allowed_text)
+
     exact_missing = answer_numbers - tool_numbers
     if not exact_missing:
         return False
-    
+
     tool_values = _numeric_values(tool_numbers)
     missing_values = _numeric_values(exact_missing) - tool_values
     return bool(missing_values)
@@ -157,6 +162,279 @@ def has_contradictory_status(
     return False
 
 
+# P1-1 防幻觉扩展：仓库名 / 纯数字 SKU / 状态枚举 / 单位上下文校验。
+# 设计原则（避免误伤中文归纳）：
+# - 只在「工具结果里出现了确定的候选集合」时才拦截集合外的值；工具结果为空/无该字段则跳过。
+# - 回答中出现在用户原始问题里的 token 一律放行（用户自己的输入不是幻觉）。
+# - 中文专名替换（上海仓→北京仓）仍不在自动拦截范围（误伤风险过高），仅当工具结果
+#   明确给出 warehouse_name 集合且回答写出集合外的「XX仓」时才拦截。
+_WAREHOUSE_NAME_RE = re.compile(r"([\u4e00-\u9fff]{2,8}(?:仓|库区|仓库))")
+# WMS 订单/任务状态中文词（用于状态枚举白名单校验）
+_WMS_STATUS_WORDS = (
+    "待收货", "收货中", "待质检", "待上架", "已上架", "已取消", "已作废", "已完成",
+    "待拣货", "拣货中", "已拣货", "待打包", "已打包", "待出库", "已出库", "已发运",
+    "待处理", "执行中", "已失败", "已回滚", "已挂起",
+)
+# 计量单位（回答里的「数字+单位」组合需与工具结果一致）
+_UNIT_TOKENS = ("件", "箱", "托", "托盘", "料箱", "个", "千克", "公斤", "克", "米", "立方厘米", "小时", "分钟", "天")
+
+
+def _collect_string_values(obj: Any, keys: set[str], out: set[str]) -> None:
+    """递归收集工具结果里指定字段的字符串值。"""
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key in keys and isinstance(value, (str, int)) and str(value).strip():
+                out.add(str(value).strip())
+            _collect_string_values(value, keys, out)
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_string_values(item, keys, out)
+
+
+def _collect_numeric_sku_codes(executed: list[dict[str, Any]]) -> set[str]:
+    """收集工具结果里纯数字形态的 sku_code（如 12345）。"""
+    out: set[str] = set()
+
+    def walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for key, value in obj.items():
+                if key in {"sku_code", "skuCode", "material_code"} and isinstance(value, (str, int)):
+                    text = str(value).strip()
+                    if text.isdigit():
+                        out.add(text)
+                walk(value)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+
+    walk(executed)
+    return out
+
+
+def has_hallucinated_context(
+    answer: str,
+    executed: list[dict[str, Any]],
+    allowed_text: str = "",
+    warehouse_label_map: dict[str, str] | None = None,
+) -> bool:
+    """第三层防幻觉：仓库名 / 纯数字 SKU / 状态枚举 / 单位上下文校验。
+
+    保守策略：
+    - 用户问题里出现的 token 一律放行；
+    - 仅当工具结果给出确定候选集合时，才拦截回答里集合外的值；
+    - 不做中文专名的语义推断（如「上海仓→北京仓」语义替换），只做白名单命中判定。
+    """
+    if not answer:
+        return False
+    allowed = allowed_text or ""
+
+    # 1) 仓库名：工具结果给了 warehouse_name / warehouse_code 集合时，回答里的「XX仓」须命中。
+    tool_warehouses: set[str] = set()
+    _collect_string_values(executed, {"warehouse_name", "warehouse_code"}, tool_warehouses)
+    if warehouse_label_map:
+        tool_warehouses.update(str(value) for value in warehouse_label_map.values())
+    if tool_warehouses:
+        for match in _WAREHOUSE_NAME_RE.finditer(answer):
+            token = match.group(1)
+            # 中文前缀贪婪会把「库存在上海仓」整体捕获；从尾部滑窗截取 2-4 字+后缀
+            # 作为可能的仓库名，任一命中白名单/用户问题即放行，避免误伤正常句子。
+            candidates = {token}
+            for size in (2, 3, 4):
+                if len(token) > size:
+                    tail = token[-size - 1:]
+                    candidates.add(tail)
+            if any(
+                cand in allowed or any(cand in known or known in cand for known in tool_warehouses)
+                for cand in candidates
+            ):
+                continue
+            return True
+
+    # 2) 纯数字 SKU：仅检查「SKU/物料/料号:数字」上下文里的数字，避免把数量/日期误判。
+    numeric_skus = _collect_numeric_sku_codes(executed)
+    if numeric_skus:
+        for match in re.finditer(r"(?:SKU|物料|料号)\s*[:：]?\s*(\d{4,})", answer, re.I):
+            if match.group(1) not in numeric_skus and match.group(1) not in allowed:
+                return True
+
+    # 3) 状态枚举：工具结果给出明确状态词时，回答里的 WMS 状态词须命中集合。
+    tool_status_words: set[str] = set()
+    _collect_string_values(executed, {"status_display", "status_label", "status_text"}, tool_status_words)
+    for field in ("status", "task_status", "order_status"):
+        _collect_string_values(executed, {field}, tool_status_words)
+    if tool_status_words:
+        for word in _WMS_STATUS_WORDS:
+            if word in answer and word not in tool_status_words and word not in allowed:
+                # 仅当工具结果状态词里存在「同族」词时拦截（避免无关回答误伤）
+                if any(shard in known for known in tool_status_words for shard in (word[:2], word[-2:])):
+                    return True
+
+    # 4) 单位：工具结果给出单位字段时，回答里的「数字+单位」单位须命中集合。
+    tool_units: set[str] = set()
+    _collect_string_values(executed, {"unit", "unit_name", "uom"}, tool_units)
+    if tool_units:
+        for unit in _UNIT_TOKENS:
+            if re.search(rf"\d\s*{unit}", answer) and unit not in tool_units and unit not in allowed:
+                # 时间单位（天/小时/分钟）常由算法推导，不作为强拦截，避免误伤
+                if unit not in {"天", "小时", "分钟"}:
+                    return True
+    return False
+
+
+# 第 36 轮：数值-实体绑定校验（防 label swap：把 A 物料的数量说成 B 物料的数量）。
+# has_hallucinated_number 只校验数字是否出现在工具结果全局，无法发现归属错配。
+# 本校验仅在高置信条件下拦截：同一句内唯一 SKU 的数量既不是该 SKU 的真实数量、
+# 又恰好是另一个 SKU 的真实数量，且不是用户自己给出的数字。
+_BINDING_QTY_FIELDS = {
+    "available_qty", "on_hand_qty", "frozen_qty", "locked_qty",
+    "forecast_qty", "suggested_qty", "in_transit_qty", "qty", "quantity",
+    "effective_available_qty", "total_quantity", "total_items",
+}
+_NUMERIC_SKU_RE = re.compile(r"(?:SKU|物料|料号)\s*[:：]?\s*(\d{4,})", re.I)
+
+
+def _binding_map(executed: list[dict[str, Any]], entity_field: str = "sku_code") -> dict[str, set[str]]:
+    """从工具结果抽取 {实体编码: 数量字符串集合}，仅作保守绑定白名单。"""
+    bindings: dict[str, set[str]] = {}
+
+    def walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            entity = obj.get(entity_field)
+            if isinstance(entity, (str, int)) and str(entity).strip():
+                key = str(entity).strip()
+                vals: set[str] = set()
+                for field in _BINDING_QTY_FIELDS:
+                    value = obj.get(field)
+                    if isinstance(value, (str, int, float, Decimal)):
+                        try:
+                            Decimal(str(value))
+                            vals.add(str(value).strip())
+                        except (InvalidOperation, ValueError):
+                            continue
+                if vals:
+                    bindings.setdefault(key, set()).update(vals)
+            for value in obj.values():
+                walk(value)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+
+    walk(executed)
+    return bindings
+
+
+def has_hallucinated_binding(
+    answer: str,
+    executed: list[dict[str, Any]],
+    allowed_text: str = "",
+) -> bool:
+    """高置信数值-实体归属错配检测；条件不满足一律放行，宁可漏报不误伤。"""
+    if not answer:
+        return False
+    bindings = _binding_map(executed)
+    if len(bindings) < 2:
+        return False
+    allowed_values = _numeric_values(extract_numbers(allowed_text or ""))
+    for segment in re.split(r"[。；;\n]", str(answer)):
+        codes = set(_ENTITY_CODE_RE.findall(segment))
+        codes.update(match.group(1) for match in _NUMERIC_SKU_RE.finditer(segment))
+        if len(codes) != 1:
+            continue
+        entity = next(iter(codes))
+        if entity not in bindings:
+            continue
+        own = _numeric_values(bindings[entity])
+        others: set[Decimal] = set()
+        for other_entity, vals in bindings.items():
+            if other_entity != entity:
+                others |= _numeric_values(vals)
+        stripped = _ENTITY_CODE_RE.sub(" ", segment)
+        stripped = _NUMERIC_SKU_RE.sub(" ", stripped)
+        seg_values = _numeric_values(extract_numbers(stripped)) - allowed_values
+        if seg_values and (seg_values & others) and not (seg_values & own):
+            return True
+    return False
+
+
+# P1-4：订单/任务状态枚举（Admin.NET 口径）纳入第三层校验。
+# 仅对高置信互斥终态做显式冲突拦截，避免不同单据类型状态编号混用造成误伤。
+_ORDER_STATUS_ENUM: dict[str, dict[int, str]] = {
+    "order_status": {0: "已作废", 9: "已出库"},
+    "task_status": {3: "已完成"},
+}
+_ORDER_STATUS_MUTUALLY_EXCLUSIVE: dict[str, tuple[str, ...]] = {
+    "order_status": ("已出库", "待出库", "已作废"),
+    "task_status": ("已完成", "待拣货", "拣货中"),
+}
+
+
+def has_contradictory_order_status(
+    answer: str,
+    executed: list[dict[str, Any]],
+    allowed_text: str = "",
+) -> bool:
+    """P1-4：订单/任务状态枚举冲突拦截（如 9=已出库 被说成「待出库」）。"""
+    if not answer:
+        return False
+    allowed = allowed_text or ""
+    for field, enum_map in _ORDER_STATUS_ENUM.items():
+        values: set[int] = set()
+        _collect_string_values(executed, {field}, values)
+        numeric = set()
+        for value in values:
+            try:
+                numeric.add(int(str(value)))
+            except (TypeError, ValueError):
+                continue
+        if not numeric or not all(code in enum_map for code in numeric):
+            continue
+        actual_words = {enum_map[code] for code in numeric}
+        for word in _ORDER_STATUS_MUTUALLY_EXCLUSIVE[field]:
+            if word in actual_words or word in allowed:
+                continue
+            if word in answer:
+                return True
+    return False
+
+
+def has_hallucinated_warehouse_binding(
+    answer: str,
+    executed: list[dict[str, Any]],
+    allowed_text: str = "",
+) -> bool:
+    """P1-4：仓名-数值归属错配（「A 仓 100 件」被说成「B 仓 100 件」）。
+
+    仅在高置信条件下拦截：同一句唯一仓名在工具结果有确定绑定，且句中数量
+    属于其他仓、不属于本仓、也不是用户自述数字。
+    """
+    if not answer:
+        return False
+    bindings = _binding_map(executed, entity_field="warehouse_name")
+    if len(bindings) < 2:
+        return False
+    allowed_values = _numeric_values(extract_numbers(allowed_text or ""))
+    for segment in re.split(r"[。；;\n]", str(answer)):
+        matches = list(_WAREHOUSE_NAME_RE.finditer(segment))
+        warehouses: set[str] = set()
+        for match in matches:
+            token = match.group(1)
+            for size in (2, 3, 4):
+                if len(token) > size:
+                    warehouses.add(token[-size - 1:])
+                warehouses.add(token)
+        warehouses = {name for name in warehouses if name in bindings}
+        if len(warehouses) != 1:
+            continue
+        warehouse = next(iter(warehouses))
+        own = _numeric_values(bindings[warehouse])
+        others: set[Decimal] = set()
+        for other_name, vals in bindings.items():
+            if other_name != warehouse:
+                others |= _numeric_values(vals)
+        numbers = _numeric_values(extract_numbers(segment)) - allowed_values
+        if numbers and (numbers & others) and not (numbers & own):
+            return True
+    return False
 
 
 _FIELD_LABELS = {
@@ -219,7 +497,7 @@ _FIELD_LABELS = {
     "stop_count": "停靠点数",
     "ordered_locations": "库位顺序",
     "avg_orders_per_day": "日均订单数",
-    "suggested_headcount": "建议人数",
+    "suggested_headcount": "日均人力当量FTE（非排班人数）",
     "delay_hours": "延迟小时数",
     "next_maintenance_window": "下次维护窗口",
     "avg_interval_days": "平均间隔天数",
@@ -253,7 +531,6 @@ _LABELS_LOCK = threading.Lock()
 
 
 def _labels_path() -> Path:
-    ""
     for env_name in _LABELS_CONFIG_ENVS:
         raw = os.environ.get(env_name)
         if raw and raw.strip():
@@ -263,7 +540,6 @@ def _labels_path() -> Path:
 
 
 def _load_label_sections(path: Path | None = None) -> dict[str, dict[str, str]] | None:
-    ""
     target = path or _labels_path()
     cache_key = str(target)
     try:
@@ -315,7 +591,6 @@ def _adapter_from_mapping(value: Any) -> str | None:
 
 
 def _resolve_adapter(adapter: Any = None, source: Any = None) -> str | None:
-    ""
     if isinstance(adapter, str) and adapter.strip():
         return adapter.strip()
     candidate = _adapter_from_mapping(source)
@@ -339,7 +614,6 @@ def _resolve_adapter(adapter: Any = None, source: Any = None) -> str | None:
 
 
 def _label(key: Any, adapter: str | None = None) -> str:
-    ""
     text = str(key)
     sections = _load_label_sections()
     if sections is None:
@@ -352,7 +626,6 @@ def _label(key: Any, adapter: str | None = None) -> str:
 
 
 def _format_value(value: Any, adapter: str | None = None) -> str:
-    ""
     if isinstance(value, Decimal) and value == 0:
         return "0"
     if isinstance(value, (Decimal, float)):
@@ -376,7 +649,6 @@ def _format_value(value: Any, adapter: str | None = None) -> str:
 
 
 def render_tool_readable(call: Any, adapter: str | None = None) -> str:
-    ""
     if not isinstance(call, dict):
         return json.dumps(call, ensure_ascii=False, default=str)
     adapter = _resolve_adapter(adapter, call)
@@ -387,6 +659,14 @@ def render_tool_readable(call: Any, adapter: str | None = None) -> str:
         lines.append(f"结果：{_format_value(result, adapter)}")
         return "\n".join(lines)
 
+    # P0-A：fail_closed 空结果必须显式声明「不是 0 个候选」，禁止渲染成「无可用库位」。
+    result_meta = result.get("meta") if isinstance(result.get("meta"), dict) else {}
+    if result_meta.get("fail_closed") is True:
+        lines.append(
+            "说明：未标定前置参数，已拒绝输出建议（不是 0 个候选）；"
+            "请先完成现场标定后重新提问"
+        )
+
     for key in ("ok", "error", "count", "meta"):
         if key in result and result[key] is not None:
             lines.append(f"{_label(key, adapter)}：{_format_value(result[key], adapter)}")
@@ -395,7 +675,10 @@ def render_tool_readable(call: Any, adapter: str | None = None) -> str:
     if isinstance(data, list) and all(isinstance(item, dict) for item in data):
         lines.append("明细：")
         if not data:
-            lines.append("无明细条目")
+            lines.append(
+                "明细：未输出（未标定前置参数，拒绝生成；非 0 个候选）"
+                if result_meta.get("fail_closed") is True else "无明细条目"
+            )
         for item in data:
             segments = [
                 f"{_label(key, adapter)}：{_format_value(value, adapter)}"
@@ -416,7 +699,6 @@ def render_tool_readable(call: Any, adapter: str | None = None) -> str:
 def render_executed_fallback(
     executed: list[dict[str, Any]], adapter: str | None = None
 ) -> str:
-    ""
     adapter = _resolve_adapter(adapter, executed)
     lines = ["工具返回结果（数字逐字照抄，未经模型改写）："]
     for call in executed:
@@ -438,6 +720,13 @@ def render_customer_fallback(
             continue
         if result.get("error"):
             lines.append(f"说明：{result['error']}")
+            continue
+        result_meta = result.get("meta") if isinstance(result.get("meta"), dict) else {}
+        if result_meta.get("fail_closed") is True:
+            lines.append(
+                "说明：未标定前置参数，已拒绝输出建议（不是 0 个候选）；"
+                "请先完成现场标定后重新提问"
+            )
             continue
         data = result.get("data")
         if isinstance(data, list):
@@ -472,7 +761,6 @@ def _first_present(item: dict[str, Any], keys: tuple[str, ...]) -> str | None:
 
 
 def _sku_label(item: dict[str, Any]) -> str | None:
-    ""
     code = _first_present(item, ("sku_code", "code"))
     name = _first_present(item, ("sku_name", "name"))
     if code and name and code != name:
@@ -587,7 +875,7 @@ def _render_stock_movements(
             if key not in item or item[key] is None:
                 continue
             raw_value = item[key]
-            
+
             mapped = (field_values.get(key) or {}).get(str(raw_value))
             display = str(mapped) if mapped else str(raw_value)
             field_label = "流水类型" if (key == "direction" and mapped) else _label(key, adapter)
@@ -622,7 +910,6 @@ _FALLBACK_DISPLAY_VALUES: dict[str, Any] = {
 
 
 def _load_display_values() -> dict[str, Any]:
-    ""
     global _LAST_GOOD_DISPLAY_VALUES
     key = str(_DISPLAY_VALUES_PATH)
     try:
@@ -660,7 +947,6 @@ def _load_display_values() -> dict[str, Any]:
 
 
 def _warehouse_names_from_executed(executed: list[dict[str, Any]]) -> dict[str, str]:
-    ""
     mapping: dict[str, str] = {}
     for call in executed:
         result = call.get("result") if isinstance(call, dict) else None
@@ -689,7 +975,6 @@ _DATETIME_RE = re.compile(
 
 
 def humanize_datetime(text: str) -> str:
-    ""
     def _replace(match: re.Match[str]) -> str:
         year = match.group("year")
         month = int(match.group("month"))
@@ -708,7 +993,6 @@ def humanize_datetime(text: str) -> str:
 def humanize_technical_values(
     text: str, executed: list[dict[str, Any]] | None = None
 ) -> str:
-    ""
     cfg = _load_display_values()
     value_labels = dict(cfg.get("value_labels") or {})
     strip_prefixes = list(cfg.get("strip_warning_prefix") or [])
@@ -718,18 +1002,18 @@ def humanize_technical_values(
 
     out = str(text or "")
 
-    
+
     for code, name in wh_map.items():
         if not code or not name:
             continue
         out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(code)}(?![A-Za-z0-9_])", str(name), out)
 
-    
+
     for prefix in strip_prefixes:
         out = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(prefix)}\s*[:：]\s*", "", out)
 
-    
-    
+
+
     for en in sorted(value_labels, key=len, reverse=True):
         zh = value_labels[en]
         if not en:
@@ -792,7 +1076,6 @@ def humanize_technical_values(
 
 
 def _render_list_records(result: dict[str, Any]) -> list[str]:
-    ""
     meta = result.get("meta") or {}
     title = str(meta.get("title") or "记录")
     rows = result.get("data")
@@ -823,15 +1106,32 @@ def _render_list_records(result: dict[str, Any]) -> list[str]:
     return lines
 
 
+# P3-1：声明式渲染注册表（新增查询工具只需注册渲染器，无需改 if-elif 分支）。
+QUERY_RENDERERS: dict[str, Any] = {
+    "query_inventory": lambda result, arguments, adapter: _render_query_inventory(result, arguments, adapter),
+    "inventory_summary": lambda result, arguments, adapter: _render_inventory_summary(result, adapter),
+    "stock_movements": lambda result, arguments, adapter: _render_stock_movements(result, arguments, adapter),
+    "list_records": lambda result, arguments, adapter: _render_list_records(result),
+}
+
+
+def register_query_renderer(name: str, renderer: Any) -> None:
+    """工具定义声明 render_hint/render_template 后，通过本入口注入渲染器。"""
+    QUERY_RENDERERS[name] = renderer
+
+
 def render_query_answer(
-    executed: list[dict[str, Any]], adapter: str | None = None
+    executed: list[dict[str, Any]],
+    adapter: str | None = None,
+    renderers: dict[str, Any] | None = None,
 ) -> str | None:
-    ""
+    table = {**QUERY_RENDERERS, **(renderers or {})}
+    allowed = set(QUERY_TOOLS) | set(FINAL_RESULT_TOOLS) | set(table)
     if not executed or not all(isinstance(call, dict) for call in executed):
         return None
     adapter = _resolve_adapter(adapter, executed)
     for call in executed:
-        if call.get("name") not in QUERY_TOOLS | FINAL_RESULT_TOOLS:
+        if call.get("name") not in allowed:
             return None
         result = call.get("result")
         if not isinstance(result, dict) or result.get("ok") is not True:
@@ -842,14 +1142,9 @@ def render_query_answer(
         name = call["name"]
         result = call["result"]
         arguments = call.get("arguments")
-        if name == "query_inventory":
-            lines.extend(_render_query_inventory(result, arguments, adapter))
-        elif name == "inventory_summary":
-            lines.extend(_render_inventory_summary(result, adapter))
-        elif name == "stock_movements":
-            lines.extend(_render_stock_movements(result, arguments, adapter))
-        elif name == "list_records":
-            lines.extend(_render_list_records(result))
+        renderer = table.get(name)
+        if renderer is not None:
+            lines.extend(renderer(result, arguments, adapter))
         elif name in FINAL_RESULT_TOOLS:
             meta = result.get("meta") or {}
             final_answer = meta.get("final_answer")
@@ -887,7 +1182,7 @@ def customer_view_value(value: Any) -> Any:
     return value
 
 
-def collect_warnings(executed: list[dict[str, Any]]) -> list[str]:
+def collect_warnings(executed: list[dict[str, Any]], max_depth: int = 10) -> list[str]:
     """跨工具统一收集告警，供 UI 集中展示。
 
     各算法散布在 warnings / data_warning / issues 等字段中，字段形状不一
@@ -896,40 +1191,55 @@ def collect_warnings(executed: list[dict[str, Any]]) -> list[str]:
     """
     found: list[str] = []
 
-    def add(value: Any) -> None:
+    def add(value: Any, depth: int = 0) -> None:
+        nonlocal depth_exceeded
+        if depth > max_depth:
+            depth_exceeded = True
+            return
         if isinstance(value, str):
             text = value.strip()
             if text and text not in found:
                 found.append(text)
         elif isinstance(value, (list, tuple)):
             for item in value:
-                add(item)
+                add(item, depth + 1)
         elif isinstance(value, dict):
             # OCR issues: {"level": "warning", "reason": "..."}
             level = str(value.get("level", "")).lower()
             reason = value.get("reason") or value.get("message") or value.get("text")
             if level == "warning" and reason:
-                add(reason)
+                add(reason, depth + 1)
 
-    warning_keys = {"warnings", "data_warning", "warning", "warnings_display"}
+    # P1-F：参数软边界 clamp 产生的 coercion_warnings 与算法告警统一汇总到顶层 warnings。
+    warning_keys = {
+        "warnings", "data_warning", "warning", "warnings_display", "coercion_warnings",
+    }
 
-    def walk(node: Any) -> None:
+    depth_exceeded = False
+
+    def walk(node: Any, depth: int = 0) -> None:
+        nonlocal depth_exceeded
+        if depth > max_depth:
+            depth_exceeded = True
+            return
         if isinstance(node, dict):
             for key, value in node.items():
                 if key in warning_keys:
-                    add(value)
+                    add(value, depth + 1)
                 # issues 只在 OCR/核对结果里收集 warning 级条目，避免把 blocking 当提示。
                 elif key == "issues" and isinstance(value, list):
                     for item in value:
                         if isinstance(item, dict) and str(item.get("level", "")).lower() == "warning":
-                            add(item.get("reason"))
+                            add(item.get("reason"), depth + 1)
                 else:
-                    walk(value)
+                    walk(value, depth + 1)
         elif isinstance(node, (list, tuple)):
             for item in node:
-                walk(item)
+                walk(item, depth + 1)
 
     walk(executed)
+    if depth_exceeded:
+        found.append(f"告警递归深度超过上限 {max_depth}，更深层告警未收集，请检查工具返回是否异常嵌套")
     return found
 
 

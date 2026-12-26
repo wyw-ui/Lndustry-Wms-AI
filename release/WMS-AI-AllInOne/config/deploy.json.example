@@ -1,0 +1,28 @@
+{
+  "package_name": "WMS-AI-AllInOne",
+  "baseline_version": "1.0.0",
+  "database": {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "root_user": "root",
+    "root_password": "<CHANGE_ME_DB_ROOT_PASSWORD>",
+    "app_user": "wms",
+    "app_password": "<CHANGE_ME_DB_APP_PASSWORD>",
+    "databases": ["admin_wms", "admin_wms_biz", "wms_ai_audit"],
+    "critical_tables": {
+      "admin_wms": ["sys_user", "sys_menu", "sys_role", "sys_dict_data"],
+      "admin_wms_biz": ["wms_location", "wms_warehouse", "wms_ai_execution_order"],
+      "wms_ai_audit": ["ai_suggestion", "ai_approval_log", "ai_executor_dedup"]
+    },
+    "windows_services": ["MySQL84", "MySQL80", "MySQL"],
+    "docker_image": "mysql:8.4",
+    "docker_container": "wms-allinone-mysql"
+  },
+  "services": {
+    "backend": { "port": 5005, "health": "http://127.0.0.1:5005/index.html" },
+    "ai": { "port": 8100, "health": "http://127.0.0.1:8100/health" },
+    "frontend": { "port": 8888, "health": "http://127.0.0.1:8888/" },
+    "ollama": { "port": 11435, "health": "http://127.0.0.1:11435/api/version" }
+  },
+  "notes": "复制本文件为 deploy.json 并填写真实密码；必须与 Database.json、wms-ai-agent/.env 保持一致。deploy.json 含凭据，禁止入库。"
+}

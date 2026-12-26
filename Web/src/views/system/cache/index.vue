@@ -146,7 +146,7 @@ const nodeClick = async (node: any) => {
 			} else {
 				state.cacheValue = result;
 			}
-		} catch (e) {
+		} catch (_e) {
 			state.cacheValue = result;
 		}
 	} else {

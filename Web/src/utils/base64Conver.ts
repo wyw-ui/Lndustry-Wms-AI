@@ -20,7 +20,7 @@ export function dataURLtoBlob(base64Buf: string): Blob {
  */
 export function urlToBase64(url: string, mineType?: string): Promise<string> {
 	return new Promise((resolve, reject) => {
-		let canvas = document.createElement('CANVAS') as Nullable<HTMLCanvasElement>;
+		let canvas = document.createElement('CANVAS') as HTMLCanvasElement | null;
 		const ctx = canvas!.getContext('2d');
 
 		const img = new Image();
@@ -62,7 +62,7 @@ export function fileToBase64(file: Blob) {
  */
 export function base64ToFile(dataURL: string, fileName: string, mimeType = null) {
 	var arr = dataURL.split(',');
-	var defaultMimeType = arr[0].match(/:(.*?);/)[1];
+	var defaultMimeType = arr[0].match(/:(.*?);/)?.[1] ?? '';
 	var bStr = atob(arr[1]);
 	let n = bStr.length;
 	var u8arr = new Uint8Array(n);

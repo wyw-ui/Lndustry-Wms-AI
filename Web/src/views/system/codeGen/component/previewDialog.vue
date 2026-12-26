@@ -29,7 +29,7 @@
 </template>
 
 <script lang="ts" setup name="sysPreviewCode">
-import { reactive, ref, nextTick, toRaw } from 'vue';
+import { reactive, ref, nextTick } from 'vue';
 import * as monaco from 'monaco-editor';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import commonFunction from '/@/utils/commonFunction';
@@ -54,7 +54,7 @@ const state = reactive({
 // 防止 monaco 报黄
 // 用 as any 挂载，避免 IDE 提示 Unresolved variable MonacoEnvironment（monaco 只声明了全局变量，未声明在 Window 上）
 (self as any).MonacoEnvironment = {
-	getWorker: (_: string, label: string) => new EditorWorker(),
+	getWorker: (_: string, _label: string) => new EditorWorker(),
 };
 
 // 初始化monacoEditor对象
@@ -98,7 +98,7 @@ const openDialog = async (row: any) => {
       icon: fileName?.endsWith('.cs') ? 'fa fa-hashtag' : fileName?.endsWith('.vue') ? 'fa fa-vimeo' : 'fa fa-file-code-o',
     }));
     state.current = state.options?.[0]?.value ?? '';
-  }  catch (e) { /* empty */ }
+  }  catch (_e) { /* empty */ }
   state.loading = false;
 	if (monacoEditor == null) initMonacoEditor();
 	// 防止取不到

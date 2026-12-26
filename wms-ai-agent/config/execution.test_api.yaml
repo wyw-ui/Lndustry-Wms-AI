@@ -7,6 +7,12 @@ audit_only:
 api:
   base_url: "http://127.0.0.1:5599"
   timeout_seconds: 5
+  # 第 49 轮 fail-closed：mock 后端提供 /api/wms/postcheck 读回端点
+  execution_requires_postcheck: true
+  postcheck:
+    path: "/api/wms/postcheck"
+    query_params:
+      suggestionId: "${id}"
   endpoints:
     # 每个端点显式给出路径、方法与 body 模板；模板语法与 executor._resolve_template 一致：
     # ${字段路径} 从已审批建议记录取值，其余字面量原样发送。

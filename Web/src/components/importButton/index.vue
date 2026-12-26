@@ -6,7 +6,7 @@
 </template>
 
 <script setup lang="ts" name="ImportButton">
-import { reactive, ref, onMounted, watch } from 'vue';
+import { reactive, ref, watch } from 'vue';
 import { request2 } from '/@/utils/request';
 import { ElMessage } from 'element-plus';
 
@@ -73,7 +73,7 @@ function fileChange(event: any) {
 			reffile.value.files = null;
 			emit('success', res);
 		})
-		.catch((res: any) => {
+		.catch((_res: any) => {
 			alert('上传错误');
 		});
 }

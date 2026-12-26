@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import logging
@@ -15,6 +14,7 @@ import pymysql
 from pymysql.cursors import DictCursor
 
 from ..config import AdapterConfig
+from .connection_pool import pool_for
 from ..domain.models import (
     CheckResult,
     Device,
@@ -84,15 +84,41 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+def _decision_timezone():
+    """统一决策时区：与算法层 WMS_DECISION_TIMEZONE 保持一致。"""
+    name = os.environ.get("WMS_DECISION_TIMEZONE", "").strip()
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _datetime_or_none(value: Any) -> datetime | None:
+    """把 DB 时间字符串清洗成朴素 datetime，并按决策时区归一化日切口径。
+
+    夜班跨日场景：DB 存的是本机时区字符串，直接当决策时区日期会导致样本边界漂移。
+    这里对带 tzinfo 的值按配置时区转换后去 tzinfo；朴素值视为已在决策时区。
+    """
     if value is None or value == "":
         return None
     if isinstance(value, datetime):
-        return value
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return None
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    tz = _decision_timezone()
+    if tz is not None:
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(tz)
+        parsed = parsed.replace(tzinfo=None)
+    elif parsed.tzinfo is not None:
+        parsed = parsed.replace(tzinfo=None)
+    return parsed
 
 
 def _dec_or_none(value: Any) -> Decimal | None:
@@ -102,7 +128,6 @@ def _dec_or_none(value: Any) -> Decimal | None:
 
 
 class SqlAdapter(WmsAdapter):
-    ""
 
     def __init__(self, config: AdapterConfig, connection_kwargs: Mapping[str, Any] | None = None):
         self.config = config
@@ -110,7 +135,7 @@ class SqlAdapter(WmsAdapter):
             connection_kwargs if connection_kwargs is not None else config.connection_kwargs(os.environ)
         )
 
-    
+
     def _alias(self, entity: str) -> str:
         return f"t_{entity}"
 
@@ -151,7 +176,6 @@ class SqlAdapter(WmsAdapter):
         return resolved
 
     def build_sql(self, query_name: str, filters: Mapping[str, Any] | None = None) -> tuple[str, list[Any]]:
-        ""
         spec = self.config.queries.get(query_name)
         if not spec:
             raise AdapterError(f"适配器 {self.config.name} 未定义查询 {query_name!r}")
@@ -213,12 +237,18 @@ class SqlAdapter(WmsAdapter):
         # 数据权限：请求注入仓库白名单时，按仓库维度收窄查询；无仓库维度的查询拒绝执行。
         # 不允许出现“带了身份却仍能跨仓查全量”的静默越权。
         scope = query_scope_var.get() or {}
-        scoped_codes = [
-            str(code).strip()
-            for code in (scope.get("warehouse_codes") or [])
-            if str(code).strip()
-        ]
-        if scoped_codes:
+        # 只要注入方显式携带 warehouse_codes（哪怕空列表），就必须按白名单过滤；
+        # 只有键缺失/None 才表示未启用数据范围（服务级全仓查询）。
+        if "warehouse_codes" in scope and scope.get("warehouse_codes") is not None:
+            scoped_codes = [
+                str(code).strip()
+                for code in (scope.get("warehouse_codes") or [])
+                if str(code).strip()
+            ]
+            if not scoped_codes:
+                raise AdapterError(
+                    f"查询 {query_name} 的仓库数据范围为空白名单，已拒绝执行"
+                )
             select_spec = spec.get("select") or {}
             joins = [str(item) for item in (spec.get("joins") or [])]
             has_warehouse = (
@@ -262,15 +292,25 @@ class SqlAdapter(WmsAdapter):
 
         return sql, params
 
-    
+
     def _fetchall(self, query_name: str, filters: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
         sql, params = self.build_sql(query_name, filters)
         kwargs = _connection_kwargs(self.connection_kwargs)
+        pool = pool_for(kwargs)
         with _connection_semaphore:
+            connection = None
             try:
-                connection = pymysql.connect(**kwargs)
+                if pool is not None:
+                    connection = pool.acquire()
+                else:
+                    connection = pymysql.connect(**kwargs)
             except Exception as exc:
-                raise AdapterError(f"连接数据源失败: {exc}") from exc
+                # P2 信息泄露防护：底层异常文本可能含主机/库名/SQL 片段；详细写入日志，
+                # 对外只暴露错误类别，不回显底层文本。
+                logger.warning("数据源连接失败(query=%s): %s: %s", query_name, type(exc).__name__, exc)
+                raise AdapterError(
+                    f"连接数据源失败（{type(exc).__name__}），请检查数据源配置或联系管理员"
+                ) from exc
             try:
                 with connection.cursor() as cursor:
                     started = time.perf_counter()
@@ -288,11 +328,18 @@ class SqlAdapter(WmsAdapter):
             except AdapterError:
                 raise
             except Exception as exc:
-                raise AdapterError(f"查询 {query_name} 执行失败: {exc}") from exc
+                # P2 信息泄露防护：底层异常（表名/字段/SQL 片段）只进日志，不回显给 LLM/前端。
+                logger.warning("查询执行失败(query=%s): %s: %s", query_name, type(exc).__name__, exc)
+                raise AdapterError(
+                    f"查询 {query_name} 执行失败（{type(exc).__name__}），请核对查询条件或联系管理员"
+                ) from exc
             finally:
-                connection.close()
+                if pool is not None:
+                    pool.release(connection)
+                else:
+                    connection.close()
 
-    
+
     def query_inventory(
         self,
         sku_code: str | None = None,
@@ -375,7 +422,7 @@ class SqlAdapter(WmsAdapter):
                     direction=row.get("inventory_history__direction"),
                     quantity=_dec(row.get("inventory_history__change_qty")),
                     biz_no=_text(row.get("inventory_history__biz_no")) or None,
-                    occurred_at=row.get("inventory_history__create_time"),
+                    occurred_at=_datetime_or_none(row.get("inventory_history__create_time")),
                 )
             )
         return result
@@ -573,7 +620,7 @@ class SqlAdapter(WmsAdapter):
                     direction=row.get("inventory_history__direction"),
                     quantity=_dec(row.get("inventory_history__change_qty")),
                     biz_no=_text(row.get("inventory_history__biz_no")) or None,
-                    occurred_at=row.get("inventory_history__create_time"),
+                    occurred_at=_datetime_or_none(row.get("inventory_history__create_time")),
                 )
             )
         return result
@@ -736,10 +783,14 @@ class SqlAdapter(WmsAdapter):
 
     def health_check(self) -> bool:
         kwargs = _connection_kwargs(self.connection_kwargs)
-        connection = pymysql.connect(**kwargs)
+        pool = pool_for(kwargs)
+        connection = pool.acquire() if pool is not None else pymysql.connect(**kwargs)
         try:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT 1 AS ok")
                 return bool(cursor.fetchone())
         finally:
-            connection.close()
+            if pool is not None:
+                pool.release(connection)
+            else:
+                connection.close()

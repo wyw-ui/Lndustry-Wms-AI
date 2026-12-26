@@ -146,3 +146,34 @@ def test_reslot_degrades_without_samples():
     assert result.suggestions == []
     assert result.data_quality.confidence == "low"
     assert result.data_quality.warnings
+    assert result.data_quality.data_completeness == "low"
+    assert result.data_quality.input_quality_confidence == 0.0
+    assert result.data_quality.recommendation_confidence == 0.0
+
+
+def test_reslot_data_quality_splits_completeness_and_recommendation_confidence():
+    """数据完整度与输入数据质量置信度分离：后者随样本量单调变化，旧字段保留兼容。"""
+    from app.algorithms.reslot import input_quality_confidence, recommendation_confidence
+
+    assert recommendation_confidence is input_quality_confidence
+
+    small = recommendation_confidence(10, 5)
+    mid = recommendation_confidence(30, 20)
+    full = recommendation_confidence(56, 100)
+    assert 0.0 < small < mid < full <= 1.0
+    assert recommendation_confidence(56, 100, missing_weight_count=20) < full
+    assert recommendation_confidence(56, 100, has_available_locations=False) == 0.0
+
+    locations = [
+        Location(id=1, code="L1", warehouse_id=1, row_no=1, col_no=1, status="AVAILABLE"),
+        Location(id=2, code="L2", warehouse_id=1, row_no=2, col_no=2, status="AVAILABLE"),
+    ]
+    skus = [Sku(id=1, code="sku1", name="电机", weight=Decimal("2"))]
+    result = suggest_reslot(_movements(), skus, locations, top_n=2, anchor_note="测试锚点")
+    dq = result.data_quality
+    assert dq.confidence == dq.data_completeness == "high"  # deprecated 字段兼容
+    assert 0.0 < dq.input_quality_confidence <= 1.0
+    assert dq.recommendation_confidence == dq.input_quality_confidence  # deprecated 别名
+    # API schema description 必须写明不是推荐正确率，防止第三方误读为概率。
+    assert "不是推荐正确率" in type(dq).model_fields["input_quality_confidence"].description
+    assert "已弃用" in type(dq).model_fields["recommendation_confidence"].description

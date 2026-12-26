@@ -10,6 +10,7 @@ wms-ai-agent/**/__pycache__/
 wms-ai-agent/.pytest_cache/
 wms-ai-agent/*.log
 # 运行态记录与内部调查产物（非交付文档，交付文档在 wms-ai-agent/docs/）
+wms-ai-agent/.data/
 wms-ai-agent/.start-all.pids
 wms-ai-agent/.archive-manifest.json
 wms-ai-agent/.agent-runs/
@@ -19,6 +20,8 @@ wms-ai-agent/.agent-runs/
 _archive/
 # 前端临时构建目录（验证用，不是正式产物）
 Web/dist-*/
+# 前端零债门禁持久化镜像（原地覆盖，不做批量删除）
+Web/.zero-debt-tmp/
 # 注意：.env.example 是脱敏模板，必须保留，不要忽略。
 
 # ---> VisualStudio
@@ -446,3 +449,47 @@ FodyWeavers.xsd
 /Admin.NET/Admin.NET.Application/Configuration/Database.json
 /docker/app/Configuration/Database.json
 
+
+# WMS-AI 全栈整体包：仅开放编排脚本/基线/手册/脱敏模板；含凭据的配置与大体积构建产物/zip 仍忽略
+!/release/
+/release/*
+!/release/WMS-AI-AllInOne/
+/release/WMS-AI-AllInOne/*
+!/release/WMS-AI-AllInOne/*.bat
+!/release/WMS-AI-AllInOne/VERSION.txt
+!/release/WMS-AI-AllInOne/scripts/
+!/release/WMS-AI-AllInOne/scripts/*.ps1
+!/release/WMS-AI-AllInOne/config/
+/release/WMS-AI-AllInOne/config/*
+!/release/WMS-AI-AllInOne/config/deploy.json.example
+!/release/WMS-AI-AllInOne/database/
+!/release/WMS-AI-AllInOne/database/**
+!/release/WMS-AI-AllInOne/docs/
+!/release/WMS-AI-AllInOne/docs/**
+
+# 一键启动运行态 PID 记录
+.allinone.pids
+
+# 仓库根目录的历史本地草稿（非交付物；正式一键入口在 release/WMS-AI-AllInOne/）
+/一键启动.bat
+/一键停止.bat
+/一键打包.bat
+/一键净化项目.bat
+/状态检查.bat
+/新建文档.docx
+
+# 第 47/48 轮验证临时日志与隔离 pytest basetemp
+/pytest_r47*.log
+/wms-ai-agent/pytest_r47*.log
+/wms-ai-agent/.pytest_tmp_r47*/
+/pytest_r48*.log
+/wms-ai-agent/pytest_r48*.log
+/wms-ai-agent/.pytest_tmp_r48*/
+/pytest_r49*.log
+/wms-ai-agent/pytest_r49*.log
+/wms-ai-agent/.pytest_tmp_r49*/
+/pytest_r50*.log
+/wms-ai-agent/pytest_r50*.log
+/wms-ai-agent/.pytest_tmp_r50*/
+/wms-ai-agent/.pytest_tmp_r5*/
+/Web/tsconfig.zero-debt.tmp.json

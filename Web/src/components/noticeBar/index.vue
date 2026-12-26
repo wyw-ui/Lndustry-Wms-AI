@@ -75,7 +75,7 @@ const initAnimation = () => {
 };
 
 // 右侧 icon 图标点击
-const onRightIconClick = () => {
+const _onRightIconClick = () => {
 	if (!props.mode) return false;
 	if (props.mode === 'closeable') {
 		state.isMode = true;

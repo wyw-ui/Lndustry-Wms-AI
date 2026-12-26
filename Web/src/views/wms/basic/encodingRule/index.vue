@@ -131,7 +131,7 @@
 				type: 'success',
 			});
 			handleQuery(); // 流水消耗后刷新列表当前值
-		} catch (e) {
+		} catch (_e) {
 			// 业务异常（如规则未启用）由 request 统一拦截提示，这里只兜底
 		}
 	};

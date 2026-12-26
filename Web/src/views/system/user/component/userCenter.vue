@@ -247,7 +247,7 @@ const openSignDialog = () => {
 const saveUploadSign = async () => {
 	const { isEmpty, data } = signaturePadRef.value.saveSignature();
 	if (isEmpty) {
-		userInfos.value.signature = null;
+		userInfos.value.signature = '';
 		state.ruleFormBase.signature = null;
 	} else {
 		var res = await getAPI(SysFileApi).apiSysFileUploadSignaturePostForm(base64ToFile(data, userInfos.value.account + '.png'));
@@ -271,7 +271,7 @@ const clearSign = () => {
 // 上传手写电子签名
 const uploadSignFile = async (file: any) => {
 	var res = await getAPI(SysFileApi).apiSysFileUploadSignaturePostForm(file.raw);
-	userInfos.value.signature = res.data.result?.url;
+	userInfos.value.signature = res.data.result?.url ?? '';
 	state.ruleFormBase.signature = userInfos.value.signature;
 };
 
@@ -298,7 +298,7 @@ const submitUserBase = () => {
 };
 
 // 密码验证
-const validatePassword = (_rule: any, value: any, callback: any) => {
+const validatePassword = (_rule: any, _value: any, callback: any) => {
 	if (state.passwordNew2 != state.ruleFormPassword.passwordNew) {
 		callback(new Error('两次密码不一致！'));
 	} else {

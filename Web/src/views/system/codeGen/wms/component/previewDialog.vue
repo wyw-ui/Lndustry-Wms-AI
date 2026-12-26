@@ -33,11 +33,11 @@
 					<span class="file-count">{{ state.files.length }}</span>
 				</div>
 				<div v-if="state.files.length" class="file-list">
-					<template v-for="group in fileGroups" :key="group.label">
-						<div class="file-group-title">{{ group.label }}</div>
+					<template v-for="group in fileGroups">
+						<div :key="`${group.label}:title`" class="file-group-title">{{ group.label }}</div>
 						<button
 							v-for="file in group.files"
-							:key="file.path"
+							:key="`${group.label}:${file.path}`"
 							class="file-item"
 							:class="{ active: file.path === currentPath }"
 							@click="selectFile(file)"

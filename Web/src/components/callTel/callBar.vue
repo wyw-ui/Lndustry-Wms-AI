@@ -1,6 +1,8 @@
 ﻿<script lang="ts" setup>
 import { nextTick, onMounted, ref } from "vue";
 import QRCode from 'qrcodejs2-fixes';
+import { Local } from '/@/utils/storage';
+import { accessTokenKey } from '/@/utils/axios-utils';
 
 // 组件属性
 const props = defineProps({

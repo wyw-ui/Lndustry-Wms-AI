@@ -27,7 +27,18 @@ def test_analysis_movements_exposes_warehouse_id() -> None:
     assert all(movement.warehouse_id is not None for movement in movements)
 
 
-def test_suggest_reslot_keeps_samples_for_any_warehouse_argument() -> None:
+def test_suggest_reslot_keeps_samples_for_any_warehouse_argument(monkeypatch) -> None:
+    # 第 58 轮 P0-C：生产默认多层未标定 fail_closed；本用例显式回退 warn 验证跨仓样本保留。
+    import app.tools.algorithm_tools as at
+
+    orig = at.algorithm_section
+    monkeypatch.setattr(
+        at, "algorithm_section",
+        lambda section: (
+            {**orig(section), "asrs_uncalibrated_policy": "warn"}
+            if section == "reslot" else orig(section)
+        ),
+    )
     adapter = _adapter()
     registry = register_algorithm_tools(build_inventory_tools(adapter), adapter)
     for warehouse_code in (None, "ck1", "ck2", "WRONG"):

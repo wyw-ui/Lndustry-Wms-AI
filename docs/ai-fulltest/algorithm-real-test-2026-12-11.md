@@ -1,9 +1,9 @@
 # 算法真实环境全量测试报告
 
 - 执行时间：2026-12-11T13:30:24
-- 测试入口：真实 `POST http://127.0.0.1:8100/chat`，真实 MySQL、真实 `qwen2.5:14b`、真实 WMS 登录 token
+- 测试入口：真实 `POST http://127.0.0.1:8100/chat`，真实 MySQL、真实 `qwen2.5:14b`；历史批次使用 WMS 登录 token，当前 api 写库口径为服务账号令牌 `WMS_API_TOKEN`
 - 登录账号：superAdmin.NET；token：eyJhbGci...lJs8（已脱敏）
-- 健康状态：ok；模型：qwen2.5:14b / ollama / http://192.168.3.23:11435
+- 健康状态：ok；模型：qwen2.5:14b / ollama / `<LLM_BASE_URL 注入地址，已脱敏>`
 - 汇总：{'total': 14, 'pass': 14, 'warn': 0, 'fail': 0}
 
 ## 逐项结果

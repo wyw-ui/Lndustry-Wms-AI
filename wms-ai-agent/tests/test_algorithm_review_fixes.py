@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -284,7 +284,8 @@ heavy_movements = [
 ]
 heavy_result = suggest_reslot(
     heavy_movements, heavy_sku, heavy_locations, top_n=1,
-    params={"heavy_weight_kg": 20, "layer_penalty": 2.0, "affinity_bonus": 3.0},
+    params={"heavy_weight_kg": 20, "layer_penalty": 2.0, "affinity_bonus": 3.0,
+            "asrs_uncalibrated_policy": "warn"},
 )
 heavy_gain = heavy_result.suggestions[0].expected_gain if heavy_result.suggestions else ""
 check("9c 重品收益计算含当前库位层惩罚",
@@ -450,10 +451,10 @@ below_min_replenishment = suggest_replenishment(
     [InventoryItem(sku_id=50, sku_code="SAFE", warehouse_id=1, warehouse_code="A", available_qty=Decimal("5"))],
     [StockWarning(id=4, sku_id=50, min_stock=Decimal("10"))],
 )
-check("10i 低于安全库存但无预测消耗时单独标识",
+check("10i 低于安全库存但无预测消耗时单独标识并补足至预警阈值",
       bool(below_min_replenishment)
-      and Decimal(below_min_replenishment[0]["suggested_qty"]) == 0
-      and "低于安全库存但无预测消耗" in below_min_replenishment[0]["trigger"],
+      and Decimal(below_min_replenishment[0]["suggested_qty"]) == 5
+      and "低于安全库存" in below_min_replenishment[0]["trigger"],
       f"replenishment={below_min_replenishment}")
 
 sparse_movements = [
@@ -487,7 +488,9 @@ check("11a SAVINGS 的 d(i) 统一为质心到锚点距离",
       f"d(i)={centroid_distance}, expected=500.0")
 
 missing_slot_days = []
-cursor = (now - timedelta(days=70)).date()
+# 季节相位以窗口首日为基准，固定从周一（2026-01-05）起构造 21 个工作日，
+# 避免测试随运行当天星期几漂移（周二起算会让缺失槽从 {5,6} 变成 {4,5}）。
+cursor = date(2026, 1, 5)
 while len(missing_slot_days) < 21:
     if cursor.weekday() < 5:
         missing_slot_days.append(cursor)
@@ -843,8 +846,10 @@ suggest_waves(
     skipped_out=skipped_dup,
 )
 dup_keys = [(row.get("order_no"), row.get("reason")) for row in skipped_dup]
-check("13n 波次跳过清单按订单与原因去重",
-      len(dup_keys) == len(set(dup_keys)) and len(dup_keys) >= 2,
+# P0-2 语义修正：skipped_out 只保留"最终未进入任何波次"的订单。
+# 本场景 4 单全部被分波（D-1+D-4 / D-2 / D-3），中间因当前簇容量记的 skip 已在收尾剔除。
+check("13n 波次跳过清单按订单与原因去重，且不含已入波订单",
+      len(dup_keys) == len(set(dup_keys)) and len(dup_keys) == 0,
       f"skipped={skipped_dup}")
 
 dup_checks = [
@@ -866,6 +871,33 @@ def test_algorithm_review_fixes() -> None:
     assert FAIL == 0, (
         f"算法专项 {FAIL} 项失败：\n" + "\n".join(FAILURES)
     )
+
+
+def test_seasonal_missing_slots_timezone_independent(monkeypatch) -> None:
+    """季节相位以窗口首日（naive date）为基准；固定周一起构造时缺失槽不随 CI 时区漂移。"""
+    slot_days: list[date] = []
+    cursor = date(2026, 1, 5)  # 周一
+    while len(slot_days) < 21:
+        if cursor.weekday() < 5:
+            slot_days.append(cursor)
+        cursor += timedelta(days=1)
+    movements = [
+        StockMovement(
+            id=9600 + index, sku_id=71, sku_code="TZ-PHASE",
+            movement_type="SALES_OUT", direction=2, quantity=Decimal("2"),
+            occurred_at=datetime(day.year, day.month, day.day),  # naive datetime，不依赖本地时区
+        )
+        for index, day in enumerate(slot_days)
+    ]
+    for tz in ("", "UTC", "Asia/Shanghai", "America/Los_Angeles"):
+        monkeypatch.setenv("WMS_DECISION_TIMEZONE", tz)
+        rows = forecast_demand(
+            movements, days=7,
+            params={"min_seasonal_samples": 14, "seasonal_period_days": 7},
+        )
+        assert rows and rows[0]["seasonal_missing_slots"] == [5, 6], (
+            f"WMS_DECISION_TIMEZONE={tz!r} 时季节缺失槽漂移"
+        )
 
 
 if __name__ == "__main__":

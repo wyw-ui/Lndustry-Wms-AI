@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import json
@@ -6,7 +5,7 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import yaml
 
@@ -17,7 +16,6 @@ API_CONTRACT_PATH = BASE_DIR / "config" / "api-contract.json"
 
 @lru_cache(maxsize=1)
 def load_api_contract() -> dict[str, Any]:
-    ""
     return json.loads(API_CONTRACT_PATH.read_text(encoding="utf-8"))
 
 
@@ -32,7 +30,6 @@ def _contract_endpoint(ref: str) -> dict[str, Any]:
 
 
 def resolve_contract_refs(value: Any) -> Any:
-    ""
     if isinstance(value, list):
         return [resolve_contract_refs(item) for item in value]
     if not isinstance(value, dict):
@@ -47,7 +44,7 @@ def resolve_contract_refs(value: Any) -> Any:
         "http_method": str(endpoint.get("method") or "POST"),
         "auth": str(endpoint.get("auth") or "none"),
         "risk": str(endpoint.get("risk") or "read"),
-        
+        "required_role": str(endpoint.get("requiredRole") or ""),
         "url": str(endpoint.get("path") or ""),
     }
     for key, item in value.items():
@@ -120,21 +117,43 @@ class ExecutionConfig:
         return cls(mode=mode, raw=data)
 
     def validate_startup(self) -> None:
-        """真实 API 模式启动前校验令牌，避免运行时静默跳过所有写库请求。
+        """api 模式启动校验：必须配置服务账号令牌，避免运行时静默跳过写库。
 
-        仅 api 模式需要令牌；dry_run / audit_only / sql 不受影响。
+        现场单账号口径（经客户确认）：WMS_API_TOKEN 是唯一权限主体，审批人姓名
+        只作操作留痕。dry_run / audit_only / sql 不受影响。
         """
         if self.mode != "api":
             return
         api = self.raw.get("api") or {}
         if not bool(api.get("require_token", False)):
-            return
+            raise StartupConfigError(
+                "启动校验失败：api 模式要求 api.require_token=true。"
+            )
         if not (os.environ.get("WMS_API_TOKEN") or "").strip():
             raise StartupConfigError(
                 "启动校验失败：api 模式要求 api.require_token=true，"
                 "但环境变量 WMS_API_TOKEN 为空。"
                 "请配置令牌后重启，或改用 audit_only/dry_run 模式。"
             )
+        # 第 49 轮 fail-closed：未配置 postcheck 读回端点的写映射禁止 api 模式启动，
+        # 不允许「写请求返回 200」被当成业务结果已验证（postcheck=unverified 仍算成功）。
+        if bool(api.get("execution_requires_postcheck", True)):
+            global_pc = api.get("postcheck") or {}
+            has_global = isinstance(global_pc, Mapping) and bool(
+                global_pc.get("path") or global_pc.get("contract_ref")
+            )
+            missing: list[str] = []
+            for stype, spec in (api.get("endpoints") or {}).items():
+                if stype == "default" or not isinstance(spec, Mapping):
+                    continue
+                pc = spec.get("postcheck") or global_pc
+                if not (isinstance(pc, Mapping) and (pc.get("path") or pc.get("contract_ref"))):
+                    missing.append(stype)
+            if missing:
+                raise StartupConfigError(
+                    "启动校验失败：api 模式要求每个写映射配置 postcheck 读回端点，"
+                    f"缺失：{sorted(missing)}；未配置 postcheck 禁止宣称执行成功（fail-closed）"
+                )
 
     @property
     def audit_only_message(self) -> str:
@@ -152,11 +171,15 @@ class ExecutionConfig:
         return str(value)
 
     def api_endpoint_config(self, suggestion_type: str) -> dict[str, Any]:
-        ""
         api = self.raw.get("api") or {}
         endpoints = api.get("endpoints") or {}
-        value = endpoints.get(suggestion_type) or endpoints.get("default") or "/"
+        default = endpoints.get("default") or {}
+        default_cfg = dict(default) if isinstance(default, dict) else {}
+        value = endpoints.get(suggestion_type) or default or "/"
         config = dict(value) if isinstance(value, dict) else {"path": str(value)}
+        # 具体映射未覆写的口径（如 precheck）继承 default，保证全部 12 个映射都有只读前置校验。
+        for key, item in default_cfg.items():
+            config.setdefault(key, item)
         policies = api.get("endpoint_policies") or {}
         policy = policies.get(suggestion_type) if isinstance(policies, dict) else None
         if isinstance(policy, dict):
@@ -174,7 +197,6 @@ class ExecutionConfig:
         return float((self.raw.get("api") or {}).get("timeout_seconds") or 3)
 
     def api_precheck(self, suggestion_type: str) -> dict[str, Any]:
-        ""
         endpoint = self.api_endpoint_config(suggestion_type)
         precheck = endpoint.get("precheck")
         if not isinstance(precheck, dict):
@@ -182,7 +204,6 @@ class ExecutionConfig:
         return dict(precheck)
 
     def api_snapshot_config(self, suggestion_type: str) -> dict[str, Any]:
-        ""
         endpoint = self.api_endpoint_config(suggestion_type)
         tables = endpoint.get("snapshot_tables") or []
         where = endpoint.get("snapshot_where") or {}
@@ -215,7 +236,6 @@ class ExecutionConfig:
 
     @property
     def snapshot_enabled(self) -> bool:
-        ""
         return self.mode in {"api", "sql"}
 
 

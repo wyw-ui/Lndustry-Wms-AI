@@ -119,7 +119,7 @@ const notificationThrottle = throttle(
 		ElNotification({
 			title: '提示',
 			message: `${state.lastUserState.online ? `【${state.lastUserState.realName}】上线了` : `【${state.lastUserState.realName}】离开了`}`,
-			type: `${state.lastUserState.online ? 'info' : 'error'}`,
+			type: (state.lastUserState.online ? 'info' : 'error') as 'info' | 'error',
 			position: 'bottom-right',
 		});
 	},

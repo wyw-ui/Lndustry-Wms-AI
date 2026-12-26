@@ -13,7 +13,7 @@ class TaskNode extends RectNode {
     }
 }
 class TaskNodeModel extends RectNodeModel {
-    constructor(data, graphModel) {
+    constructor(data: any, graphModel: any) {
         super(data, graphModel);
         this.radius = 20;
     }

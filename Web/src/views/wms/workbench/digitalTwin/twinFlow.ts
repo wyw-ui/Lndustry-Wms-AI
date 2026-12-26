@@ -12,7 +12,9 @@ import { PALLET_TOP } from './twinRacks';
 import {
 	AGV,
 	CARTON_FEED_DOCK,
+	CARTON_FEED_SPAWN_S,
 	CARTON_SUPPLY,
+	GANTRY,
 	INBOUND_LAND_X,
 	INBOUND_SUPPLY,
 	INBOUND_Z,
@@ -134,6 +136,18 @@ interface AgvState {
 	cartonRunner: boolean;
 }
 
+/** 拆托桁架取箱周期：接驳位整托 → 端罩口落料位 */
+interface GantryCycle {
+	t: number;
+	padUnit: LoadUnit;
+	cartonIdx: number;
+	slotX: number;
+	slotRelZ: number;
+	dip: number;
+	picked: boolean;
+	released: boolean;
+}
+
 const SLOT_OFFSETS: Array<[number, number]> = [
 	[-0.39, -0.32],
 	[0.39, -0.32],
@@ -141,26 +155,42 @@ const SLOT_OFFSETS: Array<[number, number]> = [
 	[0.39, 0.32],
 ];
 const PLACE_BASE_Y = LINE_TOP + PALLET_TOP + 0.25; // 码垛首层纸箱中心高度（托盘面 + 半箱高）
-const CARTON_PICK_Y = ROBOT.beltTop + 0.24;
+const CARTON_PICK_Y = ROBOT.beltTop + 0.25;
 const PICK_ABOVE_Y = CARTON_PICK_Y + 0.42;
 const LINE_SPEED_IN = 1.05;
 const LINE_SPEED_OUT = 1.15;
 const ITEM_GAP = 1.95;
 const BELT_SPEED = 0.62;
 const FEED_SPACING = 1.45;
-const BELT_LEN = ROBOT.beltX0 - ROBOT.beltX1;
 const PICK_S = ROBOT.beltX0 - ROBOT.pickX;
-const AGV_DWELL = 0.95; // AGV 停靠装/卸货耗时
+const AGV_DWELL = 1.25; // AGV 停靠装/卸货耗时（抬升 → 平移 → 落位三段）
 const AGV_DECK_Y = 0.62; // AGV 载货台托盘底面高度
 const AGV_GAP = 2.9; // 环线车距保护（米，前后车中心间距）
 const INBOUND_SUPPLY_INTERVAL = 85; // 来料位整托补给间隔（秒）：入库配送车间隔趟执行入库送货
-const CARTON_SPAWN_S = -0.25; // 纸箱供料线循环重生点（藏在上料端罩下）
-const CARTON_SUPPLY_INTERVAL = 79.2; // 纸箱来料位整托补给间隔（秒）：与接驳位拆托节拍（8×9.4s）匹配，纸箱车在来料位停靠等料
-const CARTON_UNPACK_INTERVAL = 9.4; // 纸箱上料接驳位拆托节拍（秒/箱，一托 8 箱 ≈ 75s，与 AGV 专线配送节拍匹配）
+const CARTON_SPAWN_S = CARTON_FEED_SPAWN_S; // 纸箱供料线投放点（拆托桁架落料位，皮带东端）
+const CARTON_SUPPLY_INTERVAL = 79.2; // 纸箱来料位整托补给间隔（秒）：与接驳位拆托节拍匹配，纸箱车在来料位停靠等料
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 const mod1 = (u: number): number => ((u % 1) + 1) % 1;
+
+/** 三段式搬运姿态：垂直抬升 → 水平平移（带旋转归正）→ 垂直落位，不再斜向穿过设备 */
+function transferPose(
+	wIn: number,
+	from: { x: number; y: number; z: number },
+	to: { x: number; y: number; z: number }
+): { x: number; y: number; z: number; move: number } {
+	const w = Math.min(1, Math.max(0, wIn));
+	const liftY = Math.max(from.y, to.y) + 0.12;
+	const lift = smooth(Math.min(1, w / 0.18));
+	const move = smooth(Math.min(1, Math.max(0, (w - 0.18) / 0.64)));
+	const lower = smooth(Math.min(1, Math.max(0, (w - 0.82) / 0.18)));
+	let y: number;
+	if (w < 0.18) y = lerp(from.y, liftY, lift);
+	else if (w < 0.82) y = liftY;
+	else y = lerp(liftY, to.y, lower);
+	return { x: lerp(from.x, to.x, move), y, z: lerp(from.z, to.z, move), move };
+}
 
 export class TwinFlow {
 	private readonly ctx: FlowContext;
@@ -170,11 +200,13 @@ export class TwinFlow {
 	private robotStep: ToolStep | null = null;
 	private robotT = -1;
 	private robotStarted = false;
-	private robotFrom = { x: ROBOT.pickX, y: PICK_ABOVE_Y, z: ROBOT.beltZ };
-	private robotCur = { x: ROBOT.pickX, y: PICK_ABOVE_Y, z: ROBOT.beltZ };
+	private robotFrom: { x: number; y: number; z: number } = { x: ROBOT.pickX, y: PICK_ABOVE_Y, z: ROBOT.beltZ };
+	private robotCur: { x: number; y: number; z: number } = { x: ROBOT.pickX, y: PICK_ABOVE_Y, z: ROBOT.beltZ };
 	private robotHold = false;
 
 	private feed: FeedItem[] = [];
+	private feedPending: THREE.Mesh[] = []; // 机械手已取走、等待拆托桁架补投到皮带起点的纸箱网格
+	private gantryCycle: GantryCycle | null = null;
 	private inbound: InboundItem[] = [];
 	private outbound: OutboundItem[] = [];
 	private stationUnit: LoadUnit | null = null;
@@ -190,7 +222,6 @@ export class TwinFlow {
 	private cartonPickTimer = 0;
 	private cartonPadUnit: LoadUnit | null = null; // 纸箱上料接驳位上的整托（拆托上料中）
 	private cartonPadCount = 0;
-	private cartonPadTimer = 0;
 
 	private stackerPose: StackerPose = { x: 0, deckY: 1.15, forkExt: 0, carry: false };
 	private stackerJob: StackerJob | null = null;
@@ -207,13 +238,22 @@ export class TwinFlow {
 		this.ctx = ctx;
 		this.equip = ctx.equip;
 		// 入库空库位候选（仅深度 1、真实空库位；用于仿真托盘演示入库，不改动真实库位外观）
-		const empty = ctx.cells.filter(
-			(c) => !c.hasPallet && (c.depthNo ?? 1) === 1 && /^\d+-\d+-\d+-\d+$/.test(c.code) && ctx.cellPositions.has(c.code)
-		);
-		const fallback = empty.length ? empty : ctx.cells.filter((c) => !c.hasPallet && ctx.cellPositions.has(c.code));
-		fallback.sort((a, b) => (b.layerNo ?? 1) * 100 + (b.colNo ?? 1) * 10 - ((a.layerNo ?? 1) * 100 + (a.colNo ?? 1) * 10));
-		this.storeTargets = fallback.slice(0, 4).map((c) => c.code);
+		this.storeTargets = this.computeStoreTargets(ctx.cells);
 		this.reset();
+	}
+
+	private computeStoreTargets(cells: Board3DCell[]): string[] {
+		const empty = cells.filter(
+			(c) => !c.hasPallet && (c.depthNo ?? 1) === 1 && /^\d+-\d+-\d+-\d+$/.test(c.code) && this.ctx.cellPositions.has(c.code)
+		);
+		const fallback = empty.length ? empty : cells.filter((c) => !c.hasPallet && this.ctx.cellPositions.has(c.code));
+		fallback.sort((a, b) => (b.layerNo ?? 1) * 100 + (b.colNo ?? 1) * 10 - ((a.layerNo ?? 1) * 100 + (a.colNo ?? 1) * 10));
+		return fallback.slice(0, 4).map((c) => c.code);
+	}
+
+	/** 快照增量刷新占用层后同步入库候选库位（不重置正在进行的联动节拍） */
+	setCells(cells: Board3DCell[]): void {
+		this.storeTargets = this.computeStoreTargets(cells);
 	}
 
 	private stackerRig(): StackerRig | null {
@@ -244,10 +284,12 @@ export class TwinFlow {
 		this.cartonPickTimer = 0;
 		this.cartonPadUnit = null;
 		this.cartonPadCount = 0;
-		this.cartonPadTimer = 0;
 		this.placed = 0;
 		this.time = 0;
 		this.running = { inbound: true, outbound: true, carton: true };
+		this.feedPending = [];
+		this.gantryCycle = null;
+		this.equip.depalletizer.setPose(this.equip.depalletizer.restX, 0, null);
 
 		// 码垛工位：一只空托盘等待机械手码垛
 		const stUnit = this.equip.acquireUnit();
@@ -255,15 +297,7 @@ export class TwinFlow {
 		stUnit.group.position.set(ROBOT.stationX, LINE_TOP, ROBOT.stationZ);
 		this.stationUnit = stUnit;
 
-		// 入库线：站台前方一托已检托盘在途 + 一托待检托盘在检验台前
-		const seedIn = (x: number, inspected: boolean): void => {
-			const unit = this.equip.acquireUnit();
-			unit.group.position.set(x, LINE_TOP, INBOUND_Z);
-			this.inbound.push({ unit, x, inspected, dwell: 0 });
-		};
-		seedIn(-11.2, true);
-		seedIn(-21.4, false);
-
+		// 入库线起始为空线：所有整托都由码垛满托放行或 AGV 入库配送真实驶入，检验台只在托盘停检时占用
 		// 入库来料位：一只满载整托等待 AGV 配送上线
 		const pickUnit = this.equip.acquireUnit();
 		pickUnit.group.position.set(INBOUND_SUPPLY.x, 0.03, INBOUND_SUPPLY.z);
@@ -275,16 +309,23 @@ export class TwinFlow {
 		cartonPick.group.position.set(CARTON_SUPPLY.x, 0.03, CARTON_SUPPLY.z);
 		this.cartonPickUnit = cartonPick;
 
+		// 纸箱上料接驳位：一只满载整托等待拆托桁架逐箱送上供料皮带
+		const cartonPad = this.equip.acquireUnit();
+		for (const c of cartonPad.cartons) c.visible = true;
+		cartonPad.group.position.set(CARTON_FEED_DOCK.x, 0.03, CARTON_FEED_DOCK.z);
+		this.cartonPadUnit = cartonPad;
+		this.cartonPadCount = cartonPad.cartons.length;
+
 		// 出库线：一托出库托盘驶向 AGV 装卸位
 		const seedOut = this.equip.acquireUnit();
 		seedOut.group.position.set(-19.5, LINE_TOP, OUTBOUND_Z);
 		this.outbound.push({ unit: seedOut, x: -19.5 });
 
-		// 纸箱皮带线：排队的纸箱
+		// 纸箱皮带线：排队的纸箱（满列在途，之后由拆托桁架逐箱补投）
 		this.feed = this.equip.feedCartons.map((mesh, i) => {
 			const s = PICK_S - i * FEED_SPACING;
 			mesh.position.set(ROBOT.beltX0 - s, CARTON_PICK_Y, ROBOT.beltZ);
-			mesh.visible = s > -0.05;
+			mesh.visible = true;
 			return { mesh, s };
 		});
 
@@ -385,6 +426,7 @@ export class TwinFlow {
 		this.updateInbound(dt);
 		this.updateOutbound(dt);
 		this.updateInspectionVisual(dt);
+		this.updateGantry(dt);
 		this.updateStacker(dt);
 		this.updateTrigger();
 		this.updateAgvs(dt);
@@ -399,7 +441,6 @@ export class TwinFlow {
 			const limit = ahead ? ahead.s - FEED_SPACING : PICK_S;
 			if (f.s < limit) f.s = Math.min(limit, f.s + move);
 			f.mesh.position.set(ROBOT.beltX0 - f.s, CARTON_PICK_Y, ROBOT.beltZ);
-			f.mesh.visible = f.s > -0.05 && f.s < BELT_LEN + 0.05;
 		}
 	}
 
@@ -412,8 +453,8 @@ export class TwinFlow {
 		if (f && f.s >= PICK_S - 0.15) {
 			this.feed.shift();
 			f.mesh.visible = false;
-			f.s = CARTON_SPAWN_S;
-			this.feed.push(f);
+			// 机械手取走的纸箱进入待补队列，由拆托桁架落料时重新投放到皮带起点（纸箱总数守恒，不再凭空重生）
+			this.feedPending.push(f.mesh);
 		}
 		this.equip.robot.setCarried(true);
 	}
@@ -508,7 +549,7 @@ export class TwinFlow {
 			fromY: 0.86,
 			fromZ: ROBOT.palmZ,
 			ctrlX: (ROBOT.palmX + ROBOT.stationX) / 2,
-			ctrlY: 2.0,
+			ctrlY: 1.5,
 			toX: ROBOT.stationX,
 			toY: LINE_TOP,
 			toZ: ROBOT.stationZ,
@@ -583,7 +624,7 @@ export class TwinFlow {
 	private updateOutbound(dt: number): void {
 		let prev: OutboundItem | null = null;
 		for (const it of this.outbound) {
-			const minX = prev ? prev.x + ITEM_GAP : OUTBOUND_LINE.x0;
+			const minX = prev ? prev.x + ITEM_GAP : OUTBOUND_LINE.x0 + 0.9;
 			if (it.x > minX && this.running.outbound) it.x = Math.max(minX, it.x - LINE_SPEED_OUT * dt);
 			it.unit.group.position.set(it.x, LINE_TOP, OUTBOUND_Z);
 			prev = it;
@@ -606,6 +647,89 @@ export class TwinFlow {
 			lampMat.color.setHex(0x4a2f05);
 			lampMat.emissiveIntensity = 0.9 + 0.25 * Math.sin(this.time * 2.2);
 		}
+	}
+
+	// ===== 纸箱拆托桁架：接驳位整托 → 逐箱取放 → 端罩口落料到供料皮带起点 =====
+	private updateGantry(dt: number): void {
+		const g = this.equip.depalletizer;
+		const D = GANTRY.duration;
+		if (!this.gantryCycle) {
+			// 只有机械手取走一只纸箱（腾出待补网格）后才启动下一周期，保证皮带不凭空多箱；接驳位正在换托时也不取箱
+			const dockBusy = this.agvStates.some((a) => a.mode === 'unloadingCarton');
+			if (!this.cartonPadUnit || this.cartonPadCount <= 0 || !this.running.carton || !this.feedPending.length || dockBusy) {
+				g.setPose(g.restX, 0, null);
+				return;
+			}
+			const idx = this.cartonPadCount - 1;
+			const [ox, oz] = SLOT_OFFSETS[idx % 4];
+			this.gantryCycle = {
+				t: 0,
+				padUnit: this.cartonPadUnit,
+				cartonIdx: idx,
+				slotX: CARTON_FEED_DOCK.x + ox,
+				slotRelZ: GANTRY.padRelZ + oz,
+				dip: idx >= 4 ? GANTRY.upperDip : GANTRY.lowerDip,
+				picked: false,
+				released: false,
+			};
+		}
+		const cy = this.gantryCycle;
+		cy.t += dt;
+		const w = Math.min(1, cy.t / D);
+		const pickNow = (): void => {
+			if (cy.picked) return;
+			cy.picked = true;
+			this.cartonPadCount = Math.max(0, this.cartonPadCount - 1);
+			const c = cy.padUnit.cartons[cy.cartonIdx];
+			if (c) c.visible = false;
+		};
+		let x: number;
+		let lift: number;
+		let relZ: number | null = null;
+		if (w < 0.18) {
+			x = lerp(g.restX, cy.slotX, smooth(w / 0.18));
+			lift = 0;
+		} else if (w < 0.32) {
+			x = cy.slotX;
+			lift = lerp(0, cy.dip, smooth((w - 0.18) / 0.14));
+		} else if (w < 0.46) {
+			pickNow();
+			x = cy.slotX;
+			lift = lerp(cy.dip, GANTRY.carryLift, smooth((w - 0.32) / 0.14));
+			relZ = cy.slotRelZ;
+		} else if (w < 0.76) {
+			pickNow();
+			const e = smooth((w - 0.46) / 0.3);
+			x = lerp(cy.slotX, g.dropX, e);
+			lift = GANTRY.carryLift;
+			relZ = lerp(cy.slotRelZ, GANTRY.beltRelZ, e);
+		} else if (w < 0.84) {
+			x = g.dropX;
+			lift = lerp(GANTRY.carryLift, GANTRY.dropLift, smooth((w - 0.76) / 0.08));
+			relZ = GANTRY.beltRelZ;
+		} else if (w < 1) {
+			if (!cy.released) {
+				cy.released = true;
+				const mesh = this.feedPending.pop();
+				if (mesh) {
+					const rear = this.feed[this.feed.length - 1];
+					const sMax = rear ? rear.s - FEED_SPACING : PICK_S;
+					const s = Math.min(CARTON_SPAWN_S, sMax);
+					mesh.position.set(ROBOT.beltX0 - s, CARTON_PICK_Y, ROBOT.beltZ);
+					mesh.visible = true;
+					this.feed.push({ mesh, s });
+				}
+			}
+			const e = smooth((w - 0.84) / 0.16);
+			x = lerp(g.dropX, g.restX, e);
+			lift = lerp(GANTRY.dropLift, 0, e);
+			relZ = null;
+		} else {
+			g.setPose(g.restX, 0, null);
+			this.gantryCycle = null;
+			return;
+		}
+		g.setPose(x, lift, relZ);
 	}
 
 	// ===== 堆垛机：取货 / 送货 =====
@@ -802,9 +926,9 @@ export class TwinFlow {
 		return !!this.pickupUnit && this.inboundHeadClear();
 	}
 
-	/** 纸箱上料接驳位已空或只剩最后两箱时才允许新整托上位（旧空托回收） */
+	/** 纸箱上料接驳位余量 ≤2 箱且桁架不在取箱途中时才允许新整托上位（旧空托回收） */
 	private cartonDropFree(): boolean {
-		return !this.cartonPadUnit || this.cartonPadCount <= 2;
+		return !this.cartonPadUnit || (this.cartonPadCount <= 2 && !this.gantryCycle);
 	}
 
 	private updateAgvs(dt: number): void {
@@ -832,16 +956,7 @@ export class TwinFlow {
 				this.cartonPickUnit = unit;
 			}
 		}
-		// 纸箱上料接驳位：拆托上料，托盘上的纸箱按节拍逐只转入供料线端罩
-		if (this.cartonPadUnit && this.cartonPadCount > 0 && this.running.carton) {
-			this.cartonPadTimer -= dt;
-			while (this.cartonPadTimer <= 0 && this.cartonPadCount > 0) {
-				this.cartonPadTimer += CARTON_UNPACK_INTERVAL;
-				this.cartonPadCount--;
-				const c = this.cartonPadUnit.cartons[this.cartonPadCount];
-				if (c) c.visible = false;
-			}
-		}
+		// 纸箱上料接驳位的拆托上料由拆托桁架按节拍逐箱完成（见 updateGantry）
 		for (let i = 0; i < this.agvStates.length; i++) {
 			const st = this.agvStates[i];
 			const rig = this.ctx.agvs.get(this.ctx.agvOrder[i]);
@@ -856,44 +971,36 @@ export class TwinFlow {
 				st.mode === 'loadingCarton' ||
 				st.mode === 'unloadingCarton'
 			) {
-				// 停靠装卸：货载在 AGV 载货台 ↔ 出库线末端 / 暂存接驳位 / 入库来料位 / 入库线西端头 / 纸箱接驳位之间过渡
+				// 停靠装卸：货载在 AGV 载货台 ↔ 出库线末端 / 暂存接驳位 / 入库来料位 / 入库线西端头 / 纸箱接驳位之间三段式过渡（抬升→平移→落位）
 				st.timer -= dt;
 				const s = lp.sample(st.u);
 				const w = smooth(Math.min(1, Math.max(0, 1 - st.timer / AGV_DWELL)));
 				rig.setPose(s.x, s.z, s.yaw, false);
 				const unit = st.carryUnit;
 				if (unit) {
+					const deck = { x: s.x, y: AGV_DECK_Y, z: s.z };
 					if (st.mode === 'unloading') {
 						const pad = loop.padPoints[st.bay % loop.padPoints.length];
-						unit.group.position.set(lerp(s.x, pad.x, w), lerp(AGV_DECK_Y, 0.03, w), lerp(s.z, STAGING.padZ, w));
-						unit.group.rotation.y = s.yaw * (1 - w);
+						const p = transferPose(w, deck, { x: pad.x, y: 0.03, z: STAGING.padZ });
+						unit.group.position.set(p.x, p.y, p.z);
+						unit.group.rotation.y = s.yaw * (1 - p.move);
 					} else if (st.mode === 'unloadingCarton') {
-						unit.group.position.set(
-							lerp(s.x, CARTON_FEED_DOCK.x, w),
-							lerp(AGV_DECK_Y, 0.03, w),
-							lerp(s.z, CARTON_FEED_DOCK.z, w)
-						);
-						unit.group.rotation.y = s.yaw * (1 - w);
+						const p = transferPose(w, deck, { x: CARTON_FEED_DOCK.x, y: 0.03, z: CARTON_FEED_DOCK.z });
+						unit.group.position.set(p.x, p.y, p.z);
+						unit.group.rotation.y = s.yaw * (1 - p.move);
 					} else if (st.mode === 'loading') {
-						unit.group.position.set(lerp(OUTBOUND_LINE.x0, s.x, w), lerp(LINE_TOP, AGV_DECK_Y, w), lerp(OUTBOUND_Z, s.z, w));
-						unit.group.rotation.y = s.yaw * w;
+						const p = transferPose(w, { x: OUTBOUND_LINE.x0 + 0.9, y: LINE_TOP, z: OUTBOUND_Z }, deck);
+						unit.group.position.set(p.x, p.y, p.z);
+						unit.group.rotation.y = s.yaw * p.move;
 					} else if (st.mode === 'unloadingIn') {
-						// 先升过滚筒面，再平移旋正落线
-						const liftEnd = LINE_TOP + 0.08;
-						const lift = smooth(Math.min(1, w / 0.35));
-						const slide = smooth(Math.min(1, Math.max(0, (w - 0.35) / 0.65)));
-						const y = w < 0.35 ? lerp(AGV_DECK_Y, liftEnd, lift) : lerp(liftEnd, LINE_TOP, slide * slide);
-						unit.group.position.set(lerp(s.x, INBOUND_LAND_X, slide), y, lerp(s.z, INBOUND_Z, slide));
-						unit.group.rotation.y = s.yaw * (1 - slide);
+						const p = transferPose(w, deck, { x: INBOUND_LAND_X, y: LINE_TOP, z: INBOUND_Z });
+						unit.group.position.set(p.x, p.y, p.z);
+						unit.group.rotation.y = s.yaw * (1 - p.move);
 					} else {
-						// 来料位先抬升越过 AGV 载货台，再平移旋正上车（入库来料位 / 纸箱来料位）
 						const src = st.mode === 'loadingIn' ? INBOUND_SUPPLY : CARTON_SUPPLY;
-						const liftEnd = AGV_DECK_Y + 0.1;
-						const lift = smooth(Math.min(1, w / 0.35));
-						const slide = smooth(Math.min(1, Math.max(0, (w - 0.35) / 0.65)));
-						const y = w < 0.35 ? lerp(0.03, liftEnd, lift) : lerp(liftEnd, AGV_DECK_Y, slide * slide);
-						unit.group.position.set(lerp(src.x, s.x, slide), y, lerp(src.z, s.z, slide));
-						unit.group.rotation.y = s.yaw * slide;
+						const p = transferPose(w, { x: src.x, y: 0.03, z: src.z }, deck);
+						unit.group.position.set(p.x, p.y, p.z);
+						unit.group.rotation.y = s.yaw * p.move;
 					}
 				}
 				if (st.timer <= 0) this.finishAgvStop(st);
@@ -907,16 +1014,12 @@ export class TwinFlow {
 			// 入库配送车：空载且来料位有货、入库线西端头有空位时改去来料位取整托
 			if (st.mode === 'gotoDock' && !st.loaded && st.inboundRunner && this.canRunInbound()) st.mode = 'gotoInPick';
 			let targetU = loop.uDock;
-			let wantStop = false;
+			let wantStop: boolean;
 			if (st.cartonRunner) {
-				// 纸箱配送专线：来料位 ↔ 纸箱上料接驳位。来料位固定停靠等整托（没来料就原地等），接驳位空出后卸托
-				if (st.mode === 'gotoCartonPick') {
-					targetU = cartonLoop.uCartonPick;
-					wantStop = true;
-				} else {
-					targetU = cartonLoop.uCartonDrop;
-					wantStop = this.cartonDropFree();
-				}
+				// 纸箱配送专线：来料位 ↔ 纸箱上料接驳位。两处都固定停靠等条件（没来料/接驳位未空出就原地等，不再绕圈）
+				if (st.mode === 'gotoCartonPick') targetU = cartonLoop.uCartonPick;
+				else targetU = cartonLoop.uCartonDrop;
+				wantStop = true;
 			} else if (st.mode === 'gotoPad') {
 				targetU = loop.padUs[st.bay % loop.padUs.length];
 				wantStop = true;
@@ -927,11 +1030,11 @@ export class TwinFlow {
 				targetU = loop.uInDock;
 				wantStop = true;
 			} else {
-				const outReady = this.outbound.length > 0 && this.outbound[0].x <= OUTBOUND_LINE.x0 + 0.02;
+				const outReady = this.outbound.length > 0 && this.outbound[0].x <= OUTBOUND_LINE.x0 + 0.92;
 				wantStop = !st.loaded && outReady;
 			}
 			const dist = lp.forward(st.u, targetU);
-			let v = AGV.speed;
+			let v: number = AGV.speed;
 			if (wantStop && dist < 3.0) v = Math.max(0.25, 0.25 + dist * 0.95);
 			let advance = v * dt; // 米
 			// 车距保护：同一条路线（主环线 / 纸箱专线）上跟紧前方最近车辆，留出安全间距，避免重叠
@@ -947,9 +1050,33 @@ export class TwinFlow {
 			const step = advance / lp.length; // u 占比
 			if (wantStop && advance >= dist) {
 				st.u = targetU;
-				st.timer = AGV_DWELL;
 				const sv = lp.sample(st.u);
-				if (st.mode === 'gotoPad') {
+				let beginStop = true;
+				if (st.cartonRunner) {
+					if (st.mode === 'gotoCartonPick') {
+						const unit = this.cartonPickUnit;
+						if (unit) {
+							this.cartonPickUnit = null;
+							this.cartonPickTimer = CARTON_SUPPLY_INTERVAL;
+							st.mode = 'loadingCarton';
+							st.carryUnit = unit;
+							unit.group.position.set(CARTON_SUPPLY.x, 0.03, CARTON_SUPPLY.z);
+							unit.group.rotation.y = 0;
+							unit.group.visible = true;
+						} else {
+							beginStop = false;
+						}
+					} else if (this.cartonDropFree()) {
+						st.mode = 'unloadingCarton';
+						if (st.carryUnit) {
+							st.carryUnit.group.position.set(sv.x, AGV_DECK_Y, sv.z);
+							st.carryUnit.group.rotation.y = sv.yaw;
+							st.carryUnit.group.visible = true;
+						}
+					} else {
+						beginStop = false;
+					}
+				} else if (st.mode === 'gotoPad') {
 					st.mode = 'unloading';
 					if (st.carryUnit) {
 						st.carryUnit.group.position.set(sv.x, AGV_DECK_Y, sv.z);
@@ -976,34 +1103,17 @@ export class TwinFlow {
 					} else {
 						st.mode = 'gotoDock';
 					}
-				} else if (st.mode === 'gotoCartonDrop') {
-					st.mode = 'unloadingCarton';
-					if (st.carryUnit) {
-						st.carryUnit.group.position.set(sv.x, AGV_DECK_Y, sv.z);
-						st.carryUnit.group.rotation.y = sv.yaw;
-						st.carryUnit.group.visible = true;
-					}
-				} else if (st.mode === 'gotoCartonPick') {
-					const unit = this.cartonPickUnit;
-					if (unit) {
-						this.cartonPickUnit = null;
-						this.cartonPickTimer = CARTON_SUPPLY_INTERVAL;
-						st.mode = 'loadingCarton';
-						st.carryUnit = unit;
-						unit.group.position.set(CARTON_SUPPLY.x, 0.03, CARTON_SUPPLY.z);
-						unit.group.rotation.y = 0;
-						unit.group.visible = true;
-					}
 				} else {
 					st.mode = 'loading';
 					const item = this.outbound.shift();
 					if (item) {
 						st.carryUnit = item.unit;
-						item.unit.group.position.set(item.x, LINE_TOP, OUTBOUND_Z);
+						item.unit.group.position.set(OUTBOUND_LINE.x0 + 0.9, LINE_TOP, OUTBOUND_Z);
 						item.unit.group.rotation.y = 0;
 						item.unit.group.visible = true;
 					}
 				}
+				if (beginStop) st.timer = AGV_DWELL;
 			} else {
 				st.u = mod1(st.u + step);
 			}
@@ -1071,11 +1181,10 @@ export class TwinFlow {
 				for (const c of unit.cartons) c.visible = true;
 				this.cartonPadUnit = unit;
 				this.cartonPadCount = unit.cartons.length;
-				this.cartonPadTimer = CARTON_UNPACK_INTERVAL;
 			}
 			st.mode = 'gotoCartonPick';
 		} else {
-			st.mode = 'gotoDock';
+			st.mode = st.cartonRunner ? 'gotoCartonPick' : 'gotoDock';
 		}
 	}
 }

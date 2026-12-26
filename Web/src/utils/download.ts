@@ -1,6 +1,6 @@
 import { AxiosResponseHeaders, RawAxiosResponseHeaders } from 'axios';
 import { dataURLtoBlob, urlToBase64 } from './base64Conver';
-import * as url from "node:url";
+import * as _url from "node:url";
 
 /**
  * Download online pictures

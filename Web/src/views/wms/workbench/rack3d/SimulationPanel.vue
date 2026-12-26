@@ -20,8 +20,19 @@
 
 						<label class="sim-panel__label">波次策略</label>
 						<select v-model="cfg.wave_strategy" class="sim-panel__select">
-							<option v-for="s in waveStrategies" :key="s" :value="s">{{ s }}</option>
+							<option v-for="s in waveStrategies" :key="s" :value="s">{{ strategyLabel(s) }}</option>
 						</select>
+						<label class="sim-panel__label sim-panel__label--muted">
+							<input type="checkbox" v-model="showExperimentalStrategies" /> 显示高级实验策略
+						</label>
+						<div v-if="showExperimentalStrategies" class="sim-panel__hint">
+							已开启实验策略：SAVINGS 已自动降级为「实验/仅诊断」（与 SEED 同等待遇，不参与默认推荐）。
+							连续 ≥2 批劣于 AUTO 超过 10% 触发降级：150 单 +18.1% / 300 单 +14.4% / 500 单 +6.0%；
+							其仅优化物理距离、牺牲 SKU/品类聚合。是否仅适用于「节约步行优先、允许拆单/延迟」场景须业务签字，不得由算法默认替客户做价值判断。
+						</div>
+						<div class="sim-panel__hint">
+							合成数据只证明框架弹性，不是客户精度承诺；站台/出入库口零排队、AGV 台数不敏感须现场采集队列与节拍后再标定。
+						</div>
 
 						<label class="sim-panel__label">路径策略</label>
 						<select v-model="cfg.routing_strategy" class="sim-panel__select">
@@ -153,7 +164,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { ref, watch, computed } from 'vue';
 import { ElMessage } from 'element-plus';
 import aiApi from '/@/api/wms/ai';
 
@@ -163,7 +174,22 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ (e: 'update:visible', value: boolean): void }>();
 
-const waveStrategies = ref<string[]>(['AUTO', 'SKU', 'CATEGORY', 'PRIORITY', 'SAVINGS', 'SEED']);
+// P0-3：SAVINGS 已被合成数据证伪（劣于 AUTO 6%-18%），从生产下拉移除，
+// 仅保留诊断/实验用途；默认折叠，勾选「高级实验策略」后才可选，且必须二次确认。
+const showExperimentalStrategies = ref(false);
+const savedStrategies = ['AUTO', 'SKU', 'CATEGORY', 'PRIORITY'];
+const remoteWaveStrategies = ref<string[]>([]);
+const waveStrategies = computed<string[]>(() => {
+	const base = remoteWaveStrategies.value.length
+		? remoteWaveStrategies.value.filter((s) => s !== 'SAVINGS' && s !== 'SEED')
+		: savedStrategies;
+	return showExperimentalStrategies.value ? [...base, 'SAVINGS'] : [...base];
+});
+function strategyLabel(s: string): string {
+	if (s === 'SAVINGS') return 'SAVINGS（实验/仅诊断）';
+	if (s === 'SEED') return 'SEED（已废弃）';
+	return s;
+}
 const routingStrategies = ref<string[]>(['NEAREST', 'S_SHAPE', 'RETURN']);
 const cfg = ref({
 	wave_strategy: 'AUTO',
@@ -196,11 +222,19 @@ watch(() => props.visible, (v) => {
 	}
 });
 
+// 关闭实验策略时，若当前选中 SAVINGS 则回落到 AUTO，避免隐藏状态下仍用被证伪策略。
+watch(showExperimentalStrategies, (enabled) => {
+	if (!enabled && cfg.value.wave_strategy === 'SAVINGS') {
+		cfg.value.wave_strategy = 'AUTO';
+		ElMessage.warning('已关闭实验策略，波次策略已回落到 AUTO。');
+	}
+});
+
 async function loadScenarios(): Promise<void> {
 	try {
 		const res: any = await aiApi.simulationScenarios();
 		const data = res?.data ?? res;
-		if (data?.wave_strategies?.length) waveStrategies.value = data.wave_strategies;
+		if (data?.wave_strategies?.length) remoteWaveStrategies.value = data.wave_strategies;
 		if (data?.routing_strategies?.length) routingStrategies.value = data.routing_strategies;
 		const defaults = data?.calibration_defaults;
 		if (defaults) {

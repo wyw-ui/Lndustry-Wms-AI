@@ -1,6 +1,11 @@
 # 方案 A 真实 API 回写联调专用配置（不是默认配置）。
 # 用法：脚本中 ExecutionConfig.from_yaml(本文件) + 环境变量 WMS_API_TOKEN。
-# 默认 config/execution.yaml 仍为 audit_only，不受本文件影响。
+# 现场单账号口径（经客户确认）：WMS_API_TOKEN 是唯一权限主体，审批人姓名只做
+# 操作留痕、历史可查，不做用户级权限校验。默认 config/execution.yaml 仍为 audit_only。
+#
+# 写路径口径：全部 12 个 executionMappings 的写端点一律从 api-contract.json 的
+# contract_ref 解析（真源），本文件只补充只读 precheck；AI 永不直接调用
+# wmsInventory.refreshTotal（覆盖重算、非幂等），补货建议统一走 wmsAiExecution.create。
 mode: api
 
 audit_only:
@@ -11,14 +16,63 @@ api:
   timeout_seconds: 30
   # 真实写库必须携带 WMS_API_TOKEN；未配置时直接失败，不静默发未授权请求。
   require_token: true
-  endpoints:
-    # 幂等重算 wms_inventory.qty；路径来自统一契约，无 body，query 传 warehouseId。
-    suggest_replenishment:
-      contract_ref: wmsInventory.refreshTotal
-      http_method: "POST"
+  # 与 execution.yaml 同一幂等口径：仅 wmsAiExecution.create 启用统一 Idempotency-Key；
+  # addWave / createTask 仍按业务级去重，不得宣传为通用幂等。
+  idempotency:
+    enabled: true
+    header: Idempotency-Key
+    apply_contract_refs: ['wmsAiExecution.create']
+    lookup:
+      contract_ref: wmsAiExecution.bySuggestion
       query_params:
-        warehouseId: 0
-      body_template: null
+        suggestionId: '${id}'
+  # 第 49 轮 fail-closed：所有写映射必须有 postcheck 读回端点，否则启动校验拒绝 api 模式，
+  # 执行器也会在写请求前拒绝写库；不得把「写请求 200」宣传成业务结果已验证。
+  execution_requires_postcheck: true
+  postcheck:
+    contract_ref: wmsAiExecution.bySuggestion
+    query_params:
+      suggestionId: '${id}'
+  endpoints:
+    # 兜底覆盖其余 8 个 wmsAiExecution.create 映射：执行前只读查重
+    default:
+      contract_ref: wmsAiExecution.create
+      precheck:
+        url: /api/wmsAiExecution/bySuggestion
+        query_params:
+          suggestionId: ${input_params.suggestion_id}
+        guard: "body.code == 200"
+        fail_message: "执行单只读查重失败，拒绝提交"
+    # 最高风险写映射：wmsWave.addWave + wmsWave.issue
+    suggest_waves:
+      contract_ref: wmsWave.addWave
+      precheck:
+        url: /api/wmsOutboundOrder/page
+        guard: "body.code == 200"
+        fail_message: "出库订单只读校验失败，拒绝创建波次"
+      postcheck:
+        contract_ref: wmsWave.page
+    # 设备任务写映射：wmsRack3D.createTask
+    suggest_locations:
+      contract_ref: wmsRack3D.createTask
+      precheck:
+        url: /api/wmsLocation/page
+        guard: "body.code == 200"
+        fail_message: "库位只读校验失败，拒绝创建设备任务"
+      postcheck:
+        contract_ref: wmsLocation.page
+    suggest_reslot:
+      contract_ref: wmsRack3D.createTask
+      precheck:
+        url: /api/wmsLocation/page
+        guard: "body.code == 200"
+        fail_message: "库位只读校验失败，拒绝创建设备任务"
+      postcheck:
+        contract_ref: wmsLocation.page
+    # 补货执行单（待处理），与契约 executionMappings.suggest_replenishment 一致，
+    # 不再映射 wmsInventory.refreshTotal。
+    suggest_replenishment:
+      contract_ref: wmsAiExecution.create
 
 sql:
   connection_env: {}

@@ -11,8 +11,6 @@ import { BASE_PATH } from '../api-services/base';
 
 import { ElMessage } from 'element-plus';
 import { Local, Session } from '../utils/storage';
-import { useUserInfo } from "/@/stores/userInfo";
-import {useRoute, useRouter} from "vue-router";
 
 // 接口服务器配置
 export const serveConfig = new Configuration({
@@ -216,7 +214,6 @@ export function feature<T, U = Error>(promise: Promise<T>, errorExt?: object): P
  * @returns 服务API 实例
  */
 export function getAPI<T>(
-	// eslint-disable-next-line no-unused-vars
 	apiType: new (configuration?: Configuration, basePath?: string, axiosInstance?: AxiosInstance) => T,
 	configuration: Configuration = serveConfig,
 	basePath: string = BASE_PATH,

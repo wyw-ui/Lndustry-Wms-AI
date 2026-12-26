@@ -176,7 +176,7 @@
 					type="warning"
 					title="打开一路"
 					:disabled="!connection.onlineStatus || !client.connected"
-					v-else="!connection.ch1_Status"
+					v-else
 					icon="ele-CloseBold"
 					id="ch1"
 					v-reclick="2000"
@@ -198,7 +198,7 @@
 					type="warning"
 					title="打开二路"
 					:disabled="!connection.onlineStatus || !client.connected"
-					v-else="!connection.ch2_Status"
+					v-else
 					icon="ele-CloseBold"
 					id="ch2"
 					v-reclick="2000"
@@ -220,7 +220,7 @@
 					type="warning"
 					title="打开三路"
 					:disabled="!connection.onlineStatus || !client.connected"
-					v-else="!connection.ch3_Status"
+					v-else
 					icon="ele-CloseBold"
 					id="ch3"
 					v-reclick="2000"
@@ -242,7 +242,7 @@
 					type="warning"
 					title="打开四路"
 					:disabled="!connection.onlineStatus || !client.connected"
-					v-else="!connection.ch4_Status"
+					v-else
 					icon="ele-CloseBold"
 					id="ch4"
 					v-reclick="2000"
@@ -263,7 +263,7 @@
 					type="success"
 					title="四路全部打开"
 					:disabled="!connection.onlineStatus || !client.connected"
-					v-else="!connection.all_Status"
+					v-else
 					icon="ele-Switch"
 					id="ch5"
 					@click="switchLight('55 AA AA AA AA 81 A4 01')"
@@ -282,10 +282,10 @@
 
 <script setup lang="ts" name="mqttx">
 import { reactive, ref, onMounted, nextTick } from 'vue';
-import { Search, ChatDotSquare, TopRight, Star, Operation, Setting, Connection, Discount, Open, Delete, Position } from '@element-plus/icons-vue';
+import { Setting, Connection, Discount, Delete, Position } from '@element-plus/icons-vue';
 //import * as MQTT from 'mqtt/dist/mqtt.min'; // 针对4.3.7版本的引用方法。5.7.x会提示错误 (import * as MQTT from "mqtt")
 import * as MQTT from "mqtt"
-import mittBus from '/@/utils/mitt'; // 事件总线mitt 解决打包后错误Uncaught (in promise) ReferenceError: Cannot access 'oe' before initialization
+import _mittBus from '/@/utils/mitt'; // 事件总线mitt 解决打包后错误Uncaught (in promise) ReferenceError: Cannot access 'oe' before initialization
 
 // vue 3 + vite use MQTT.js refer to https://github.com/mqttjs/MQTT.js/issues/1269
 // https://github.com/mqttjs/MQTT.js#qos
@@ -343,7 +343,7 @@ const connection = reactive({
 	willTopic: 'mqtt/admintnet/#0#/will',
 	dhtTopic: 'mqtt/admintnet/#0#/dht',
 	pubTopic: 'mqtt/admintnet/#0#/into',
-	subTopics: [],
+	subTopics: [] as string[],
 	pubPayload: '{"msg":"hellow vue3 mqtt."}',
 	onlineStatus: false,
 	ch1_Status: false,
@@ -351,7 +351,7 @@ const connection = reactive({
 	ch3_Status: false,
 	ch4_Status: false,
 	all_Status: false,
-	isAC: null, //强电true
+	isAC: null as boolean | null, //强电true
 });
 // 初始化主题
 const init_topic = () => {
@@ -375,7 +375,7 @@ const syncdhtreg = () => {
 };
 
 // 字符串替换模拟  string.format(str,ar1,arn)
-const stringFormat = (formatted, args) => {
+const stringFormat = (formatted: string, args: any[]): string => {
 	for (let i = 0; i < args.length; i++) {
 		let regexp = new RegExp('\\{' + i + '\\}', 'gi');
 		formatted = formatted.replace(regexp, args[i]);
@@ -391,13 +391,13 @@ onMounted(async () => {
 // topic & QoS for MQTT subscribing 订阅主题(多个)
 const subscription = ref({
 	topic: `$(connection.subTopics.value)`,
-	qos: 0 as MQTT.QoS,
+	qos: 0 as 0 | 1 | 2,
 });
 
 // topic, QoS & payload for publishing message 发布主题
 const publish = ref({
 	topic: `${connection.pubTopic}`,
-	qos: 0 as MQTT.QoS,
+	qos: 0 as 0 | 1 | 2,
 	retain: false, //保留否
 	payload: '55 AA AA AA AA 91 CF', //'{ "msg": "Hello, I am browser." }',
 });
@@ -488,7 +488,7 @@ const createConnection = () => {
 };
 
 // 处理事件
-const doAction = (t, msg) => {
+const doAction = (t: string, msg: Buffer | string) => {
 	let res = JSON.parse(msg.toString()); //必须规范的json格式否则出错，双引号不能是单引号；；；后不安全但强大 eval('(' + message.toString() + ')'); //JSON.parse(message.toString());//json对象
 
 	// 消息不能带''否则错误
@@ -608,9 +608,9 @@ const syncBottom = () => {
 // https://github.com/mqttjs/MQTT.js#mqttclientsubscribetopictopic-arraytopic-object-options-callback
 const doSubscribe = () => {
 	btnLoadingType.value = 'subscribe';
-	const { topic, qos } = subscription.value;
+	const { topic: _topic, qos } = subscription.value;
 	console.log(connection.subTopics, '订阅主题');
-	client.value.subscribe(connection.subTopics, { qos }, (error: Error, granted: mqtt.ISubscriptionGrant[]) => {
+	client.value.subscribe(connection.subTopics, { qos }, (error: Error | null, granted?: MQTT.ISubscriptionGrant[]) => {
 		btnLoadingType.value = '';
 		if (error) {
 			console.log('subscribe error:', error);
@@ -627,8 +627,8 @@ const doSubscribe = () => {
 // https://github.com/mqttjs/MQTT.js#mqttclientunsubscribetopictopic-array-options-callback
 const doUnSubscribe = () => {
 	btnLoadingType.value = 'unsubscribe';
-	const { topic, qos } = subscription.value;
-	client.value.unsubscribe(connection.subTopics, { qos }, (error) => {
+	const { topic } = subscription.value;
+	client.value.unsubscribe(connection.subTopics, {}, (error) => {
 		btnLoadingType.value = '';
 		subscribedSuccess.value = false;
 		if (error) {
@@ -641,9 +641,9 @@ const doUnSubscribe = () => {
 
 // publish message发布消息
 // https://github.com/mqttjs/MQTT.js#mqttclientpublishtopic-message-options-callback
-const doPublish = (b, t) => {
+const doPublish = (b: string | undefined, t: string | undefined) => {
 	//btnLoadingType.value = "publish";
-	const { topic, qos, payload, retain } = publish.value;
+	const { topic: _topic, qos, payload: _payload, retain: _retain } = publish.value;
 	//console.log(t+b,"发布内容")
 	let paybody = stringFormat(connection.pubPayload, [connection.mqttToken, b ?? publish.value.payload, '', connection.clientId]); //标准格式payload
 	client.value.publish(t ?? connection.pubTopic, paybody, { qos }, (error) => {
@@ -662,7 +662,7 @@ const doPublish = (b, t) => {
 };
 
 // 消息追加消息框
-const appmessage = (msg) => {
+const appmessage = (msg: string) => {
 	receivedMessages.value = receivedMessages.value.concat(
 		// 拼接字符串输出
 		msg + '\r\n'
@@ -670,15 +670,15 @@ const appmessage = (msg) => {
 };
 
 // 开关
-const switchLight = (cmd) => {
+const switchLight = (cmd: string) => {
 	if (!client.value.connected) {
 		appmessage('尚未连接到服务!');
 		return;
 	}
 	let paybody = stringFormat(connection.pubPayload, [connection.mqttToken, cmd ?? publish.value.payload, '', connection.clientId]);
-	const { topic, qos, payload, retain } = publish.value;
+	const { topic: _topic, qos, payload: _payload, retain } = publish.value;
 	//console.log(t+b,"发布内容")
-	client.value.publish(connection.pubTopic, paybody, { qos }, retain, (error) => {
+	client.value.publish(connection.pubTopic, paybody, { qos, retain }, (error) => {
 		btnLoadingType.value = '';
 		if (error) {
 			console.log('publish error:', error);

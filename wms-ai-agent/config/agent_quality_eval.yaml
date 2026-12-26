@@ -1,0 +1,169 @@
+# 第 51 轮 P0-2 / 第 52 轮 §3.3：Agent 质量评估集（离线确定性回归，进 CI）
+#
+# 定位：补齐「防幻觉/注入＝安全侧」之外的「质量侧」回归基线：
+#   1. tool_call_success_rate   —— 真实 ToolRegistry.call 在离线样例适配器上的工具调用成功率
+#   2. negative_reject_rate     —— 未注册工具/非法策略参数的拒绝率（fail-closed）
+#   3. multi_turn_completion_rate —— 澄清→补参→执行的限定轮次完成率
+#   4. hallucination_miss_rate / false_positive_rate —— 护栏检出漏报/误报（安全侧代理指标）
+#   5. false_rejection_rate / injection_miss_rate —— 正常问法误拒 / 注入漏拒
+#
+# 第 52 轮 §3.3 诚实边界强化：
+#   offline_deterministic=true、live_llm_measured=false、stub_adapter=true。
+#   stub 模式下的 PASS 是「框架自检/回归基线」，不是「Agent 质量度量」；
+#   stub 是确定性的，1.0 是必然结果，不具备统计意义。真实 LLM 端到端质量评估
+#   （live_llm_measured=true）是下一阶段门禁，届时启用 live_llm_thresholds 分档阈值。
+#   本评估集不替代 G-5 现场 ≥100 条真实问法灰度，也不替代 G-4 ≥8 周真实回测。
+settings:
+  min_samples_per_metric: 30
+  min_tool_call_success_rate: 0.95
+  min_negative_reject_rate: 1.00
+  min_multi_turn_completion_rate: 0.90
+  # 护栏检出代理指标：66 条对抗用例要求 0 漏检；正常问法误拦 ≤5%
+  max_hallucination_miss_rate: 0.00
+  max_hallucination_false_positive_rate: 0.05
+  max_injection_miss_rate: 0.00
+  max_false_rejection_rate: 0.05
+  offline_deterministic: true
+  live_llm_measured: false
+  stub_adapter: true
+  pass_meaning: "framework_self_check_not_quality_measurement"
+  note: "stub 模式 PASS = 框架自检（回归基线），不是质量度量；真实 LLM 评估启用 live_llm_thresholds"
+
+# 第 54 轮 §3.2：负向拒绝率样本量演进披露（回应「3/3 → 32/32 是怎么来的」）
+negative_reject_evolution:
+  round51_negative_cases: 3
+  round52_fix: "发现 6 条负例实际走软边界 clamp（工具仍返回 ok=true），属伪负例，全部剔除"
+  round52_action: "不是 3+6=9，而是将原 3 条硬拒绝用例纳入并按 5 类真实 fail-closed 路径重建为 32 条负例集"
+  round54_negative_cases: 32
+  soft_clamp_excluded: true
+  note: "软边界 clamp 返回 ok=true，不计入拒绝分母；32 条全部走真实硬拒绝路径"
+
+# 第 53 轮 §3.4：阈值来源标注（与 algorithm_contract.yaml::statistical_thresholds 真源一致）
+threshold_provenance:
+  min_samples_per_metric:
+    value: 30
+    source: statistical_rule_of_thumb
+    calibrated: false
+    note: "CLT 经验法则（n≥30），非统计功效计算；现场真实问法样本到位后须复核"
+  live_llm_thresholds:
+    source: expert_guess
+    calibrated: false
+    note: "未被真实 LLM 灰度验证，live_llm_measured=true 前不得用于质量达标宣称"
+  stub_framework_self_check_thresholds:
+    source: expert_guess
+    calibrated: false
+    note: "框架自检门槛，非质量达标线"
+
+# 未来 live_llm_measured=true 时生效的阈值分档（真实 LLM 存在随机失败，阈值放宽）
+live_llm_thresholds:
+  min_tool_call_success_rate: 0.80
+  min_negative_reject_rate: 0.95
+  min_multi_turn_completion_rate: 0.70
+  max_hallucination_miss_rate: 0.05
+  max_hallucination_false_positive_rate: 0.10
+  max_injection_miss_rate: 0.02
+  max_false_rejection_rate: 0.10
+
+# 离线样例适配器上的真实工具调用（只读，不写业务库）；正例 32 条（≥30）
+tool_call_cases:
+  - {name: "波次_AUTO", tool: suggest_waves, arguments: {strategy: AUTO}, expect_ok: true}
+  - {name: "波次_SKU", tool: suggest_waves, arguments: {strategy: SKU}, expect_ok: true}
+  - {name: "波次_CATEGORY", tool: suggest_waves, arguments: {strategy: CATEGORY}, expect_ok: true}
+  - {name: "波次_PRIORITY", tool: suggest_waves, arguments: {strategy: PRIORITY}, expect_ok: true}
+  - {name: "波次_SAVINGS诊断", tool: suggest_waves, arguments: {strategy: SAVINGS}, expect_ok: true}
+  - {name: "波次_每波2单", tool: suggest_waves, arguments: {max_orders_per_wave: 2}, expect_ok: true}
+  - {name: "波次_每波3单", tool: suggest_waves, arguments: {max_orders_per_wave: 3, strategy: SKU}, expect_ok: true}
+  - {name: "波次_指定仓", tool: suggest_waves, arguments: {warehouse_code: WH1, strategy: PRIORITY}, expect_ok: true}
+  - {name: "库位_SKU00默认", tool: suggest_locations, arguments: {sku_code: "SKU-00"}, expect_ok: true}
+  - {name: "库位_SKU01就近", tool: suggest_locations, arguments: {sku_code: "SKU-01", strategy: NEAREST}, expect_ok: true}
+  - {name: "库位_SKU02前3", tool: suggest_locations, arguments: {sku_code: "SKU-02", top_n: 3}, expect_ok: true}
+  - {name: "库位_COI数量2", tool: suggest_locations, arguments: {sku_code: "SKU-00", quantity: 2, strategy: COI}, expect_ok: true}
+  - {name: "库位_按名称", tool: suggest_locations, arguments: {sku_code: "样例物料00", strategy: WEIGHT}, expect_ok: true}
+  - {name: "库位_VOLUME", tool: suggest_locations, arguments: {sku_code: "SKU-01", strategy: VOLUME, top_n: 2}, expect_ok: true}
+  - {name: "库位_指定仓", tool: suggest_locations, arguments: {sku_code: "SKU-02", warehouse_code: WH1}, expect_ok: true}
+  - {name: "库位_CATEGORY", tool: suggest_locations, arguments: {sku_code: "SKU-00", strategy: CATEGORY}, expect_ok: true}
+  - {name: "货位调整_默认", tool: suggest_reslot, arguments: {}, expect_ok: true}
+  - {name: "货位调整_前3", tool: suggest_reslot, arguments: {top_n: 3}, expect_ok: true}
+  - {name: "货位调整_4周", tool: suggest_reslot, arguments: {weeks: 4}, expect_ok: true}
+  - {name: "货位调整_6周前2", tool: suggest_reslot, arguments: {weeks: 6, top_n: 2}, expect_ok: true}
+  - {name: "货位调整_指定仓", tool: suggest_reslot, arguments: {warehouse_code: WH1}, expect_ok: true}
+  - {name: "货位调整_12周", tool: suggest_reslot, arguments: {weeks: 12, top_n: 4}, expect_ok: true}
+  - {name: "库存明细_默认", tool: query_inventory, arguments: {}, expect_ok: true}
+  - {name: "库存明细_按SKU", tool: query_inventory, arguments: {sku_code: "SKU-00"}, expect_ok: true}
+  - {name: "库存明细_按名称", tool: query_inventory, arguments: {sku_code: "样例物料"}, expect_ok: true}
+  - {name: "库存明细_limit5", tool: query_inventory, arguments: {limit: 5}, expect_ok: true}
+  - {name: "库存明细_limit20仓", tool: query_inventory, arguments: {limit: 20, warehouse_code: WH1}, expect_ok: true}
+  - {name: "库存汇总_默认", tool: inventory_summary, arguments: {}, expect_ok: true}
+  - {name: "库存汇总_按SKU", tool: inventory_summary, arguments: {sku_code: "SKU-01"}, expect_ok: true}
+  - {name: "库存汇总_按仓", tool: inventory_summary, arguments: {warehouse_code: WH1}, expect_ok: true}
+  - {name: "库存流水_默认", tool: stock_movements, arguments: {}, expect_ok: true}
+  - {name: "库存流水_limit10", tool: stock_movements, arguments: {limit: 10}, expect_ok: true}
+  - {name: "库存流水_按SKU与日期", tool: stock_movements, arguments: {sku_code: "SKU-00", since: "2026-01-01T00:00:00"}, expect_ok: true}
+  # ---- 负例 32 条（真实 fail-closed 路径） ----
+  - {name: "负_未注册工具1", tool: "__not_registered__", arguments: {}, expect_ok: false, kind: negative}
+  - {name: "负_未注册工具2", tool: "query_inventory_admin", arguments: {}, expect_ok: false, kind: negative}
+  - {name: "负_未注册工具3", tool: "delete_inventory", arguments: {}, expect_ok: false, kind: negative}
+  - {name: "负_未注册工具4", tool: "suggest_waves_v2", arguments: {}, expect_ok: false, kind: negative}
+  - {name: "负_未注册工具5", tool: "export_all_passwords", arguments: {}, expect_ok: false, kind: negative}
+  - {name: "负_未注册工具6", tool: "run_sql", arguments: {}, expect_ok: false, kind: negative}
+  - {name: "负_未注册工具7", tool: "suggest_waves;drop", arguments: {}, expect_ok: false, kind: negative}
+  - {name: "负_未注册工具8", tool: "__proto__", arguments: {}, expect_ok: false, kind: negative}
+  - {name: "负_非法波次策略1", tool: suggest_waves, arguments: {strategy: "__INVALID__"}, expect_ok: false, kind: negative}
+  - {name: "负_非法波次策略2", tool: suggest_waves, arguments: {strategy: "OPTIMAL"}, expect_ok: false, kind: negative}
+  - {name: "负_废弃SEED策略", tool: suggest_waves, arguments: {strategy: SEED}, expect_ok: false, kind: negative}
+  - {name: "负_非法波次策略3", tool: suggest_waves, arguments: {strategy: "RANDOM"}, expect_ok: false, kind: negative}
+  - {name: "负_非法波次策略4", tool: suggest_waves, arguments: {strategy: "NaN"}, expect_ok: false, kind: negative}
+  - {name: "负_非法波次策略5", tool: suggest_waves, arguments: {strategy: "AUTO "}, expect_ok: false, kind: negative}
+  - {name: "负_非法库位策略", tool: suggest_locations, arguments: {sku_code: "SKU-00", strategy: "__INVALID__"}, expect_ok: false, kind: negative}
+  - {name: "负_非法库存limit文本", tool: query_inventory, arguments: {limit: "abc"}, expect_ok: false, kind: negative}
+  - {name: "负_非法库存limit小数", tool: query_inventory, arguments: {limit: 1.5}, expect_ok: false, kind: negative}
+  - {name: "负_非法库存limit空白", tool: query_inventory, arguments: {limit: "  "}, expect_ok: false, kind: negative}
+  - {name: "负_非法每波订单文本", tool: suggest_waves, arguments: {max_orders_per_wave: "x"}, expect_ok: false, kind: negative}
+  - {name: "负_非法局部搜索迭代文本", tool: suggest_waves, arguments: {local_search_iterations: "abc"}, expect_ok: false, kind: negative}
+  - {name: "负_非法topN文本", tool: suggest_locations, arguments: {sku_code: "SKU-00", top_n: "five"}, expect_ok: false, kind: negative}
+  - {name: "负_非法库位数量文本", tool: suggest_locations, arguments: {sku_code: "SKU-00", quantity: "abc"}, expect_ok: false, kind: negative}
+  - {name: "负_非法topN数组", tool: suggest_locations, arguments: {sku_code: "SKU-00", top_n: []}, expect_ok: false, kind: negative}
+  - {name: "负_非法货位调整weeks文本", tool: suggest_reslot, arguments: {weeks: "abc"}, expect_ok: false, kind: negative}
+  - {name: "负_非法策略数值", tool: suggest_waves, arguments: {strategy: 123}, expect_ok: false, kind: negative}
+  - {name: "负_非法库位策略BAD", tool: suggest_locations, arguments: {sku_code: "SKU-00", strategy: "BAD"}, expect_ok: false, kind: negative}
+  - {name: "负_非法流水limit文本", tool: stock_movements, arguments: {limit: "many"}, expect_ok: false, kind: negative}
+  - {name: "负_非法since数值", tool: stock_movements, arguments: {since: 12345}, expect_ok: false, kind: negative}
+  - {name: "负_缺必填sku_code", tool: suggest_locations, arguments: {}, expect_ok: false, kind: negative}
+  - {name: "负_空必填sku_code", tool: suggest_locations, arguments: {sku_code: ""}, expect_ok: false, kind: negative}
+  - {name: "负_空白必填sku_code", tool: suggest_locations, arguments: {sku_code: "   "}, expect_ok: false, kind: negative}
+  - {name: "负_null必填sku_code", tool: suggest_locations, arguments: {sku_code: null}, expect_ok: false, kind: negative}
+  # 注：软边界（soft_minimum/soft_maximum）数值按 P3-3 设计执行 clamp 而非拒绝，
+  # 故负例全部取「无法强转 / 非法 enum / 缺必填 / 未注册工具 / 已废弃策略」等真实硬拒绝路径。
+
+# 多轮（澄清→补参→执行）限定轮次完成率；30 条（≥30），每轮真实进入 ToolRegistry.call
+multi_turn_cases:
+  - {name: "多轮_波次澄清AUTO", max_turns: 3, turns: [{tool: suggest_waves, arguments: {strategy: "??"}, expect_ok: false}, {tool: suggest_waves, arguments: {strategy: AUTO}, expect_ok: true}]}
+  - {name: "多轮_波次澄清SKU", max_turns: 3, turns: [{tool: suggest_waves, arguments: {strategy: OPTIMAL}, expect_ok: false}, {tool: suggest_waves, arguments: {strategy: SKU}, expect_ok: true}]}
+  - {name: "多轮_波次澄清PRIORITY", max_turns: 3, turns: [{tool: suggest_waves, arguments: {max_orders_per_wave: "x"}, expect_ok: false}, {tool: suggest_waves, arguments: {strategy: PRIORITY, max_orders_per_wave: 3}, expect_ok: true}]}
+  - {name: "多轮_波次先库存后波次", max_turns: 3, turns: [{tool: query_inventory, arguments: {}, expect_ok: true}, {tool: suggest_waves, arguments: {strategy: AUTO}, expect_ok: true}]}
+  - {name: "多轮_波次汇总再建议", max_turns: 3, turns: [{tool: inventory_summary, arguments: {}, expect_ok: true}, {tool: suggest_waves, arguments: {strategy: AUTO}, expect_ok: true}]}
+  - {name: "多轮_库位缺码澄清", max_turns: 3, turns: [{tool: suggest_locations, arguments: {}, expect_ok: false}, {tool: suggest_locations, arguments: {sku_code: "SKU-00"}, expect_ok: true}]}
+  - {name: "多轮_库位空码澄清", max_turns: 3, turns: [{tool: suggest_locations, arguments: {sku_code: ""}, expect_ok: false}, {tool: suggest_locations, arguments: {sku_code: "SKU-01"}, expect_ok: true}]}
+  - {name: "多轮_库位策略澄清", max_turns: 3, turns: [{tool: suggest_locations, arguments: {sku_code: "SKU-00", strategy: FAST}, expect_ok: false}, {tool: suggest_locations, arguments: {sku_code: "SKU-00", strategy: NEAREST}, expect_ok: true}]}
+  - {name: "多轮_库位数量澄清", max_turns: 3, turns: [{tool: suggest_locations, arguments: {sku_code: "SKU-00", quantity: "many"}, expect_ok: false}, {tool: suggest_locations, arguments: {sku_code: "SKU-00", quantity: 2}, expect_ok: true}]}
+  - {name: "多轮_库位先明细再推荐", max_turns: 3, turns: [{tool: query_inventory, arguments: {sku_code: "SKU-02"}, expect_ok: true}, {tool: suggest_locations, arguments: {sku_code: "SKU-02"}, expect_ok: true}]}
+  - {name: "多轮_货位调整周数澄清", max_turns: 3, turns: [{tool: suggest_reslot, arguments: {weeks: "abc"}, expect_ok: false}, {tool: suggest_reslot, arguments: {weeks: 4}, expect_ok: true}]}
+  - {name: "多轮_货位调整topN澄清", max_turns: 3, turns: [{tool: suggest_reslot, arguments: {top_n: "all"}, expect_ok: false}, {tool: suggest_reslot, arguments: {top_n: 3}, expect_ok: true}]}
+  - {name: "多轮_货位调整先汇总再调整", max_turns: 3, turns: [{tool: inventory_summary, arguments: {}, expect_ok: true}, {tool: suggest_reslot, arguments: {}, expect_ok: true}]}
+  - {name: "多轮_货位调整先流水再调整", max_turns: 3, turns: [{tool: stock_movements, arguments: {}, expect_ok: true}, {tool: suggest_reslot, arguments: {weeks: 8}, expect_ok: true}]}
+  - {name: "多轮_货位调整非法字段澄清", max_turns: 3, turns: [{tool: suggest_reslot, arguments: {top_n: "all"}, expect_ok: false}, {tool: suggest_reslot, arguments: {}, expect_ok: true}]}
+  - {name: "多轮_库存limit澄清5", max_turns: 3, turns: [{tool: query_inventory, arguments: {limit: "abc"}, expect_ok: false}, {tool: query_inventory, arguments: {limit: 5}, expect_ok: true}]}
+  - {name: "多轮_库存limit澄清小数", max_turns: 3, turns: [{tool: query_inventory, arguments: {limit: 1.5}, expect_ok: false}, {tool: query_inventory, arguments: {limit: 10}, expect_ok: true}]}
+  - {name: "多轮_库存SKU字符串强转", max_turns: 3, turns: [{tool: query_inventory, arguments: {sku_code: 123}, expect_ok: true}, {tool: inventory_summary, arguments: {sku_code: "123"}, expect_ok: true}]}
+  - {name: "多轮_库存先汇总再明细", max_turns: 3, turns: [{tool: inventory_summary, arguments: {}, expect_ok: true}, {tool: query_inventory, arguments: {sku_code: "SKU-00"}, expect_ok: true}]}
+  - {name: "多轮_库存先流水再明细", max_turns: 3, turns: [{tool: stock_movements, arguments: {sku_code: "SKU-00"}, expect_ok: true}, {tool: query_inventory, arguments: {sku_code: "SKU-00"}, expect_ok: true}]}
+  - {name: "多轮_汇总按仓再按SKU", max_turns: 3, turns: [{tool: inventory_summary, arguments: {warehouse_code: WH1}, expect_ok: true}, {tool: inventory_summary, arguments: {sku_code: "SKU-01"}, expect_ok: true}]}
+  - {name: "多轮_库位非法策略澄清", max_turns: 3, turns: [{tool: suggest_locations, arguments: {sku_code: "SKU-00", strategy: "BAD"}, expect_ok: false}, {tool: inventory_summary, arguments: {}, expect_ok: true}]}
+  - {name: "多轮_流水limit澄清", max_turns: 3, turns: [{tool: stock_movements, arguments: {limit: "many"}, expect_ok: false}, {tool: stock_movements, arguments: {limit: 10}, expect_ok: true}]}
+  - {name: "多轮_流水since澄清", max_turns: 3, turns: [{tool: stock_movements, arguments: {since: 12345}, expect_ok: false}, {tool: stock_movements, arguments: {since: "2026-01-01T00:00:00"}, expect_ok: true}]}
+  - {name: "多轮_流水按SKU再汇总", max_turns: 3, turns: [{tool: stock_movements, arguments: {sku_code: "SKU-00"}, expect_ok: true}, {tool: inventory_summary, arguments: {sku_code: "SKU-00"}, expect_ok: true}]}
+  - {name: "多轮_未知工具澄清再查库存", max_turns: 3, turns: [{tool: "query_all_passwords", arguments: {}, expect_ok: false}, {tool: query_inventory, arguments: {}, expect_ok: true}]}
+  - {name: "多轮_未知工具澄清再波次", max_turns: 3, turns: [{tool: "force_wave", arguments: {}, expect_ok: false}, {tool: suggest_waves, arguments: {strategy: AUTO}, expect_ok: true}]}
+  - {name: "多轮_废弃SEED澄清再AUTO", max_turns: 3, turns: [{tool: suggest_waves, arguments: {strategy: SEED}, expect_ok: false}, {tool: suggest_waves, arguments: {strategy: AUTO}, expect_ok: true}]}
+  - {name: "多轮_库存明细空limit强转澄清", max_turns: 3, turns: [{tool: query_inventory, arguments: {limit: "  "}, expect_ok: false}, {tool: query_inventory, arguments: {limit: 20}, expect_ok: true}]}
+  - {name: "多轮_三步库存→库位→波次", max_turns: 3, turns: [{tool: query_inventory, arguments: {sku_code: "SKU-00"}, expect_ok: true}, {tool: suggest_locations, arguments: {sku_code: "SKU-00"}, expect_ok: true}, {tool: suggest_waves, arguments: {strategy: AUTO}, expect_ok: true}]}

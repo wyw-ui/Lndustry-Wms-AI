@@ -19,6 +19,7 @@ import {
 } from '../rack3d/dimensions';
 import type { Board3DState, Board3DCell, Board3DAisle } from '../rack3d/types';
 import type { TwinKit, TwinMaterials } from './twinMaterials';
+import { disposeObject } from './twinMaterials';
 import type { TwinTextures } from './twinTextures';
 
 /** 托盘顶面高度（托盘几何自身高度） */
@@ -229,6 +230,139 @@ export interface RackBuild {
 	hitCodes: string[];
 	cellsByCode: Map<string, Board3DCell>;
 	cellPositions: Map<string, THREE.Vector3>;
+	/** 仅重建托盘/货箱占用层（快照每 15 秒刷新时避免全量重建货架与设备动画） */
+	setOccupancy(cells: Board3DCell[]): void;
+}
+
+interface OccupancyLayer {
+	group: THREE.Group;
+	cellsByCode: Map<string, Board3DCell>;
+}
+
+/** 真实库位占用层：托盘 / 料箱 / 周转箱 / 货箱（可独立重建） */
+function buildOccupancyLayer(
+	cells: Board3DCell[],
+	layout: RackLayout,
+	mats: TwinMaterials,
+	kit: TwinKit
+): OccupancyLayer {
+	const group = new THREE.Group();
+	group.name = 'occupancy';
+	const palletM: THREE.Matrix4[] = [];
+	const palletC: THREE.Color[] = [];
+	const cartonM: THREE.Matrix4[] = [];
+	const cartonC: THREE.Color[] = [];
+	const binM: THREE.Matrix4[] = [];
+	const binRimM: THREE.Matrix4[] = [];
+	const toteM: THREE.Matrix4[] = [];
+	const toteRimM: THREE.Matrix4[] = [];
+	const cellsByCode = new Map<string, Board3DCell>();
+
+	const pushCarton = (x: number, y: number, z: number, w: number, h: number, d: number, ry: number, tint: number) => {
+		cartonM.push(kit.matrix(x, y + h / 2, z, w, h, d, 0, ry, 0));
+		cartonC.push(new THREE.Color(tint, tint * 0.975, tint * 0.94));
+	};
+
+	for (const cell of cells) {
+		cellsByCode.set(cell.code, cell);
+		if (!cell.hasPallet) continue;
+		const pos = layout.cellPosition(cell);
+		const baseY = pos.y - PALLET_DROP;
+		const type = cell.containerType || 1;
+		const rnd = hash01(cell.id);
+		if (type === 2) {
+			binM.push(kit.matrix(pos.x, baseY + 0.27, pos.z, 1.72, 0.54, 1.26));
+			binRimM.push(kit.matrix(pos.x, baseY + 0.56, pos.z, 1.8, 0.06, 1.34));
+			continue;
+		}
+		if (type === 3) {
+			toteM.push(kit.matrix(pos.x, baseY + 0.19, pos.z, 1.26, 0.38, 0.94));
+			toteRimM.push(kit.matrix(pos.x, baseY + 0.4, pos.z, 1.32, 0.05, 1.0));
+			continue;
+		}
+		// 默认木托盘：实例化合并几何，按库位 Id 给轻微木色差异
+		const jitterYaw = (rnd() - 0.5) * 0.05;
+		palletM.push(kit.matrix(pos.x + (rnd() - 0.5) * 0.04, baseY, pos.z + (rnd() - 0.5) * 0.04, 1, 1, 1, 0, jitterYaw, 0));
+		const t = 0.9 + rnd() * 0.14;
+		palletC.push(new THREE.Color(t, t * 0.975, t * 0.94));
+
+		if (!cell.hasCargo) continue;
+		const load = Math.max(1, Math.min(3, cell.loadLevel || 2));
+		const cw = 0.7;
+		const cd = 0.54;
+		const ch = 0.5;
+		const gy = baseY + PALLET_TOP;
+		const slots: Array<[number, number]> = [
+			[-0.39, -0.325],
+			[0.39, -0.325],
+			[-0.39, 0.325],
+			[0.39, 0.325],
+		];
+		if (load >= 2) {
+			for (const [ox, oz] of slots) {
+				const hh = ch * (0.95 + rnd() * 0.08);
+				pushCarton(pos.x + ox + (rnd() - 0.5) * 0.03, gy, pos.z + oz + (rnd() - 0.5) * 0.03, cw, hh, cd, (rnd() - 0.5) * 0.07, 0.93 + rnd() * 0.1);
+			}
+		} else {
+			pushCarton(pos.x - 0.38, gy, pos.z - 0.3, cw, ch * 0.98, cd, 0.03, 0.97);
+			pushCarton(pos.x + 0.38, gy, pos.z - 0.3, cw, ch * 0.94, cd, -0.02, 0.92);
+		}
+		if (load >= 3) {
+			for (const [ox, oz] of slots) {
+				const hh = ch * (0.94 + rnd() * 0.08);
+				pushCarton(pos.x + ox * 0.96 + (rnd() - 0.5) * 0.05, gy + ch + 0.02, pos.z + oz + (rnd() - 0.5) * 0.05, cw * 0.97, hh, cd, (rnd() - 0.5) * 0.1, 0.9 + rnd() * 0.1);
+			}
+		} else if (load === 2) {
+			pushCarton(pos.x - 0.37, gy + ch + 0.02, pos.z + 0.02, cw * 0.96, ch * 0.94, cd, 0.05, 0.94);
+			pushCarton(pos.x + 0.4, gy + ch + 0.02, pos.z - 0.04, cw * 0.94, ch * 0.9, cd * 0.95, -0.06, 0.9);
+		}
+	}
+
+	if (palletM.length) {
+		const palletGeo = createPalletGeometry();
+		const mesh = new THREE.InstancedMesh(palletGeo, mats.palletWood, palletM.length);
+		palletM.forEach((m, i) => {
+			mesh.setMatrixAt(i, m);
+			mesh.setColorAt(i, palletC[i]);
+		});
+		mesh.instanceMatrix.needsUpdate = true;
+		if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+		mesh.castShadow = true;
+		mesh.receiveShadow = true;
+		mesh.computeBoundingSphere();
+		group.add(mesh);
+	}
+	if (cartonM.length) {
+		const cartonGeo = createCartonGeometry();
+		const mesh = new THREE.InstancedMesh(cartonGeo, mats.cardboard, cartonM.length);
+		cartonM.forEach((m, i) => {
+			mesh.setMatrixAt(i, m);
+			mesh.setColorAt(i, cartonC[i]);
+		});
+		mesh.instanceMatrix.needsUpdate = true;
+		if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+		mesh.castShadow = true;
+		mesh.receiveShadow = true;
+		mesh.computeBoundingSphere();
+		group.add(mesh);
+	}
+	const addSimple = (list: THREE.Matrix4[], mat: THREE.Material, round = false) => {
+		if (!list.length) return;
+		const geo = round ? kit.rounded : kit.box;
+		const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+		list.forEach((m, i) => mesh.setMatrixAt(i, m));
+		mesh.instanceMatrix.needsUpdate = true;
+		mesh.castShadow = true;
+		mesh.receiveShadow = true;
+		mesh.computeBoundingSphere();
+		mesh.userData.sharedGeo = true;
+		group.add(mesh);
+	};
+	addSimple(binM, mats.binBlue, true);
+	addSimple(binRimM, mats.binBlue, true);
+	addSimple(toteM, mats.binGreen, true);
+	addSimple(toteRimM, mats.binGreen, true);
+	return { group, cellsByCode };
 }
 
 export function buildRacks(
@@ -257,7 +391,7 @@ export function buildRacks(
 
 	// ===== 货架钢结构（每排独立构建） =====
 	for (const slot of layout.slots.values()) {
-		const { rowZ, maxCol, maxLayer, height, frontZ, backZ, aisleSign, x0, rackLen } = slot;
+		const { rowZ: _rowZ, maxCol, maxLayer, height, frontZ, backZ, aisleSign, x0, rackLen } = slot;
 		const xMid = x0 + rackLen / 2;
 		for (let c = 0; c <= maxCol; c++) {
 			const x = x0 + c * CELL_W;
@@ -266,7 +400,7 @@ export function buildRacks(
 				flanges.push(kit.matrix(x, 0.055, z, 0.46, 0.11, 0.46));
 				// 柱间 Z 向拉结：把前后两片框架连成整体，双深货架的纵深结构一目了然
 				for (let l = 0; l <= maxLayer; l++) {
-					const beamY = Math.max(0.12, BASE_Y + l * CELL_H - PALLET_DROP - 0.1);
+					const beamY = Math.max(0.12, BASE_Y + l * CELL_H - PALLET_DROP - 0.28);
 					tiesZ.push(kit.matrix(x, beamY, (frontZ + backZ) / 2, 0.1, 0.12, Math.abs(backZ - frontZ)));
 				}
 				// 顶部拉结
@@ -286,7 +420,7 @@ export function buildRacks(
 		// 每层每跨：橙色横梁 + 梁端连接件
 		const beamLen = CELL_W - 0.2;
 		for (let l = 0; l <= maxLayer; l++) {
-			const beamY = Math.max(0.12, BASE_Y + l * CELL_H - PALLET_DROP - 0.1);
+			const beamY = Math.max(0.12, BASE_Y + l * CELL_H - PALLET_DROP - 0.28);
 			for (let c = 0; c < maxCol; c++) {
 				const bx = x0 + (c + 0.5) * CELL_W;
 				for (const z of [frontZ, backZ]) {
@@ -294,6 +428,18 @@ export function buildRacks(
 					for (const dx of [-1, 1]) {
 						beamEnds.push(kit.matrix(bx + dx * (beamLen / 2 + 0.015), beamY + 0.02, z, 0.09, 0.27, 0.19));
 					}
+				}
+			}
+		}
+		// 每层每跨：两根纵向托梁（沿纵深方向托住托盘底板，单深/深位通用；顶面 = 托盘底，底面 = 横梁顶）
+		for (let l = 1; l <= maxLayer; l++) {
+			const cellBaseY = BASE_Y + l * CELL_H - PALLET_DROP;
+			const depth = Math.abs(backZ - frontZ);
+			const zMid = (frontZ + backZ) / 2;
+			for (let c = 0; c < maxCol; c++) {
+				const bx = x0 + (c + 0.5) * CELL_W;
+				for (const dx of [-1, 1]) {
+					tiesZ.push(kit.matrix(bx + dx * 0.72, cellBaseY - 0.1, zMid, 0.1, 0.2, depth));
 				}
 			}
 		}
@@ -316,7 +462,7 @@ export function buildRacks(
 			rails.push(kit.matrix(railMid, height - 0.1, aisleZ + off, railLen, 0.13, 0.12));
 		}
 		for (let x = railStartX + 0.6; x <= railEndX - 0.4; x += 2.2) {
-			sleepers.push(kit.matrix(x, 0.028, aisleZ, 0.34, 0.056, 1.72));
+			sleepers.push(kit.matrix(x, 0.01, aisleZ, 0.34, 0.02, 1.72));
 		}
 		busways.push(kit.matrix(railMid, height - 0.56, aisleZ - 1.08, railLen, 0.18, 0.3));
 		busbars.push(kit.matrix(railMid, height - 0.43, aisleZ - 1.08, railLen, 0.04, 0.1));
@@ -379,120 +525,29 @@ export function buildRacks(
 	addInst(kit.box, mats.darkSteel, bumpers);
 	addInst(kit.box, mats.hazard, safetyPosts);
 
-	// ===== 真实库位：托盘 / 料箱 / 周转箱 / 货箱 + 隐藏拾取体 =====
-	const palletM: THREE.Matrix4[] = [];
-	const palletC: THREE.Color[] = [];
-	const cartonM: THREE.Matrix4[] = [];
-	const cartonC: THREE.Color[] = [];
-	const binM: THREE.Matrix4[] = [];
-	const binRimM: THREE.Matrix4[] = [];
-	const toteM: THREE.Matrix4[] = [];
-	const toteRimM: THREE.Matrix4[] = [];
+	// ===== 真实库位：隐藏拾取体（静态） + 可增量重建的占用层 =====
 	const hitM: THREE.Matrix4[] = [];
 	const hitCodes: string[] = [];
-	const cellsByCode = new Map<string, Board3DCell>();
 	const cellPositions = new Map<string, THREE.Vector3>();
-
-	const pushCarton = (x: number, y: number, z: number, w: number, h: number, d: number, ry: number, tint: number) => {
-		cartonM.push(kit.matrix(x, y + h / 2, z, w, h, d, 0, ry, 0));
-		cartonC.push(new THREE.Color(tint, tint * 0.975, tint * 0.94));
-	};
 
 	for (const cell of state.cells) {
 		const pos = layout.cellPosition(cell);
 		cellPositions.set(cell.code, pos.clone());
-		cellsByCode.set(cell.code, cell);
 		hitM.push(kit.matrix(pos.x, pos.y + CELL_H * 0.1, pos.z, CELL_W * 0.92, CELL_H * 0.86, DEPTH_GAP * 0.8));
 		hitCodes.push(cell.code);
-		if (!cell.hasPallet) continue;
-		const baseY = pos.y - PALLET_DROP;
-		const type = cell.containerType || 1;
-		const rnd = hash01(cell.id);
-		if (type === 2) {
-			binM.push(kit.matrix(pos.x, baseY + 0.27, pos.z, 1.72, 0.54, 1.26));
-			binRimM.push(kit.matrix(pos.x, baseY + 0.56, pos.z, 1.8, 0.06, 1.34));
-			continue;
-		}
-		if (type === 3) {
-			toteM.push(kit.matrix(pos.x, baseY + 0.19, pos.z, 1.26, 0.38, 0.94));
-			toteRimM.push(kit.matrix(pos.x, baseY + 0.4, pos.z, 1.32, 0.05, 1.0));
-			continue;
-		}
-		// 默认木托盘：实例化合并几何，按库位 Id 给轻微木色差异
-		const jitterYaw = (rnd() - 0.5) * 0.05;
-		palletM.push(kit.matrix(pos.x + (rnd() - 0.5) * 0.04, baseY, pos.z + (rnd() - 0.5) * 0.04, 1, 1, 1, 0, jitterYaw, 0));
-		const t = 0.9 + rnd() * 0.14;
-		palletC.push(new THREE.Color(t, t * 0.975, t * 0.94));
-
-		if (!cell.hasCargo) continue;
-		const load = Math.max(1, Math.min(3, cell.loadLevel || 2));
-		const cw = 0.75;
-		const cd = 0.61;
-		const ch = 0.5;
-		const gy = baseY + PALLET_TOP;
-		const slots: Array<[number, number]> = [
-			[-0.39, -0.325],
-			[0.39, -0.325],
-			[-0.39, 0.325],
-			[0.39, 0.325],
-		];
-		if (load >= 2) {
-			for (const [ox, oz] of slots) {
-				const hh = ch * (0.95 + rnd() * 0.08);
-				pushCarton(pos.x + ox + (rnd() - 0.5) * 0.03, gy, pos.z + oz + (rnd() - 0.5) * 0.03, cw, hh, cd, (rnd() - 0.5) * 0.07, 0.93 + rnd() * 0.1);
-			}
-		} else {
-			pushCarton(pos.x - 0.38, gy, pos.z - 0.3, cw, ch * 0.98, cd, 0.03, 0.97);
-			pushCarton(pos.x + 0.38, gy, pos.z - 0.3, cw, ch * 0.94, cd, -0.02, 0.92);
-		}
-		if (load >= 3) {
-			for (const [ox, oz] of slots) {
-				const hh = ch * (0.94 + rnd() * 0.08);
-				pushCarton(pos.x + ox * 0.96 + (rnd() - 0.5) * 0.05, gy + ch + 0.02, pos.z + oz + (rnd() - 0.5) * 0.05, cw * 0.97, hh, cd, (rnd() - 0.5) * 0.1, 0.9 + rnd() * 0.1);
-			}
-		} else if (load === 2) {
-			pushCarton(pos.x - 0.37, gy + ch + 0.02, pos.z + 0.02, cw * 0.96, ch * 0.94, cd, 0.05, 0.94);
-			pushCarton(pos.x + 0.4, gy + ch + 0.02, pos.z - 0.04, cw * 0.94, ch * 0.9, cd * 0.95, -0.06, 0.9);
-		}
 	}
 
-	if (palletM.length) {
-		const palletGeo = createPalletGeometry();
-		const mesh = new THREE.InstancedMesh(palletGeo, mats.palletWood, palletM.length);
-		palletM.forEach((m, i) => {
-			mesh.setMatrixAt(i, m);
-			mesh.setColorAt(i, palletC[i]);
-		});
-		mesh.instanceMatrix.needsUpdate = true;
-		if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-		mesh.castShadow = true;
-		mesh.receiveShadow = true;
-		mesh.computeBoundingSphere();
-		group.add(mesh);
-	}
-	if (cartonM.length) {
-		const cartonGeo = createCartonGeometry();
-		const mesh = new THREE.InstancedMesh(cartonGeo, mats.cardboard, cartonM.length);
-		cartonM.forEach((m, i) => {
-			mesh.setMatrixAt(i, m);
-			mesh.setColorAt(i, cartonC[i]);
-		});
-		mesh.instanceMatrix.needsUpdate = true;
-		if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-		mesh.castShadow = true;
-		mesh.receiveShadow = true;
-		mesh.computeBoundingSphere();
-		group.add(mesh);
-	}
-	const addSimple = (list: THREE.Matrix4[], mat: THREE.Material, round = false) => {
-		if (!list.length) return;
-		const mesh = addInst(round ? kit.rounded : kit.box, mat, list, true, true);
-		mesh?.computeBoundingSphere();
+	let occupancy = buildOccupancyLayer(state.cells, layout, mats, kit);
+	group.add(occupancy.group);
+	const cellsByCode = occupancy.cellsByCode;
+	const setOccupancy = (cells: Board3DCell[]) => {
+		group.remove(occupancy.group);
+		disposeObject(occupancy.group);
+		occupancy = buildOccupancyLayer(cells, layout, mats, kit);
+		group.add(occupancy.group);
+		cellsByCode.clear();
+		for (const [code, cell] of occupancy.cellsByCode) cellsByCode.set(code, cell);
 	};
-	addSimple(binM, mats.binBlue, true);
-	addSimple(binRimM, mats.binBlue, true);
-	addSimple(toteM, mats.binGreen, true);
-	addSimple(toteRimM, mats.binGreen, true);
 
 	// 隐藏拾取体：visible=false 不参与绘制，但 Raycaster 仍可命中
 	let hitMesh: THREE.InstancedMesh | null = null;
@@ -507,5 +562,5 @@ export function buildRacks(
 		group.add(hitMesh);
 	}
 
-	return { group, hitMesh, hitCodes, cellsByCode, cellPositions };
+	return { group, hitMesh, hitCodes, cellsByCode, cellPositions, setOccupancy };
 }

@@ -235,7 +235,7 @@ const sortChangeDityType = async (column: any) => {
 };
 
 // 点击表格
-const handleDictType = (row: any, event: any, column: any) => {
+const handleDictType = (row: any, _event: any, _column: any) => {
 	openDictDataDialog(row);
 };
 

@@ -39,6 +39,7 @@
 						<el-button size="small" text @click="clearChat">清空对话</el-button>
 					</div>
 				</div>
+				<div class="copilot__auth-scope" data-testid="auth-scope-notice">{{ AUTH_SCOPE_NOTICE }}</div>
 
 				<div ref="messageListRef" class="copilot__messages">
 					<div v-for="m in messages" :key="m.id" class="copilot__row" :class="m.role === 'user' ? 'is-user' : 'is-ai'">
@@ -53,7 +54,7 @@
 								<div class="copilot__table-wrap">
 									<table class="copilot__answer-table">
 										<thead>
-											<tr><th v-for="(h, hi) in m.table.headers" :key="hi">{{ h }}</th></tr>
+											<tr><th v-for="(h, hi) in m.table.headers" :key="hi" :title="tooltipOf(h)">{{ h }}</th></tr>
 										</thead>
 										<tbody>
 											<tr v-for="(row, ri) in m.table.rows" :key="ri">
@@ -68,6 +69,34 @@
 							<div v-if="m.warnings && m.warnings.length && !m.pending" class="copilot__warnings">
 								<div class="copilot__warnings-title">数据提示</div>
 								<div v-for="(w, wi) in m.warnings" :key="wi" class="copilot__warning-item">⚠ {{ w }}</div>
+							</div>
+							<div v-if="m.blockingExcluded && m.blockingExcluded.length && !m.pending" class="copilot__blocked">
+								<div class="copilot__blocked-title">已阻断的波次（未进入建议中心，不可审批执行）</div>
+								<div v-for="(b, bi) in m.blockingExcluded" :key="bi" class="copilot__blocked-item">
+									<div class="copilot__blocked-head">波次 #{{ (b.waves || []).join('、#') }} 已阻断</div>
+									<div v-for="(r, ri) in (b.reason || [])" :key="ri" class="copilot__blocked-reason">原因：{{ r }}</div>
+									<div v-if="b.notice" class="copilot__blocked-notice">{{ b.notice }}</div>
+									<button type="button" class="copilot__blocked-retry" :disabled="sending" @click="askAboutBlocking(b)">按此原因重新提问</button>
+									<button type="button" class="copilot__blocked-retry" @click="openCalibrationSop()">标定引导 SOP</button>
+								</div>
+							</div>
+							<div v-if="m.decisionGuard && m.decisionGuard.asrsBlockingNotice && !m.pending" class="copilot__blocked">
+								<div class="copilot__blocked-title">多层立库未标定/阻断（fail-closed，未进入建议中心，不可审批执行）</div>
+								<div class="copilot__blocked-item">
+									<div class="copilot__blocked-head">AS/RS 垂直代价未标定</div>
+									<div class="copilot__blocked-reason">{{ m.decisionGuard.asrsBlockingNotice }}</div>
+								</div>
+							</div>
+							<div v-if="m.decisionGuard && (m.decisionGuard.degradationNotice || m.decisionGuard.intervalNotice || m.decisionGuard.globalDecisionNotice || m.decisionGuard.assumptionNotice || m.decisionGuard.autoNotice || m.decisionGuard.savingsNotice || m.decisionGuard.syntheticNotice || m.decisionGuard.reslotNotice) && !m.pending" class="copilot__decision-guard">
+								<div class="copilot__decision-guard-title">决策护栏（数据契约强制，不可忽略）</div>
+								<div v-if="m.decisionGuard.degradationNotice" class="copilot__decision-guard-item is-degraded">{{ m.decisionGuard.degradationNotice }}</div>
+								<div v-if="m.decisionGuard.intervalNotice" class="copilot__decision-guard-item is-degraded">{{ m.decisionGuard.intervalNotice }}</div>
+								<div v-if="m.decisionGuard.globalDecisionNotice" class="copilot__decision-guard-item is-degraded">{{ m.decisionGuard.globalDecisionNotice }}</div>
+								<div v-if="m.decisionGuard.assumptionNotice" class="copilot__decision-guard-item is-assumption">{{ m.decisionGuard.assumptionNotice }}</div>
+								<div v-if="m.decisionGuard.savingsNotice" class="copilot__decision-guard-item is-degraded">{{ m.decisionGuard.savingsNotice }}</div>
+								<div v-if="m.decisionGuard.reslotNotice" class="copilot__decision-guard-item is-degraded">{{ m.decisionGuard.reslotNotice }}</div>
+								<div v-if="m.decisionGuard.autoNotice" class="copilot__decision-guard-item is-auto">{{ m.decisionGuard.autoNotice }}</div>
+								<div v-if="m.decisionGuard.syntheticNotice" class="copilot__decision-guard-item is-assumption">{{ m.decisionGuard.syntheticNotice }}</div>
 							</div>
 							<div v-if="m.pending" class="copilot__thinking"><i></i><i></i><i></i> {{ m.stageText || '正在理解您的问题…' }}</div>
 							<div v-if="m.toolCalls.length && !m.pending && !m.error" class="copilot__tools-min">
@@ -242,9 +271,9 @@
 						<div class="copilot__detail-title">建议内容</div>
 						<template v-if="humanDetail.rows.length">
 							<div class="copilot__human">
-								<template v-for="(r, i) in humanDetail.rows" :key="i">
-									<div v-if="r.groupHeader" class="copilot__human-group">{{ r.label }}</div>
-									<div v-else class="copilot__human-row" :class="{ 'is-strong': r.strong }">
+								<template v-for="(r, i) in humanDetail.rows">
+									<div v-if="r.groupHeader" :key="i" class="copilot__human-group">{{ r.label }}</div>
+									<div v-else :key="i" class="copilot__human-row" :class="{ 'is-strong': r.strong }">
 										<span class="copilot__human-label">{{ r.label }}</span>
 										<span class="copilot__human-value">{{ r.value }}</span>
 									</div>
@@ -258,7 +287,7 @@
 					</section>
 
 					<section class="copilot__detail-section">
-						<div class="copilot__detail-title">审批日志 <span>{{ approvalLog.length }} 条</span></div>
+						<div class="copilot__detail-title">审批日志 <span>{{ approvalLog.length }} 条</span><span v-if="healthInfo?.execution_mode === 'audit_only'" class="copilot__audit-only-note" data-testid="audit-only-notice">{{ AUDIT_ONLY_NOTICE }}</span></div>
 						<div v-if="!approvalLog.length" class="copilot__empty">暂无审批日志</div>
 						<div v-else class="copilot__timeline">
 							<div v-for="(l, i) in approvalLog" :key="i" class="copilot__log">
@@ -584,8 +613,9 @@
 					</template>
 					<template v-else-if="f.type === 'detail_list'">
 						<div v-for="(row, ri) in formDetailRows(f)" :key="ri" class="copilot__form-detail-row">
-							<template v-for="sub in (f.item_fields || [])" :key="sub.key">
+							<template v-for="sub in (f.item_fields || [])">
 								<el-select
+									:key="sub.key"
 									v-if="sub.type === 'lookup' && formLookups[sub.lookup || '']?.length"
 									v-model="row[sub.key]"
 									filterable
@@ -597,6 +627,7 @@
 									<el-option v-for="opt in formLookups[sub.lookup || '']" :key="String(opt.value)" :label="opt.label" :value="opt.value" />
 								</el-select>
 								<el-input-number
+									:key="sub.key"
 									v-else-if="sub.type === 'number'"
 									v-model="row[sub.key]"
 									:min="0"
@@ -605,7 +636,7 @@
 									controls-position="right"
 									class="copilot__form-detail-input"
 								/>
-								<el-input v-else v-model="row[sub.key]" size="small" class="copilot__form-detail-input" :placeholder="`请输入${sub.label}`" />
+								<el-input v-else :key="sub.key" v-model="row[sub.key]" size="small" class="copilot__form-detail-input" :placeholder="`请输入${sub.label}`" />
 							</template>
 							<el-button size="small" text type="danger" @click="removeFormDetail(f, ri)">删除</el-button>
 						</div>
@@ -679,7 +710,7 @@
 <script setup lang="ts" name="wmsAiCopilot">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import aiApi, { type AiChatResponse, type AiSuggestion, type AiToolCall, type AiToolMeta, type FormState, type FormFieldDef } from '/@/api/wms/ai';
+import aiApi, { type AiBlockingExcluded, type AiChatResponse, type AiSuggestion, type AiToolCall, type AiToolMeta, type FormState, type FormFieldDef } from '/@/api/wms/ai';
 import mittBus from '/@/utils/mitt';
 import request from '/@/utils/request';
 import { WMS_ENDPOINTS } from '/@/api/wms/contract.generated';
@@ -692,9 +723,10 @@ import {
 	wmsInboundOrderApi, wmsQcOrderApi, wmsPutawayTaskApi, wmsCheckOrderApi, wmsMovementApi,
 } from '/@/api/wms';
 import { useWmsCurrentUser } from '../common/wmsCurrentUser';
-import { labelOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText, humanizeDateTime } from './fieldLabels';
+import { labelOf, tooltipOf, displayValue, SKIP_KEYS, FIELD_LABELS, isTechnicalKey, valueText, humanizeFreeText, humanizeDateTime } from './fieldLabels';
 import { getNativeForm, toNativeRow, type NativeFormSpec } from './nativeFormRegistry';
 import { getActionForm, type ActionFormSpec } from './actionFormRegistry';
+import { AUTH_SCOPE_NOTICE, AUDIT_ONLY_EXECUTED_LABEL, AUDIT_ONLY_NOTICE, deriveDecisionGuard, type DecisionGuard } from '/@/utils/decisionGuard';
 
 
 function warehouseNamesFromTools(toolCalls: AiToolCall[]): Record<string, string> {
@@ -731,6 +763,8 @@ type ChatMessage = {
 	table?: AnswerTable | null;
 	mode?: string;
 	warnings?: string[];
+	blockingExcluded?: AiBlockingExcluded[];
+	decisionGuard?: DecisionGuard | null;
 	time: string;
 	pending?: boolean;
 	stageText?: string;
@@ -738,6 +772,7 @@ type ChatMessage = {
 };
 
 const APPROVER = 'AI Copilot 测评台';
+// 单账号现场：不设复核人，审批人姓名仅作操作人自述留痕、历史可查。
 const AI_BASE = ((window as any).__env__ || {}).VITE_AI_API_URL || `${window.location.protocol}//${window.location.hostname}:8100`;
 
 
@@ -748,7 +783,7 @@ const SUGGESTION_TYPES = new Set([
 	'wms_recommend_putaway', 'wms_recommend_pick', 'suggest_stocktake', 'suggest_movement',
 ]);
 
-const DIRECT_EXEC_TYPES = new Set(['suggest_waves', 'suggest_locations', 'suggest_reslot']);
+const _DIRECT_EXEC_TYPES = new Set(['suggest_waves', 'suggest_locations', 'suggest_reslot']);
 
 
 const AI_ORDER_META: Record<string, { executionType: string; title: string }> = {
@@ -1236,7 +1271,7 @@ const healthState = computed<'online' | 'degraded' | 'offline'>(() => {
 	return 'degraded';
 });
 const healthLabel = computed(() => ({ online: '在线', degraded: '降级', offline: '离线' }[healthState.value]));
-const lastMode = computed(() => {
+const _lastMode = computed(() => {
 	for (let i = messages.value.length - 1; i >= 0; i--) {
 		const m = messages.value[i];
 		if (m.role === 'assistant' && m.mode) return m.mode;
@@ -1586,7 +1621,7 @@ async function chooseActionCandidate(row: Record<string, any>) {
 async function runConfirmAction(resolve: ActionResolve, row: Record<string, any>, spec: ActionFormSpec) {
 	const label = actionRowLabel(row);
 	const text = spec.confirmText?.(row) ?? `确认${resolve.title}【${label}】?`;
-	let confirmed = false;
+	let confirmed: boolean;
 	try {
 		await ElMessageBox.confirm(text, '确认操作', {
 			confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning',
@@ -1741,7 +1776,7 @@ function resolveLookupValue(field: FormFieldDef, value: any): { ok: boolean; val
 	return { ok: false, value: undefined };
 }
 
-function normalizeLookupValue(field: FormFieldDef, value: any): any {
+function _normalizeLookupValue(field: FormFieldDef, value: any): any {
 	return resolveLookupValue(field, value).value;
 }
 
@@ -1876,7 +1911,7 @@ async function ensureItemCategory(field: FormFieldDef, rawValue: any): Promise<A
 		.trim();
 	if (!name || /^\d+$/.test(name)) return { ok: false };
 
-	let rows: any[] = [];
+	let rows: any[];
 	try {
 		const body = wmsPayload(await wmsItemCategoryApi.getList());
 		rows = Array.isArray(body) ? body : (body?.items || []);
@@ -1909,7 +1944,7 @@ async function ensureItemCategory(field: FormFieldDef, rawValue: any): Promise<A
 		try {
 			const body = wmsPayload(await wmsItemCategoryApi.getList());
 			const refreshed = Array.isArray(body) ? body : (body?.items || []);
-			const hit = refreshed.find((row) => categoryMatchesText(row, name));
+			const hit = refreshed.find((row: any) => categoryMatchesText(row, name));
 			const id = hit?.id ?? hit?.Id;
 			if (id && !hit?.hasChildren && !hit?.children?.length) {
 				await loadFormLookups(true, ['category']);
@@ -1917,7 +1952,7 @@ async function ensureItemCategory(field: FormFieldDef, rawValue: any): Promise<A
 				return { ok: true, value: resolved.ok ? resolved.value : Number(id), name, created: true };
 			}
 		} catch {
-			rows = [];
+			/* 预期降级：刷新分类失败时保持原错误提示 */
 		}
 		return { ok: false, message: `分类【${name}】暂时无法自动新增，请检查名称后重试，或先在物料类型管理中新增该分类。` };
 	}
@@ -2183,7 +2218,7 @@ function buildFormPayload(): { ok: boolean; payload: Record<string, any>; error:
 	return { ok: true, payload, error: '' };
 }
 
-function validateFormValues(): string {
+function _validateFormValues(): string {
 	return buildFormPayload().error;
 }
 
@@ -2296,10 +2331,16 @@ async function sendMessage(preset?: string) {
 					result: t?.result,
 				}))
 			: [];
+		// 第 50 轮：从真实 tool_calls 派生决策护栏，UI 强制降级与假设展示（不依赖 LLM 文本）
+		aiMsg.decisionGuard = deriveDecisionGuard(aiMsg.toolCalls);
 		aiMsg.table = buildAnswerTable(aiMsg.text, aiMsg.toolCalls);
 		aiMsg.mode = data?.mode;
 		aiMsg.warnings = Array.isArray(data?.warnings)
 			? data.warnings.map((w: any) => String(w)).filter((w: string) => w.trim())
+			: [];
+		// C-1：把后端透传的 blocking_excluded 显式呈现给用户，避免只看到「少了几条建议」。
+		aiMsg.blockingExcluded = Array.isArray(data?.blocking_excluded)
+			? data.blocking_excluded.filter((b: any) => b && typeof b === 'object')
 			: [];
 		aiMsg.pending = false;
 		if (aiMsg.toolCalls.length) void loadSuggestions(true);
@@ -2311,6 +2352,27 @@ async function sendMessage(preset?: string) {
 		sending.value = false;
 		scrollToBottom();
 	}
+}
+
+/** C-1：阻断不是死路——把阻断原因带入可编辑追问草稿，用户可修改后重新提问或人工拆分 */
+function askAboutBlocking(b: AiBlockingExcluded) {
+	const waves = (b.waves || []).join('、');
+	const reasons = (b.reason || []).join('；');
+	inputText.value = `波次 ${waves} 因立库物理约束被阻断（${reasons}）。请按现场已标定设备参数重新拆分波次，并说明哪些波次可以继续生成建议。`;
+	ElMessage.info('已填入追问草稿，可修改后发送，或直接在业务页面人工拆分波次');
+}
+
+/** 第 50 轮 4.1：红块 → 标定 SOP 引导，避免现场缺 aisle_axis / 未标定而卡死 */
+function openCalibrationSop() {
+	ElMessageBox.alert(
+		'1) 补齐库位主数据 aisle_axis、layer_no、货格尺寸与设备参数（堆垛机速度/提升机速度/站台容量）；\n' +
+		'2) 通过 POST /calibration 按现场实测写入巷道跨数上限、垂直代价与 meters_per_grid；\n' +
+		'3) 旧版 distance_calibrated:false 须删除或改 null（真实系数 1.0/1.0 须显式 true），详见 config/calibration.yaml::sop.upgrade_from_round39；\n' +
+		'4) 按《现场验收checklist.md》G-3 做 ≥20 条真实路线标定回放，偏差在容差内再重跑波次。\n' +
+		'在标定完成前，blocking 波次不进入建议中心、不可审批执行（fail-closed，不是 0 条建议）。',
+		'立库物理参数标定引导 SOP',
+		{ confirmButtonText: '我知道了', type: 'warning' },
+	).catch(() => undefined);
 }
 
 function onEnter(e: KeyboardEvent) {
@@ -2333,7 +2395,7 @@ function handleClearFromDialog() {
 	if (dialogMode.value) clearChat();
 }
 
-function toolSummary(tc: AiToolCall): string {
+function _toolSummary(tc: AiToolCall): string {
 	if (tc?.error) return String(tc.error).slice(0, 90);
 	const r: any = tc?.result;
 	if (r == null) return '无返回内容';
@@ -2588,7 +2650,7 @@ function humanizeContent(content: any, preferredGroupKeys?: string[]): { rows: H
 		}
 	};
 
-	const walk = (node: any, depth: number) => {
+	const walk = (node: any, depth: number, inDataQuality = false) => {
 		if (depth > 4 || rows.length > 160) return;
 		if (Array.isArray(node)) {
 			const items = node.slice(0, 40);
@@ -2632,12 +2694,14 @@ function humanizeContent(content: any, preferredGroupKeys?: string[]): { rows: H
 		if (depth > 0) addSkuPair(node);
 		Object.keys(node).forEach((k) => {
 			if (SKIP_KEYS.has(k)) return;
+			// P1-G：data_quality 内旧字段 confidence/recommendation_confidence 不渲染
+			if (inDataQuality && (k === 'confidence' || k === 'recommendation_confidence')) return;
 			if (k === 'sku_name' || k === 'skuName' || k === 'item_name' || k === 'product_name') return;
 			const v = node[k];
 			if (v && typeof v === 'object' && !Array.isArray(v) && ('value' in v || 'unit' in v)) {
 				addMeasure(k, v);
 			} else if (v && typeof v === 'object') {
-				walk(v, depth + 1);
+				walk(v, depth + 1, k === 'data_quality');
 			} else {
 				addRow(k, v);
 			}
@@ -2791,7 +2855,11 @@ function actorLabel(actor: any): string {
 }
 
 function statusLabel(s: string): string {
-	return ({ pending: '待审批', approved: '已批准', executed: '已执行', failed: '执行失败', rejected: '已驳回', cancelled: '已撤销审批', rolled_back: '执行后回滚' } as Record<string, string>)[s] || s || '未知';
+	const labels: Record<string, string> = { pending: '待审批', approved: '已批准', executed: '已执行', failed: '执行失败', rejected: '已驳回', cancelled: '已撤销审批', rolled_back: '执行后回滚' };
+	// 审计留痕模式（audit_only）：executed 只表示审批流完成，未写业务库，避免客户误读为真实执行。
+	const isAuditOnly = healthInfo.value?.execution_mode === 'audit_only';
+	if (s === 'executed' && isAuditOnly) return AUDIT_ONLY_EXECUTED_LABEL;
+	return labels[s] || s || '未知';
 }
 
 
@@ -2976,7 +3044,7 @@ function summaryOf(s: AiSuggestion): string {
 	return text.slice(0, 100);
 }
 
-function paramNames(t: AiToolMeta): string {
+function _paramNames(t: AiToolMeta): string {
 	const props = t?.parameters?.properties;
 	const names = props && typeof props === 'object' ? Object.keys(props) : [];
 	return names.length ? `参数：${names.join(' / ')}` : '无入参';
@@ -3035,7 +3103,7 @@ async function postFallback(path: string, body: Record<string, unknown>) {
 	try {
 		payload = await response.json();
 	} catch {
-
+		/* 预期降级：忽略可选读取失败并保留已有值 */
 	}
 	if (!response.ok) {
 		const err: any = new Error(payload?.detail || `HTTP ${response.status}`);
@@ -3054,7 +3122,7 @@ function track(id: number, on: boolean) {
 }
 
 async function approve(row: AiSuggestion) {
-	let note = '';
+	let note: string;
 	try {
 		const r = await ElMessageBox.prompt('可填写审批备注（可选），确认后将按审计模式执行建议。', `批准建议 #${row.id}`, {
 			confirmButtonText: '确认批准',
@@ -3085,7 +3153,7 @@ async function approve(row: AiSuggestion) {
 }
 
 async function reject(row: AiSuggestion) {
-	let reason = '';
+	let reason: string;
 	try {
 		const r = await ElMessageBox.prompt('请填写驳回原因，驳回后该建议不可再次审批。', `驳回建议 #${row.id}`, {
 			confirmButtonText: '确认驳回',
@@ -3335,7 +3403,7 @@ function executionAvailability(row: AiSuggestion): { ok: boolean; reason: string
 	return { ok: false, reason: '该类型未登记执行策略，禁止确认写入' };
 }
 
-function executionMark(id: number): string {
+function _executionMark(id: number): string {
 	const t = executionTraces[id];
 	if (!t) return '';
 	return pickField(t, 'external_no', 'externalNo') || (t.external_id != null ? `#${t.external_id}` : '');
@@ -3508,7 +3576,7 @@ async function executeWave(row: AiSuggestion): Promise<ExecResult> {
 	try {
 		const d = wmsPayload(await wmsWaveApi.getDetail(waveId));
 		waveNo = pickField(d, 'orderNo', 'waveNo', 'no') || waveNo;
-	} catch {  }
+	} catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 
 	let issued = false;
 	let warning = '';
@@ -3720,7 +3788,7 @@ async function postExecutionTrace(row: AiSuggestion, result: ExecResult): Promis
 			}
 		}
 		let payload: any = null;
-		try { payload = await response.json(); } catch {  }
+		try { payload = await response.json(); } catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 		if (!response.ok) throw new Error(payload?.detail || `HTTP ${response.status}`);
 		console.info('[AI Copilot] 执行留痕成功', row.id, payload);
 		return payload;
@@ -3743,7 +3811,7 @@ function saveLocalTrace(row: AiSuggestion, result: ExecResult, remote: any | nul
 		source: remote ? 'ai-service' : 'local',
 	};
 	executionTraces[row.id] = trace;
-	try { localStorage.setItem(`${TRACE_KEY_PREFIX}${row.id}`, JSON.stringify(trace)); } catch {  }
+	try { localStorage.setItem(`${TRACE_KEY_PREFIX}${row.id}`, JSON.stringify(trace)); } catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 }
 
 function hydrateTraces() {
@@ -3765,7 +3833,7 @@ function hydrateTraces() {
 				chainCtx[id] = saved.ctx || {};
 			}
 		}
-	} catch {  }
+	} catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 }
 
 
@@ -3775,7 +3843,7 @@ function ensureChain(id: number | null) {
 	if (!trace) return null;
 	if (!chainDone[id]) {
 		let saved: any = null;
-		try { saved = JSON.parse(localStorage.getItem(`${CHAIN_PREFIX}${id}`) || 'null'); } catch {  }
+		try { saved = JSON.parse(localStorage.getItem(`${CHAIN_PREFIX}${id}`) || 'null'); } catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 		chainDone[id] = Array.isArray(saved?.done)
 			? saved.done
 			: (Array.isArray(trace.detail?.chain_done) ? trace.detail.chain_done : []);
@@ -3800,6 +3868,7 @@ function chainFor(id: number | null) {
 	const rawDefs = CHAIN_DEFS[trace.execution_type];
 	if (!rawDefs) return null;
 	const ctx = ensureChain(id);
+	if (!ctx) return null;
 	const defs = rawDefs.filter((s) => {
 		if (['qcStart', 'qcSubmit'].includes(s.input) && ctx.needQc === false) return false;
 		if (s.input === 'issueSources' && !(ctx.waveId || ctx.orderId || ctx.outboundOrderId)) return false;
@@ -3813,11 +3882,11 @@ function chainFor(id: number | null) {
 function persistChain(id: number) {
 	try {
 		localStorage.setItem(`${CHAIN_PREFIX}${id}`, JSON.stringify({ done: chainDone[id] || [], ctx: chainCtx[id] || {} }));
-	} catch {  }
+	} catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 	const trace = executionTraces[id];
 	if (trace) {
 		trace.detail = { ...(trace.detail || {}), chain_done: chainDone[id] || [], chain_ctx: chainCtx[id] || {} };
-		try { localStorage.setItem(`${TRACE_KEY_PREFIX}${id}`, JSON.stringify(trace)); } catch {  }
+		try { localStorage.setItem(`${TRACE_KEY_PREFIX}${id}`, JSON.stringify(trace)); } catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 	}
 }
 
@@ -3847,14 +3916,14 @@ async function refreshInboundContext(ctx: Record<string, any>) {
 		const order = detail?.inboundOrder || detail || {};
 		ctx.needQc = !!order.needQc;
 		ctx.docNo = order.orderNo || ctx.docNo || '';
-	} catch {  }
+	} catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 	if (ctx.needQc && !ctx.qcOrderId) {
 		try {
 			const page: any = wmsPayload(await wmsQcOrderApi.getPage({ keyword: ctx.docNo, page: 1, pageSize: 10 }));
 			const items: any[] = Array.isArray(page?.items) ? page.items : [];
 			const hit = items.find((r) => Number(r.status) === 1) || items[0];
 			if (hit?.id) ctx.qcOrderId = Number(hit.id);
-		} catch {  }
+		} catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 	}
 	if (!ctx.putawayTaskId) {
 		try {
@@ -3864,7 +3933,7 @@ async function refreshInboundContext(ctx: Record<string, any>) {
 				|| items.find((r) => Number(r.inboundOrderId) === inboundId)
 				|| items[0];
 			if (hit?.id) ctx.putawayTaskId = Number(hit.id);
-		} catch {  }
+		} catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 	}
 }
 
@@ -4115,7 +4184,7 @@ async function openNextStep() {
 						nextForm.needMovePallet = !!pre?.needMovePallet;
 						nextForm.moveTargetLocationId = pre?.moveTargets?.[0]?.locationId;
 						if (pre?.defaultContainerCode) nextForm.containerCode = pre.defaultContainerCode;
-					} catch {  }
+					} catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 				}
 				break;
 			}
@@ -4247,7 +4316,7 @@ async function submitNextStep() {
 					const items: any[] = Array.isArray(page?.items) ? page.items : [];
 					const task = items.find((t: any) => Number(t.status) === 1) || items[0];
 					if (task?.id) ctx.tasks = [{ taskId: task.id, taskNo: task.taskNo || '' }];
-				} catch {  }
+				} catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 				break;
 			}
 			case 'checkStart': {
@@ -4291,7 +4360,7 @@ async function submitNextStep() {
 					const items: any[] = Array.isArray(page?.items) ? page.items : [];
 					const task = items.find((t: any) => Number(t.status) === 1) || items[0];
 					if (task?.id) ctx.tasks = [{ taskId: task.id, taskNo: task.taskNo || '' }];
-				} catch {  }
+				} catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 				break;
 			}
 			case 'taskStart': {
@@ -4478,7 +4547,7 @@ async function viewTrace(row: AiSuggestion) {
 		}
 		if (!response.ok) { traceError.value = `加载留痕失败（HTTP ${response.status}），当前显示本地执行记录`; return; }
 		let payload: any = null;
-		try { payload = await response.json(); } catch {  }
+		try { payload = await response.json(); } catch { /* 预期降级：忽略可选读取失败并保留已有值 */ }
 		traceData.value = payload?.trace ?? payload?.items ?? payload ?? executionTraces[row.id] ?? null;
 	} catch {
 		traceError.value = '无法连接 AI 服务（8100），当前显示本地执行记录';
@@ -5907,6 +5976,77 @@ onBeforeUnmount(() => {
 }
 .copilot__warning-item {
 	padding-left: 2px;
+}
+.copilot__decision-guard {
+	margin-top: 8px;
+	padding: 8px 10px;
+	border-radius: 7px;
+	background: rgba(245, 168, 66, 0.08);
+	border: 1px solid rgba(245, 168, 66, 0.32);
+	color: #ffd9a8;
+	font-size: 11px;
+	line-height: 1.7;
+}
+.copilot__decision-guard-title {
+	font-weight: 600;
+	margin-bottom: 4px;
+	letter-spacing: 0.5px;
+}
+.copilot__decision-guard-item { padding: 2px 0; }
+.copilot__decision-guard-item.is-degraded { color: #ffb3b3; }
+.copilot__auth-scope {
+	margin: 6px 14px 0;
+	padding: 6px 10px;
+	border-radius: 6px;
+	background: rgba(245, 82, 82, 0.06);
+	border: 1px solid rgba(245, 82, 82, 0.22);
+	color: var(--danger);
+	font-size: 11px;
+	line-height: 1.6;
+}
+.copilot__audit-only-note {
+	margin-left: 8px;
+	padding: 2px 6px;
+	border-radius: 4px;
+	background: rgba(245, 82, 82, 0.06);
+	border: 1px solid rgba(245, 82, 82, 0.22);
+	color: var(--danger);
+	font-size: 11px;
+	font-weight: 400;
+}
+.copilot__blocked {
+	margin-top: 8px;
+	padding: 8px 10px;
+	border-radius: 7px;
+	background: rgba(245, 82, 82, 0.08);
+	border: 1px solid rgba(245, 82, 82, 0.28);
+	color: #ffb3b3;
+	font-size: 11px;
+	line-height: 1.7;
+}
+.copilot__blocked-title {
+	font-weight: 600;
+	margin-bottom: 4px;
+	letter-spacing: 0.5px;
+}
+.copilot__blocked-item {
+	padding: 4px 0;
+	& + .copilot__blocked-item { border-top: 1px dashed rgba(245, 82, 82, 0.22); }
+}
+.copilot__blocked-head { font-weight: 600; }
+.copilot__blocked-reason { padding-left: 2px; }
+.copilot__blocked-notice { padding-left: 2px; opacity: 0.9; }
+.copilot__blocked-retry {
+	margin-top: 4px;
+	padding: 2px 8px;
+	border-radius: 5px;
+	border: 1px solid rgba(245, 82, 82, 0.4);
+	background: rgba(245, 82, 82, 0.12);
+	color: #ffd0d0;
+	font-size: 10px;
+	cursor: pointer;
+	&:hover:not(:disabled) { background: rgba(245, 82, 82, 0.22); }
+	&:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .copilot__raw-toggle {
 	margin: 6px 0 2px;

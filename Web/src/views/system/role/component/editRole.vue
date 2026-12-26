@@ -128,9 +128,9 @@ const submit = () => {
 // 叶子节点同行显示样式
 const treeNodeClass = (node: SysMenu) => {
 	let addClass = true; // 添加叶子节点同行显示样式
-	for (var key in node.children) {
+	for (const child of node.children ?? []) {
 		// 如果存在子节点非叶子节点，不添加样式
-		if (node.children[key].children?.length ?? 0 > 0) {
+		if ((child.children?.length ?? 0) > 0) {
 			addClass = false;
 			break;
 		}

@@ -1,22 +1,24 @@
-""
 from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Mapping
 
 from ..adapters.sql_adapter import SqlAdapter
 from ..algorithms.params import (
     algorithm_meta,
+    asrs_distance_guard,
     decision_time,
+    load_algorithm_params,
     page_meta,
     reason_code,
     section as algorithm_section,
 )
 from ..algorithms.reslot import suggest_reslot
 from ..algorithms.slotting import suggest_locations
-from ..algorithms.wave import suggest_waves
+from ..algorithms.wave import PRODUCTION_WAVE_STRATEGIES, evaluate_savings_demotion, suggest_waves
+from ..analytics.objective import compare_wave_strategies
 from ..domain.models import ToolResult
 from .registry import ToolRegistry, ToolDefinition
 
@@ -39,7 +41,6 @@ def _anchor(locations: list[Any]) -> tuple[tuple[float, float], str]:
 
 
 def _affinity_from_movements(movements: list[Any], sku_locations: dict[int, str]) -> dict[int, set[str]]:
-    ""
     cooccurrence: dict[str, set[int]] = defaultdict(set)
     for movement in movements:
         if movement.biz_no:
@@ -60,7 +61,6 @@ def _affinity_from_movements(movements: list[Any], sku_locations: dict[int, str]
 
 
 def _frequency_from_movements(movements: list[Any], days: int = 56) -> dict[int, Decimal]:
-    ""
     counts: dict[int, int] = defaultdict(int)
     for movement in movements:
         if (movement.movement_type == "SALES_OUT" or movement.direction in {2, -1}) and movement.quantity:
@@ -69,16 +69,88 @@ def _frequency_from_movements(movements: list[Any], days: int = 56) -> dict[int,
     return {sku_id: Decimal(count) / Decimal(span) for sku_id, count in counts.items()}
 
 
+def _missing_layer_quality(locations: list[Any], cfg: Mapping[str, Any]) -> dict[str, Any]:
+    """第 51 轮 §3.4：缺层号比例结构化先验检查；超阈值升级为 high（与 blocking 同级）。"""
+    master = (load_algorithm_params().get("master_data") or {})
+    threshold = float(
+        cfg.get("missing_layer_high_severity_pct")
+        or master.get("missing_layer_high_severity_pct", 20.0)
+    )
+    # 第 52 轮 §3.5：阈值来源与标定状态从参数真源读取，未标定时必须显式提示
+    threshold_source = str(cfg.get("missing_layer_high_severity_pct_source")
+                           or master.get("missing_layer_high_severity_pct_source", "expert_guess"))
+    threshold_calibrated = bool(cfg.get("missing_layer_high_severity_pct_calibrated")
+                                if cfg.get("missing_layer_high_severity_pct_calibrated") is not None
+                                else master.get("missing_layer_high_severity_pct_calibrated", False))
+    threshold_note = "" if threshold_calibrated else f"（{threshold}% 阈值未校准，source={threshold_source}，属经验值）"
+    base = {
+        "missing": 0, "total": len(locations or []), "missing_pct": 0.0,
+        "threshold_pct": threshold, "threshold_source": threshold_source,
+        "threshold_calibrated": threshold_calibrated, "threshold_note": threshold_note,
+        "severity": "none", "advice": None,
+    }
+    if not locations:
+        return base
+    if str(cfg.get("distance_model") or "").strip().lower() != "asrs_3d":
+        return base
+    if str(cfg.get("asrs_missing_layer_policy", "fail_closed")).strip().lower() != "fail_closed":
+        return base
+    missing = sum(1 for loc in locations if getattr(loc, "layer_no", None) is None)
+    if not missing:
+        return base
+    pct = round(missing / len(locations) * 100, 1)
+    high = pct > threshold
+    return {
+        "missing": missing,
+        "total": len(locations),
+        "missing_pct": pct,
+        "threshold_pct": threshold,
+        "threshold_source": threshold_source,
+        "threshold_calibrated": threshold_calibrated,
+        "threshold_note": threshold_note,
+        "severity": "high" if high else "warning",
+        "advice": (
+            f"缺层号比例 {pct}% > {threshold}%，建议先补齐层号主数据，不要开启 asrs_3d"
+            "（候选骤减可能导致建议数从 5 条降为 0 条；与 blocking 同级提示，不得按 0 层乐观近似）"
+            + threshold_note
+            if high else
+            "请在 G-3 现场标定回放前补齐层号主数据（不得按 0 层乐观近似）" + threshold_note
+        ),
+    }
+
+
+def _missing_layer_warning(locations: list[Any], cfg: Mapping[str, Any]) -> str:
+    """第 50 轮 4.2 / 第 51 轮 §3.4：asrs_3d 主数据质量先验巡检警告。"""
+    quality = _missing_layer_quality(locations, cfg)
+    if quality["severity"] == "none":
+        return ""
+    text = (
+        f"主数据质量先验：检测到 {quality['missing']}/{quality['total']} 个库位"
+        f"（{quality['missing_pct']}%）缺 layer_no，"
+        "asrs_3d + asrs_missing_layer_policy=fail_closed 下这些库位将被排除候选；"
+    )
+    if quality["severity"] == "high":
+        return text + f"【高危·与 blocking 同级】{quality['advice']}"
+    return text + quality["advice"]
+
+
 def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> ToolRegistry:
-    ""
 
     def suggest_waves_tool(
         warehouse_code: str | None = None,
-        max_orders_per_wave: int = 5,
+        max_orders_per_wave: int | None = None,
         strategy: str = "AUTO",
         local_search_iterations: int = 0,
     ) -> dict[str, Any]:
         try:
+            effective_strategy = str(strategy or "AUTO").upper()
+            # P1-1：SEED 已废弃，仅保留算法层等价性诊断入口，生产工具拒绝。
+            if effective_strategy == "SEED":
+                return ToolResult(
+                    ok=False, tool="suggest_waves",
+                    error="SEED 策略已废弃（与 AUTO 排序键等价），生产仅支持 AUTO/SKU/CATEGORY/PRIORITY；"
+                          "如需算法等价性诊断请直接调用算法层 suggest_waves",
+                ).model_dump()
             as_of = decision_time()
             requested = warehouse_code or None
             orders = adapter.pending_outbound_orders(warehouse_code=requested)
@@ -94,19 +166,97 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
             }
             capacity = algorithm_section("wave")
             skipped: list[dict[str, Any]] = []
+            effective_strategy = str(strategy or "AUTO").upper()
+            # 第 50 轮：AUTO 改为元策略，同批订单按收益函数在 AUTO/SKU/PRIORITY 中在线选优，
+            # 并把「AUTO 基线 vs 最优候选」的差距输出至 meta，杜绝「推荐 AUTO=最优」的误读。
+            auto_comparison: dict[str, Any] | None = None
+            selected_strategy = effective_strategy
+            if effective_strategy == "AUTO" and orders:
+                auto_comparison = compare_wave_strategies(
+                    orders,
+                    location_coords=coords,
+                    capacity=capacity,
+                    max_orders_per_wave=max_orders_per_wave,
+                    local_search_iterations=int(local_search_iterations or 0),
+                )
+                selected_strategy = str(auto_comparison.get("selected_strategy") or "AUTO")
+                if auto_comparison.get("comparable") and selected_strategy != "AUTO":
+                    warnings.append(
+                        f"AUTO 为稳健元策略而非每批最优：本批按当前未校准收益函数"
+                        f"选择 {selected_strategy}"
+                        f"（AUTO 基线 score={auto_comparison.get('auto_score')}，"
+                        f"最优 score={auto_comparison.get('best_score')}，"
+                        f"差 {auto_comparison.get('auto_vs_best_alternative_delta_pct')}%）；"
+                        "权重尚未业务标定，须人工确认"
+                    )
             suggestions = suggest_waves(
                 orders,
                 location_coords=coords,
                 max_orders_per_wave=max_orders_per_wave,
-                strategy=str(strategy or "AUTO").upper(),
+                strategy=selected_strategy,
                 capacity=capacity,
                 local_search_iterations=int(local_search_iterations or 0),
                 skipped_out=skipped,
             )
             if skipped:
                 needs_split = any("人工拆单" in str(row.get("reason", "")) for row in skipped)
-                suffix = "含单订单自身超容量，需人工拆单" if needs_split else "已拆到后续波次"
-                warnings.append(f"{len(skipped)} 条订单因容量硬约束未并入当前波次，{suffix}")
+                suffix = "含单订单自身超容量，需人工拆单" if needs_split else "最终未进入任何波次，请核对容量参数"
+                warnings.append(f"{len(skipped)} 条订单最终未能分波，{suffix}")
+            # P0-3：SAVINGS 已被合成数据证伪，强制警告并禁止自动审批（须人工逐条确认）。
+            score_comparison: dict[str, Any] | None = None
+            if effective_strategy == "SAVINGS":
+                demotion = evaluate_savings_demotion({
+                    "60": -5.1, "150": 18.1, "300": 14.4, "500": 6.0,
+                })
+                warnings.append(
+                    "SAVINGS 已自动降级为「仅诊断策略」（实验/仅诊断，与 SEED 同等待遇，"
+                    "不参与默认推荐）：仅优化物理距离，合成大样本下综合 score 劣于 AUTO "
+                    "（150 单 +18.1% / 300 单 +14.4% / 500 单 +6.0%），"
+                    f"连续 {demotion['max_consecutive_batches_over_threshold']} 批超过 "
+                    f"{demotion['threshold_pct']:g}% 降级阈值；禁止自动审批，建议改用 AUTO。"
+                    "是否仅适用于「节约步行优先、允许拆单/延迟」场景须业务签字，"
+                    "不得由算法默认替客户做价值判断。"
+                )
+                # P1-1：显式 SAVINGS 必须强制返回与 AUTO 的同样本对照，防止只看距离被误导。
+                auto_ref = suggest_waves(
+                    orders, location_coords=coords,
+                    max_orders_per_wave=max_orders_per_wave,
+                    strategy="AUTO", capacity=capacity,
+                    local_search_iterations=int(local_search_iterations or 0),
+                )
+                score_comparison = {
+                    "baseline": "AUTO",
+                    "candidate": "SAVINGS",
+                    "auto_wave_count": len(auto_ref),
+                    "savings_wave_count": len(suggestions),
+                    "auto_total_location_status": [
+                        item.location_status for item in auto_ref
+                    ],
+                    "savings_total_location_status": [
+                        item.location_status for item in suggestions
+                    ],
+                    "auto_blocking_waves": [
+                        item.wave_index for item in auto_ref
+                        if (item.physical_diagnostics or {}).get("blocking")
+                    ],
+                    "savings_blocking_waves": [
+                        item.wave_index for item in suggestions
+                        if (item.physical_diagnostics or {}).get("blocking")
+                    ],
+                    "savings_demotion": demotion,
+                    "note": "同批订单与容量参数对照；SAVINGS 相对 AUTO 的综合得分劣化已由合成大样本证伪，"
+                            "已自动降级为仅诊断策略，仅供距离优先诊断，不得据此自动审批",
+                }
+            # P0-3：物理约束超限/未标定的波次标 blocking 并排除出建议中心白名单。
+            blocking_waves = [
+                item.wave_index for item in suggestions
+                if (item.physical_diagnostics or {}).get("blocking")
+            ]
+            if blocking_waves:
+                warnings.append(
+                    f"波次 {blocking_waves} 因立库物理约束超限或未标定被标 blocking=true，"
+                    "已排除出建议中心白名单，须现场标定/人工拆分"
+                )
             return ToolResult(
                 ok=True,
                 tool="suggest_waves",
@@ -115,11 +265,27 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                 meta=page_meta(
                     len(suggestions), len(suggestions),
                     requires_confirmation=True,
-                    note="只读建议草稿，需人工确认后才可在业务系统成波",
+                    note="只读建议草稿，需人工确认后才可在业务系统成波；AUTO 为稳健元策略，非业务成本最优",
                     orders_considered=len(orders),
-                    strategy=str(strategy or "AUTO").upper(),
+                    strategy=effective_strategy,
+                    selected_strategy=selected_strategy,
                     skipped_orders=skipped[:20],
                     warnings=warnings,
+                    blocking_waves=blocking_waves,
+                    production_strategies=list(PRODUCTION_WAVE_STRATEGIES),
+                    score_comparison=score_comparison,
+                    auto_vs_best_alternative=(
+                        {k: v for k, v in auto_comparison.items() if k != "suggestions"}
+                        if auto_comparison is not None else None
+                    ),
+                    # P1-2/P1-3/P1-4：权重口径可观测 + 禁止跨批比 score + 合成数据边界
+                    objective_weights=(
+                        auto_comparison.get("weights") if auto_comparison is not None else None
+                    ),
+                    cross_batch_score_comparison_forbidden=True,
+                    synthetic_evidence_notice="合成数据只证明框架弹性，不是客户精度承诺",
+                    # SAVINGS 被证伪 + blocking 波次：禁止自动审批；其余策略保留人工确认。
+                    auto_approve_allowed=effective_strategy != "SAVINGS" and not blocking_waves,
                     as_of=as_of.isoformat(),
                     reason_code=reason_code(len(suggestions), no_data=not orders),
                 ),
@@ -166,6 +332,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
             affinity = _affinity_from_movements(movements, sku_locations)
             frequency = _frequency_from_movements(movements)
             rejected: list[dict[str, Any]] = []
+            guard = asrs_distance_guard(algorithm_section("slotting"), locations)
             suggestions = suggest_locations(
                 sku,
                 locations,
@@ -181,10 +348,39 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                 params=algorithm_section("slotting"),
                 rejected_out=rejected,
             )
+            # P0-A：fail-closed 空列表不是「0 个可用库位」，必须显式携带诊断码与提示。
+            fail_closed = bool(guard["fail_closed"])
+            fail_closed_notice = (
+                "未标定多层立库垂直代价，已拒绝输出库位建议（不是 0 个可用库位）；"
+                "请先通过 POST /calibration 完成现场标定后重新提问"
+                if fail_closed else ""
+            )
+            layer_section = algorithm_section("slotting")
+            layer_warning = _missing_layer_warning(locations, layer_section)
+            layer_quality = _missing_layer_quality(locations, layer_section)
+            meta_warnings = (
+                ([f"{len(rejected)} 个库位因超重/超容积/状态不可用被一票否决"] if rejected else [])
+                + guard["warnings"]
+                + ([fail_closed_notice] if fail_closed_notice else [])
+                + ([layer_warning] if layer_warning else [])
+            )
+            # 第 58 轮 P0-C：显式 warn 回退时仍产出平面诊断参考，但逐条标 blocking，
+            # 主链路据此排除出建议中心并触发前端红色阻断块，禁止审批执行。
+            asrs_blocking = bool(guard.get("blocking"))
+            rows = [item.model_dump(mode="json") for item in suggestions]
+            if asrs_blocking:
+                for row in rows:
+                    row["physical_diagnostics"] = {
+                        "blocking": True,
+                        "suggestion_center_whitelisted": False,
+                        "auto_approve_allowed": False,
+                        "data_source": guard["data_source"],
+                        "warnings": guard["warnings"],
+                    }
             return ToolResult(
                 ok=True,
                 tool="suggest_locations",
-                data=[item.model_dump(mode="json") for item in suggestions],
+                data=rows,
                 count=len(suggestions),
                 meta=page_meta(
                     len(suggestions), len(suggestions),
@@ -193,12 +389,23 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                     note="只读建议，不上架、不回写库位",
                     strategy=str(strategy or "AUTO").upper(),
                     rejected_locations=rejected[:20],
-                    warnings=[
-                        f"{len(rejected)} 个库位因超重/超容积/状态不可用被一票否决"
-                    ] if rejected else [],
+                    data_source=guard["data_source"],
+                    distance_model=guard["effective_distance_model"],
+                    fail_closed=fail_closed,
+                    not_zero_candidates=fail_closed,
+                    blocking=asrs_blocking,
+                    suggestion_center_whitelisted=not asrs_blocking,
+                    auto_approve_allowed=not asrs_blocking,
+                    warnings=meta_warnings,
+                    missing_layer_quality=(
+                        layer_quality if layer_quality["severity"] != "none" else None
+                    ),
                     as_of=as_of.isoformat(),
-                    reason_code=reason_code(
-                        len(suggestions), no_data=not locations, all_zero=bool(rejected) and not suggestions
+                    reason_code=(
+                        "asrs_distance_uncalibrated" if fail_closed
+                        else reason_code(
+                            len(suggestions), no_data=not locations, all_zero=bool(rejected) and not suggestions
+                        )
                     ),
                 ),
             ).model_dump()
@@ -238,13 +445,37 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                 sku_categories={sku.id: sku.category_id for sku in skus},
                 params=algorithm_section("reslot"),
             )
+            layer_section = algorithm_section("reslot")
+            layer_warning = _missing_layer_warning(locations, layer_section)
+            layer_quality = _missing_layer_quality(locations, layer_section)
+            asrs_guard = asrs_distance_guard(layer_section, locations)
+            asrs_blocking = bool(asrs_guard.get("blocking"))
+            payload = result.model_dump(mode="json")
+            if asrs_blocking:
+                for row in payload.get("suggestions") or []:
+                    if isinstance(row, dict):
+                        row["physical_diagnostics"] = {
+                            "blocking": True,
+                            "suggestion_center_whitelisted": False,
+                            "auto_approve_allowed": False,
+                            "data_source": asrs_guard["data_source"],
+                            "warnings": asrs_guard["warnings"],
+                        }
             return ToolResult(
                 ok=True,
                 tool="suggest_reslot",
-                data=result.model_dump(mode="json"),
+                data=payload,
                 meta=algorithm_meta(
                     requires_confirmation=True,
+                    data_source=asrs_guard["data_source"],
+                    blocking=asrs_blocking,
+                    suggestion_center_whitelisted=not asrs_blocking,
+                    auto_approve_allowed=not asrs_blocking,
                     note="只读建议，需人工复核后再移库",
+                    warning=layer_warning or None,
+                    missing_layer_quality=(
+                        layer_quality if layer_quality["severity"] != "none" else None
+                    ),
                     as_of=as_of.isoformat(),
                     reason_code=reason_code(1, no_data=not movements),
                 ),
@@ -255,13 +486,13 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
     registry.register(
         ToolDefinition(
             name="suggest_waves",
-            description="为待成波出库订单生成波次组合建议（同仓、SKU重合、同类目、优先级、就近库位、容量硬约束）；支持AUTO/SAVINGS/SEED策略；只读草稿，需人工确认。",
+            description="为待成波出库订单生成波次组合建议（同仓、SKU重合、同类目、优先级、就近库位、容量硬约束）；生产支持 AUTO/SKU/CATEGORY/PRIORITY；SAVINGS 已自动降级为仅诊断策略（实验/仅诊断，强制 warning + AUTO 对照、禁止自动审批），SEED 已废弃仅后端兼容；输出 weights.max_urgent_count/uncovered_weight_mode/weight_floor_applied，禁止跨批直接比 score；只读草稿，需人工确认。",
             parameters={
                 "type": "object",
                 "properties": {
                     "warehouse_code": {"type": "string", "description": "真实仓库编码；未明确指定时不要填写，禁止编造"},
                     "max_orders_per_wave": {"type": "integer", "description": "每波最多订单数，默认5"},
-                    "strategy": {"type": "string", "description": "策略：AUTO/SKU/CATEGORY/PRIORITY/SAVINGS/SEED，默认AUTO"},
+                    "strategy": {"type": "string", "enum": ["AUTO", "SKU", "CATEGORY", "PRIORITY", "SAVINGS", "SEED"], "description": "生产策略：AUTO/SKU/CATEGORY/PRIORITY（默认AUTO）；SAVINGS 仅显式距离优先诊断并强制返回 AUTO 对照；SEED 已废弃不可用"},
                     "local_search_iterations": {"type": "integer", "description": "SEED策略的SHIFT局部搜索迭代次数，默认0"},
                 },
                 "required": [],
@@ -278,7 +509,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                 "properties": {
                     "sku_code": {"type": "string", "description": "物料编码或名称"},
                     "quantity": {"type": "integer", "description": "数量，默认1"},
-                    "strategy": {"type": "string", "description": "策略：AUTO/NEAREST/WEIGHT/VOLUME/CATEGORY/COI，默认AUTO"},
+                    "strategy": {"type": "string", "enum": ["AUTO", "NEAREST", "WEIGHT", "VOLUME", "CATEGORY", "COI"], "description": "策略：AUTO/NEAREST/WEIGHT/VOLUME/CATEGORY/COI，默认AUTO"},
                     "top_n": {"type": "integer", "description": "返回条数，默认5"},
                     "warehouse_code": {"type": "string", "description": "真实仓库编码；未明确指定时不要填写，禁止编造"},
                 },

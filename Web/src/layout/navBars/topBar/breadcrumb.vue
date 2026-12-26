@@ -57,8 +57,7 @@ const isShowBreadcrumb = computed(() => {
 });
 // 面包屑点击时
 const onBreadcrumbClick = (v: RouteItem) => {
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars, no-unused-vars
-	const { redirect, path } = v;
+	const { redirect } = v;
 	if (redirect) router.push(redirect);
 	// 如果没有指定重定向，则不跳转
 	// else if (path) router.push(path);
@@ -76,7 +75,7 @@ const setLocalThemeConfig = () => {
 // 处理面包屑数据
 const getBreadcrumbList = (arr: RouteItems) => {
 	arr.forEach((item: RouteItem) => {
-		state.routeSplit.forEach((v: string, k: number, arrs: string[]) => {
+		state.routeSplit.forEach((_v: string, _k: number, arrs: string[]) => {
 			if (state.routeSplitFirst === item.path) {
 				state.routeSplitFirst += `/${arrs[state.routeSplitIndex]}`;
 				!state.breadcrumbList.find((a) => a.path === item.path) && state.breadcrumbList.push(item);

@@ -1,5 +1,4 @@
 /* tslint:disable */
-/* eslint-disable */
 /**
  * ApprovalFlow
  * <br/><u><b><font color='FF0000'> smf-软件</font></b></u>
@@ -11,7 +10,6 @@
  * https://github.com/swagger-api/swagger-codegen.git
  * Do not edit the class manually.
  */
-import { Filter } from './filter';
 import { FilterLogicEnum } from './filter-logic-enum';
 import { FilterOperatorEnum } from './filter-operator-enum';
 /**

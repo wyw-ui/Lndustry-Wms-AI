@@ -49,7 +49,7 @@ var props = defineProps({
 });
 
 const emit = defineEmits(['reloadTable']);
-const ruleFormRef = ref();
+const _ruleFormRef = ref();
 
 const state = reactive({
 	loading: false,
@@ -85,7 +85,7 @@ const state = reactive({
 	],
 });
 
-const rules = ref<FormRules>({});
+const _rules = ref<FormRules>({});
 
 onMounted(() => {});
 
@@ -94,12 +94,12 @@ const openDialog = (row: any) => {
 	state.isShowDialog = true;
 };
 
-const closeDialog = () => {
+const _closeDialog = () => {
 	emit('reloadTable');
 	state.isShowDialog = false;
 };
 
-const cancel = () => {
+const _cancel = () => {
 	state.isShowDialog = false;
 };
 

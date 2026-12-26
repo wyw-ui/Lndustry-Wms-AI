@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import asyncio
@@ -11,7 +10,6 @@ from .ollama_client import OllamaClient
 
 
 def to_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    ""
     result: list[dict[str, Any]] = []
     pending_ids: list[str] = []
     for item in messages:
@@ -46,7 +44,6 @@ def to_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class OpenAiCompatibleClient:
-    ""
 
     def __init__(
         self,
@@ -122,7 +119,6 @@ class OpenAiCompatibleClient:
         raise RuntimeError(f"vLLM/OpenAI 调用失败（重试 {self.max_retries} 次）: {detail}")
 
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
-        ""
         if not texts:
             return []
         async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -151,7 +147,6 @@ class OpenAiCompatibleClient:
 
 
 def normalize_openai_response(response: dict[str, Any]) -> dict[str, Any]:
-    ""
     choices = response.get("choices") or []
     raw_message = (choices[0].get("message") if choices else None) or {}
     tool_calls: list[dict[str, Any]] = []
@@ -182,7 +177,6 @@ def normalize_openai_response(response: dict[str, Any]) -> dict[str, Any]:
 
 
 def create_llm_client(settings: Any) -> OllamaClient | OpenAiCompatibleClient:
-    ""
     backend = str(getattr(settings, "llm_backend", "ollama") or "ollama").strip().lower()
     base_url = str(getattr(settings, "llm_base_url", "") or "").strip()
     model = str(getattr(settings, "llm_model", "") or "").strip()

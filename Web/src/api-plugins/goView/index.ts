@@ -1,5 +1,4 @@
 /* tslint:disable */
-/* eslint-disable */
 /**
  * DingTalk
  * 集成钉钉开放平台<br/><u><b><font color='FF0000'> smf-软件</font></b></u>

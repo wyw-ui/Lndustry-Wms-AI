@@ -78,7 +78,6 @@ const fetchMultiLang = async () => {
             entityName: props.entityName,
             entityId: props.entityId,
             fieldName: props.fieldName,
-            pageSize: 200,
         })
         .then((res) => res.data.result);
     return result ?? [];

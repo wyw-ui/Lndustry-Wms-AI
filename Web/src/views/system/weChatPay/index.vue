@@ -207,7 +207,7 @@ const doRefund = async (orderInfo: any) => {
 		});
 };
 
-const amountFormatter = (row: any, column: any, cellValue: number, index: number) => {
+const amountFormatter = (_row: any, _column: any, cellValue: number, _index: number) => {
 	return (cellValue / 100).toFixed(2);
 };
 

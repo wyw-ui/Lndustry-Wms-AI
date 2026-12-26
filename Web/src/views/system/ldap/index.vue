@@ -179,7 +179,7 @@ const syncDomainOrg = (row: any) => {
 		cancelButtonText: '取消',
 		type: 'warning',
 	}).then(async () => {
-		await getAPI(SysLdapApi).apiSysLdapSyncOrgPost({ id: row.id });
+		await getAPI(SysLdapApi).apiSysLdapSyncDeptPost({ id: row.id });
 		handleQuery();
 		ElMessage.success('删除成功');
 	}).catch(() => {});

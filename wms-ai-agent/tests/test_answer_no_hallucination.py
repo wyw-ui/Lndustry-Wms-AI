@@ -94,8 +94,9 @@ def _execute_result(name: str, result: dict, arguments: dict | None = None) -> l
     ]
 
 
-def test_query_inventory_numbers_are_verbatim_and_no_follow_up():
-    # 主模型调用合法时不再跑独立分类器，查询类走确定性渲染。
+def test_query_inventory_numbers_are_verbatim_and_no_follow_up(monkeypatch):
+    # P1-3 一致性校验默认开启（只打标不干预）；本测试锁定显式关闭时的单 LLM 调用语义。
+    monkeypatch.setenv("AI_KNOWN_TOOL_CONSISTENCY_CHECK", "0")
     client = FakeClient([
         {"message": {"tool_calls": [_tool_call("query_inventory", {"limit": 100})]}},
     ])
@@ -162,7 +163,8 @@ def test_hallucinated_numbers_are_rejected():
     assert has_hallucinated_number("账面量 400.0000，可用量 383.0000", executed) is False
 
 
-def test_suggestion_tool_still_uses_llm_summarization():
+def test_suggestion_tool_still_uses_llm_summarization(monkeypatch):
+    monkeypatch.setenv("AI_KNOWN_TOOL_CONSISTENCY_CHECK", "0")
     suggestion = {
         "ok": True,
         "tool": "suggest_waves",

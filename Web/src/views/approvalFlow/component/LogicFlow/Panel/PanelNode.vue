@@ -47,6 +47,7 @@ const state = reactive({
 });
 
 const dragNode = (item: any) => {
+	if (!props.lf) return;
 	props.lf.dnd.startDrag({
 		type: item.type,
 	});

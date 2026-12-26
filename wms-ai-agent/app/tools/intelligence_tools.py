@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -13,6 +12,9 @@ from ..algorithms.params import (
     reason_code,
     section as algorithm_section,
 )
+from ..algorithms.forecast_quality import apply_degradation, evaluate_forecast_quality
+from ..algorithms.intermittent import method_comparison_matrix
+from ..forecast.ml_forecast import backtest_and_forecast
 from ..algorithms.intelligence import (
     detect_anomalies,
     forecast_demand,
@@ -32,6 +34,54 @@ def _movements(adapter: SqlAdapter, as_of: datetime, weeks: int = 8) -> list[Any
     return adapter.analysis_movements(since=as_of - timedelta(weeks=weeks))
 
 
+def _ml_movements(
+    adapter: SqlAdapter,
+    as_of: datetime,
+    ml_cfg: dict[str, Any],
+    base_movements: list[Any],
+    base_weeks: int = 8,
+) -> list[Any]:
+    """ML 对照模型按日历跨度判定样本量（训练+留出默认 45+14=59 天），
+    超过基线 8 周窗口时单独拉长流水窗口，避免永远 insufficient。"""
+    try:
+        min_train = max(28, int(ml_cfg.get("min_train_days", 45) or 45))
+        holdout = max(7, int(ml_cfg.get("holdout_days", 14) or 14))
+    except (TypeError, ValueError):
+        min_train, holdout = 45, 14
+    required_weeks = (min_train + holdout + 7 + 6) // 7
+    if required_weeks <= base_weeks:
+        return base_movements
+    return _movements(adapter, as_of, weeks=required_weeks)
+
+
+def _intermittent_series(movements: list[Any], as_of: datetime) -> dict[str, list[float]]:
+    """按 SKU 汇总含零出库日的日序列，供方法对比矩阵使用（工具层纯计算）。"""
+    from collections import defaultdict
+
+    from ..algorithms.intelligence import _is_outbound
+
+    by_sku: dict[int, dict[Any, float]] = defaultdict(dict)
+    codes: dict[int, str] = {}
+    for movement in movements:
+        if not _is_outbound(movement) or not movement.occurred_at:
+            continue
+        if movement.occurred_at.date() > as_of.date():
+            continue
+        code = movement.sku_code or movement.sku_name or str(movement.sku_id)
+        codes.setdefault(movement.sku_id, code)
+        day = movement.occurred_at.date()
+        by_sku[movement.sku_id][day] = by_sku[movement.sku_id].get(day, 0.0) + abs(float(movement.quantity))
+    result: dict[str, list[float]] = {}
+    for sku_id, daily in by_sku.items():
+        if not daily:
+            continue
+        ordered = sorted(daily.items())
+        first, last = ordered[0][0], ordered[-1][0]
+        span = (last - first).days + 1
+        result[codes[sku_id]] = [daily.get(first + timedelta(days=offset), 0.0) for offset in range(span)]
+    return result
+
+
 def _pick_sku(adapter: SqlAdapter, sku_code: str | None, movements: list[Any]) -> str | None:
     if sku_code:
         return sku_code
@@ -49,12 +99,64 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             as_of = decision_time()
             movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
+            forecast_cfg = algorithm_section("forecast")
             result = forecast_demand(
                 movements, selected, days=int(days if days is not None else 7),
-                params=algorithm_section("forecast"),
+                params=forecast_cfg,
                 as_of=as_of,
             )
+            quality = evaluate_forecast_quality(movements, as_of, params=forecast_cfg)
+            result = apply_degradation(result, quality, movements, as_of)
+
+            # ML 对照模型（默认启用）：与基线并列输出，现场按 MAPE 选择主模型。
+            ml_results: dict[str, Any] = {}
+            ml_cfg = forecast_cfg.get("ml") or {}
+            if bool(ml_cfg.get("enabled", True)) and result:
+                ml_movements = _ml_movements(adapter, as_of, ml_cfg, movements)
+                for row in result[:10]:
+                    try:
+                        ml = backtest_and_forecast(
+                            ml_movements, int(row["sku_id"]), as_of,
+                            horizon_days=int(row.get("horizon_days") or days or 7),
+                            factor_cfg=forecast_cfg.get("external_factors"),
+                            model_cfg=ml_cfg,
+                        )
+                        ml_results[str(row.get("sku_code") or row["sku_id"])] = ml
+                    except Exception as exc:  # noqa: BLE001
+                        ml_results[str(row.get("sku_code") or row["sku_id"])] = {
+                            "status": "error", "error": str(exc)
+                        }
+            # 第 49 轮：留出期有真实出库但无预测行的 SKU 必须显式输出 unpredicted 行，
+            # 不得静默丢（否则覆盖率缺口只存在于报告文字，契约消费方看不到）。
+            for gap in (quality.get("unpredicted_skus") or []):
+                result.append({
+                    "sku_id": gap.get("sku_id"),
+                    "sku_code": gap.get("sku_code"),
+                    "horizon_days": gap.get("horizon_days"),
+                    "forecast_qty": None,
+                    "actual_holdout_qty": gap.get("actual_holdout_qty"),
+                    "confidence": "low",
+                    "decision_usable": False,
+                    "degraded": True,
+                    "unpredicted": True,
+                    "reason": gap.get("reason"),
+                    "method_display": (
+                        f"留出验证期有真实出库但训练期信号不足，未生成预测行（{gap.get('reason')}）；"
+                        "显式标 unpredicted=true、decision_usable=false，不得按 0 需求静默处理。"
+                    ),
+                })
             returned = min(len(result), 10)
+            # P0-2（可选增强）：间歇需求方法对比矩阵，仅当 forecast.intermittent_matrix.enabled
+            # 开启时计算，输出到 meta 供现场按 SKU 档位选方法；不改变主预测值。
+            intermittent_matrix: dict[str, Any] | None = None
+            im_cfg = forecast_cfg.get("intermittent_matrix") or {}
+            if bool(im_cfg.get("enabled", False)):
+                try:
+                    intermittent_matrix = method_comparison_matrix(
+                        _intermittent_series(movements, as_of), cfg=im_cfg
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    intermittent_matrix = {"status": "error", "error": str(exc)}
             return ToolResult(
                 ok=True,
                 tool="forecast_demand",
@@ -66,6 +168,9 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     requires_confirmation=True,
                     as_of=as_of.isoformat(),
                     reason_code=reason_code(len(result), no_data=not movements),
+                    forecast_quality=quality,
+                    ml_baseline_comparison=ml_results,
+                    intermittent_method_matrix=intermittent_matrix,
                 ),
             ).model_dump()
         except Exception as exc:
@@ -89,7 +194,8 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                 adapter.stock_warnings(),
                 horizon_days=int(horizon_days if horizon_days is not None else 14),
                 receipts=adapter.inbound_receipts(),
-                params=algorithm_section("inbound"),
+                # 风险阈值（risk_high_days/risk_medium_days）在 forecast 段，在途参数在 inbound 段
+                params={**algorithm_section("forecast"), **algorithm_section("inbound")},
                 as_of=as_of,
             )
             returned = min(len(result), 10)
@@ -126,15 +232,37 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             inventory = adapter.query_inventory(
                 warehouse_code=warehouse_code or None, limit=200
             )
+            replenishment_cfg = algorithm_section("replenishment")
+            # P0-3（可选增强）：注入统计学安全库存配置；如配置启用但未给 demand_stddev，
+            # 从历史出库日序列按 SKU 分别计算标准差并注入（不能用跨 SKU 平均值，
+            # 否则低销量 SKU 会套用高销量 SKU 的波动率）；无历史的 SKU 由算法内部用 CV 兜底并披露。
+            ss_cfg = dict(replenishment_cfg.get("safety_stock") or {})
+            if ss_cfg.get("enabled") and not ss_cfg.get("demand_stddev"):
+                import statistics
+
+                series = _intermittent_series(movements, as_of)
+                sigma_by_sku = {
+                    code: float(statistics.pstdev(values))
+                    for code, values in series.items()
+                    if len(values) >= 2
+                }
+                if sigma_by_sku:
+                    ss_cfg["demand_stddev_by_sku"] = sigma_by_sku
             result = suggest_replenishment(
                 forecasts,
                 inventory,
                 adapter.stock_warnings(),
                 lead_time_days=int(
-                    algorithm_section("replenishment").get("lead_time_days", 3)
+                    replenishment_cfg.get("lead_time_days", 3)
                 ),
                 receipts=adapter.inbound_receipts(),
-                params=algorithm_section("inbound"),
+                params={
+                    **algorithm_section("inbound"),
+                    "cross_warehouse_shortage_policy": replenishment_cfg.get(
+                        "cross_warehouse_shortage_policy", "max_gap"
+                    ),
+                    "safety_stock": ss_cfg,
+                },
                 as_of=as_of,
             )
             returned = min(len(result), 10)
@@ -450,7 +578,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             {
                 "wave_no": "波次号，可选",
                 "warehouse_code": "真实仓库编码，可选，禁止编造",
-                "routing_strategy": "路径策略：NEAREST/S_SHAPE/RETURN，默认NEAREST",
+                "routing_strategy": "路径策略：NEAREST/S_SHAPE/RETURN/OPTIMIZED(NEAREST+2-opt局部改进)，默认NEAREST",
             },
             ["suggest_pick_path_tool", None],
         ),
@@ -466,10 +594,17 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
         "predict_maintenance_tool": predict_maintenance_tool,
         "suggest_pick_path_tool": suggest_pick_path_tool,
     }
+    # P1-E：枚举参数声明式强校验，非法值直接拒绝并返回可选清单，不静默 fallback 到 AUTO。
+    enum_schemas: dict[str, dict[str, list[str]]] = {
+        "suggest_pick_path": {
+            "routing_strategy": ["NEAREST", "S_SHAPE", "RETURN", "OPTIMIZED"],
+        },
+    }
     for name, description, properties, handler_spec in definitions:
         required: list[str] = []
         if name == "suggest_locations":
             required = ["sku_code"]
+        enums = enum_schemas.get(name, {})
         registry.register(
             ToolDefinition(
                 name=name,
@@ -480,6 +615,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                         key: {
                             "type": "integer" if key in {"days", "horizon_days"} else "string",
                             "description": value,
+                            **({"enum": enums[key]} if key in enums else {}),
                         }
                         for key, value in properties.items()
                     },

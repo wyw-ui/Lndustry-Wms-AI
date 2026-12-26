@@ -21,7 +21,8 @@ def test_contract_is_machine_readable_single_source() -> None:
 
 def test_execution_config_resolves_contract_ref() -> None:
     config = ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.yaml", "api")
-    assert config.api_endpoint("suggest_replenishment") == "/api/wmsInventory/refreshTotal"
+    assert config.api_endpoint("suggest_replenishment") == "/api/wmsAiExecution/order"
+    assert "refreshTotal" not in config.api_endpoint("suggest_replenishment")
     assert config.api_endpoint("suggest_waves") == "/api/wmsWave/addWave"
     assert config.api_precheck("suggest_replenishment")["url"] == "/api/wmsInventory/page"
 
@@ -81,5 +82,9 @@ def test_execution_config_exposes_idempotency_lookup_only_for_work_order() -> No
     create = config.api_idempotency_config("forecast_demand")
     assert create["enabled"] is True
     assert create["lookup"]["path"] == "/api/wmsAiExecution/bySuggestion"
-    # refreshTotal 不在 apply_contract_refs，不得误纳入读回承诺。
-    assert config.api_idempotency_config("suggest_replenishment") == {}
+    # suggest_replenishment 已改走 wmsAiExecution.create，具备统一幂等；
+    # refreshTotal 被代码黑名单禁止，不得出现在任何执行映射中。
+    replenishment = config.api_idempotency_config("suggest_replenishment")
+    assert replenishment["enabled"] is True
+    assert "refreshTotal" not in str(replenishment)
+    assert "wmsInventory.refreshTotal" not in str(config.api_endpoint("suggest_replenishment"))

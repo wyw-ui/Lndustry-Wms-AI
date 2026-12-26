@@ -229,7 +229,7 @@ export default {
 				};
 			}
 		},
-		dragFinish: function (e) {
+		dragFinish: function (_e) {
 			if (this.isMoving && !this.isPassing) {
 				if (Math.abs(this.ranRotate - this.cRotate) > this.diffDegree) {
 					this.isOk = true;

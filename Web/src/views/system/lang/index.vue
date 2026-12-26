@@ -68,7 +68,7 @@ const batchDelSysLang = () => {
     cancelButtonText: "取消",
     type: "warning",
   }).then(async () => {
-    const ids = state.selectData.map((item) => item.id);
+    const _ids = state.selectData.map((item) => item.id);
     //await getAPI(SysLangApi).apiSysLangBatchDeletePost({ ids });
     state.selectData = [];
     handleQuery();

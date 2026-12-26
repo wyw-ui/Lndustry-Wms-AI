@@ -1,0 +1,76 @@
+name: Web Frontend CI
+
+on:
+  push:
+    paths:
+      - 'Web/src/**'
+      - 'Web/scripts/frontend-gate.mjs'
+      - 'Web/scripts/frontend-gate-lib.mjs'
+      - 'Web/scripts/frontend-gate-selfcheck.mjs'
+      - 'Web/scripts/smoke-blocking-excluded.mjs'
+      - 'Web/scripts/smoke-decision-guard.mjs'
+      - 'Web/scripts/check_frontend_debt_zero.mjs'
+      - 'Web/scripts/options_api_sfc_exclusions.json'
+      - 'Web/lang/*.d.ts'
+      - 'Web/eslint.config.mjs'
+      - 'Web/package.json'
+      - 'Web/pnpm-lock.yaml'
+      - 'Web/tsconfig.json'
+      - '.github/workflows/frontend-ci.yml'
+  pull_request:
+    paths:
+      - 'Web/src/**'
+      - 'Web/scripts/frontend-gate.mjs'
+      - 'Web/scripts/frontend-gate-lib.mjs'
+      - 'Web/scripts/frontend-gate-selfcheck.mjs'
+      - 'Web/scripts/smoke-blocking-excluded.mjs'
+      - 'Web/scripts/smoke-decision-guard.mjs'
+      - 'Web/scripts/check_frontend_debt_zero.mjs'
+      - 'Web/scripts/options_api_sfc_exclusions.json'
+      - 'Web/lang/*.d.ts'
+      - 'Web/eslint.config.mjs'
+      - 'Web/package.json'
+      - 'Web/pnpm-lock.yaml'
+      - 'Web/tsconfig.json'
+      - '.github/workflows/frontend-ci.yml'
+
+jobs:
+  frontend-gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Q-1/N-1：需要 merge-base 与 HEAD~1 才能计算 PR/push 的真实改动范围
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ensure PR base ref exists
+        if: github.event_name == 'pull_request'
+        run: |
+          # N-2：显式区分「fetch 失败」与「ref 不存在」，绝不依赖后续步骤隐式报错
+          if ! git fetch origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}" --no-tags; then
+            echo "::error::git fetch 失败：无法获取基线分支 origin/${{ github.base_ref }}（检查网络/权限/base_ref 拼写）"
+            exit 1
+          fi
+          if ! git rev-parse --verify "origin/${{ github.base_ref }}^{commit}"; then
+            echo "::error::基线 ref 不存在：origin/${{ github.base_ref }}（fetch 成功但 ref 未解析）"
+            exit 1
+          fi
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: ESLint (explicit skip + warning + debt due) and scoped TS type gate
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}
+        run: node scripts/frontend-gate.mjs --ci --base "$BASE_REF" --full-report
+      - name: Gate fail-closed self-check (C-1/N-2)
+        run: node scripts/frontend-gate-selfcheck.mjs
+      - name: Blocking-excluded UI render smoke
+        run: node scripts/smoke-blocking-excluded.mjs
+      - name: Decision guard UI render smoke
+        run: node scripts/smoke-decision-guard.mjs
+      - name: FE-DEBT-1 full zero-debt gate (round 54)
+        run: node scripts/check_frontend_debt_zero.mjs

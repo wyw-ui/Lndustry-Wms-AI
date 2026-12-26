@@ -91,7 +91,7 @@
 //   openDialog(row)   → 单条库存的变动历史（historyByInventory，不分页）
 //   openDialog()      → 全量记录（history，带查询条件 + 分页）
 // ============================================================================
-import { computed, reactive, ref } from 'vue';
+import { computed, ref } from 'vue';
 import WmsRefSelect from '../../../common/wmsRefSelect.vue';
 import { useWmsTable } from '../../../common/useWmsTable';
 import { formatDateString } from '/@/utils/formatTime';

@@ -33,8 +33,8 @@ const setWatermark = (str: string) => {
 const watermark = {
 	// 设置水印
 	set: (str: string) => {
-		let id = setWatermark(str);
-		if (document.getElementById(id) === null) id = setWatermark(str);
+		const id = setWatermark(str);
+		if (document.getElementById(id) === null) setWatermark(str);
 	},
 	// 删除水印
 	del: () => {

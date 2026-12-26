@@ -3,6 +3,7 @@ declare module 'vue-grid-layout';
 declare module 'vue-signature-pad';
 declare module 'vform3-builds';
 declare module 'qrcodejs2-fixes';
+declare module 'ezuikit-js';
 declare module 'splitpanes';
 declare module 'js-cookie';
 //declare module '@wangeditor-next/editor-for-vue';
@@ -28,7 +29,6 @@ declare module '*.vue' {
 }
 
 // 声明文件，定义全局变量
-/* eslint-disable */
 declare interface Window {
 	nextLoading: boolean;
 	BMAP_SATELLITE_MAP: any;

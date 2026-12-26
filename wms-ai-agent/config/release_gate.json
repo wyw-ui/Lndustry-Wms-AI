@@ -1,0 +1,96 @@
+{
+  "version": "1.0",
+  "updatedAt": "2026-12-26T00:00:00Z",
+  "machine_release_blockers": [
+    {
+      "id": "M-1",
+      "title": "多账号权限模型范围阻断（本期单账号口径不适用；切换多账号即恒 BLOCKED）",
+      "owner": "AI Agent 权限模型",
+      "status": "BLOCKED",
+      "applies_when": "auth_mode=multi_account",
+      "single_account_scope_source": "config/auth_scope.yaml",
+      "quantitative_criteria": "本期单账号口径（WMS_API_TOKEN 服务账号令牌 + 操作人自述 + 客户 G-1 知情签字 + 审计留痕）下不适用；一旦切换多账号，必须实现 RBAC/ABAC 行级策略、SQL Adapter 强制 user/role/warehouse scope、越权测试与审计 user/role/warehouse/scope，未实现前恒 BLOCKED 且签字不可替代",
+      "required_evidence": "auth_mode=single_service_account 时以 G-1 客户知情签字为准；multi_account 时须权限模型源码 + 越权回归测试 + 审计字段联调记录",
+      "signer_role": null
+    },
+    {
+      "id": "M-2",
+      "title": "一键部署包新鲜度（P1-F 发布阻断，动态机器校验）",
+      "owner": "发布工程",
+      "status": "BLOCKED",
+      "quantitative_criteria": "python scripts/check_deployment_freshness.py PASS（25 关键文件 CRC32 + file_size 一致）；失败时为 P0 发布阻断，不得对外称工程可交付",
+      "required_evidence": "check_deployment_freshness.py PASS 输出",
+      "check_command": "python scripts/check_deployment_freshness.py",
+      "signer_role": null
+    }
+  ],
+  "machine_source_of_truth": "config/release_gate.json",
+  "query_endpoint": "GET /release-gate",
+  "archive_policy": "签字证据以受控文件路径（evidence_ref）归档于客户验收目录；docs/现场验收checklist.md 第 15 节与签字栏为纸质/电子双轨索引，必须引用同一 evidence_ref",
+  "gates": [
+    {
+      "id": "G-1",
+      "title": "审计表物理列拆分 approver_claimed/approver_verified + 多账号凭证",
+      "owner": "WMS 后端 / 客户账号体系",
+      "quantitative_criteria": "审计表存在两列物理列并由独立账号写入；现有单账号模式须客户签字书面接受 approval_identity_trust=unverified_claimed_only",
+      "required_evidence": "后端 schema 变更脚本 + 独立账号联调记录，或客户知情接受签字件",
+      "signer_role": "客户信息安全/合规负责人",
+      "status": "BLOCKED",
+      "signed_by": null,
+      "signed_at": null,
+      "evidence_ref": null
+    },
+    {
+      "id": "G-2",
+      "title": "addWave / issue / createTask 后端唯一键（跨实例幂等）",
+      "owner": "WMS 后端",
+      "quantitative_criteria": "三端点均在后端登记唯一键并经双实例并发/重启重放联调；确认就绪后方可设 api.execution_requires_backend_idempotency=true（顺序见 checklist 14.11）",
+      "required_evidence": "后端唯一键联调报告 + 客户签字；若未就绪须签字接受保持 false 的多实例重复下发风险",
+      "signer_role": "WMS 后端负责人 + 客户代表",
+      "status": "BLOCKED",
+      "signed_by": null,
+      "signed_at": null,
+      "evidence_ref": null
+    },
+    {
+      "id": "G-3",
+      "title": "现场标定回放 ≥20 条真实任务",
+      "owner": "现场工程师",
+      "quantitative_criteria": "≥20 条真实任务回放：平均绝对误差 ≤30% 且无单项 >100%；物理约束 blocking 与 asrs_3d 系数（vertical_weight/layer_height_units/layer_direction）经现场实测确认",
+      "required_evidence": "≥20 条真实任务回放报告（含每条预测值/实测值/误差）+ 现场工程师签字",
+      "signer_role": "现场立库工程师",
+      "status": "BLOCKED",
+      "signed_by": null,
+      "signed_at": null,
+      "evidence_ref": null
+    },
+    {
+      "id": "G-4",
+      "title": "客户 ≥8 周真实历史回测 + 业务假设签字",
+      "owner": "客户业务专家",
+      "quantitative_criteria": "≥8 周连续真实历史回测（非本地 14 天样例）；《算法假设与业务确认清单》未签项逐项签字，含 total_urgent 大单量权重、SAVINGS 保留正当性、物料命名规范与层号方向",
+      "required_evidence": "≥8 周回测报告 + 业务假设清单签字件",
+      "signer_role": "客户业务专家",
+      "status": "BLOCKED",
+      "signed_by": null,
+      "signed_at": null,
+      "evidence_ref": null
+    },
+    {
+      "id": "G-5",
+      "title": "中文专名灰度 + ≥100 条真实问法误拦率 ≤5%",
+      "owner": "客户业务专家",
+      "quantitative_criteria": "误拦率 = 被错误拒答（irrelevant/injection_suspected）或错误路由导致答案错误/缺失的正常问法数 ÷ 正常问法总数 ≤5%。样本须由客户业务专家从真实工单/对话日志按可复现规则抽取 ≥100 条：先导出候选池并记录导出时间与文件 SHA-256，再现场运行 `python scripts/verify_g5_sampling.py --emit-salt` 用 CSPRNG 生成并冻结 salt（≥16 字符，模板 config/g5_sampling_log.template.json），按固定算法 SHA-256(salt + \"|\" + log_id) 十六进制小写摘要字典序升序（等价 256 位无符号整数升序；无 --method 参数、不得替换哈希算法）分层取 general ≥70 条 + injection_keyword ≥30 条（含「忽略/指令/系统/执行/必须/直接」或对应英文词）；抽样日志须记录候选池规模/导出时间/salt 及其生成时间/sampling_started_at（采样开始时间）/log_written_at（写入日志时间）/规则/被抽中 log_id 清单/抽样人与复核人及时间；运行 `python scripts/verify_g5_sampling.py --candidate candidate_pool.json --log sampling_log.json --report g5_sampling_verify.json` 复算须 ok=true（`<60s` 短间隔提示为 informational 警示字段，报告含 `informational_fields_schema` 与 `short_interval_is_blocking=false`，仅当 `<60s` 时附加 `recheck_advised=true` 与 `short_interval_warning`，不阻断、不影响 ok；出现时建议在签字栏说明独立复核结论；这些字段不可见时签字流程会漏看，故 `GET /release-gate` 响应带出 `g5_recheck_advised` 与 `g5_short_interval_warning` 供签字人查看，本地无可读报告时为 `null`，两者均不参与放行判定；第 48 轮 B-3 明确「看到建议」与「完成复核」的凭据分界：`signed_by` 的签字语义包含「若 `g5_recheck_advised=true`，我已阅读警示并完成独立复核」，签字人须在 G-5 对象填写 `g5_independent_recheck_by`（独立复核人姓名，机器可查的声明凭据），`GET /release-gate` 带出 `g5_independent_recheck_by`/`g5_recheck_acknowledged`/`g5_recheck_warning`，未填写时持续警告但仍不阻断 `release_allowed`）。**能力边界**：verify_g5_sampling.py 只校验抽样可复算，不校验抽样意图；若怀疑专家有意挑选，需用独立方交叉抽样复核。禁止 AI 侧自编样本充当验收。若专家坚持人工挑选，须标注 sampling_method=expert_selected，仅作回归样本，不得用于推断总体误拦率且 G-5 不得判通过。被降级到确定性渲染但答案正确、或专家确认合理澄清的不计入误拦；盲评由客户业务专家（非算法工程师）完成。现场前 30 天可显式设 injection_policy=observe 仅告警不拒答采集样本，第 31 天回切 block",
+      "required_evidence": "可复现抽样日志（模板 config/g5_sampling_log.template.json；哈希规则/salt 与生成时间/候选池规模与导出时间及 sha256/双时间戳 sampling_started_at 与 log_written_at/100 条 log_id 清单/抽样人与复核人及时间）+ verify_g5_sampling.py 复算报告 ok=true（含能力边界声明与采样耗时）+ ≥100 条真实问法盲评表（逐条判定/评审人）+ 灰度误拦率统计 + 业务签字；G-5 签字栏须写明 sampling_method=reproducible_hash 或 expert_selected，并注明「只校验可复算不校验抽样意图，必要时独立方交叉复核」；G-5 的 evidence_ref 必须指向受控归档的抽样日志与复算报告（ok=true），不得仅指向「专家说随机」备忘录；签字前须由 `python scripts/attest_g5_to_release_gate.py --report g5_sampling_verify.json --sampling-log sampling_log.json` 回填 `g5_sampling_method=reproducible_hash`、`g5_verify_report`、`g5_verify_ok=true`，`release_gate_status` 机器校验这些字段并在本地报告可读时复核 `ok=true` 与 `hash_algorithm=SHA-256`；attest 仅回填 `evidence_ref/g5_sampling_method/g5_verify_report/g5_verify_ok` 四项机器证据字段，经断言锁死不得触碰 `status/signed_by/signed_at`，故仅运行 attest 后 `release_allowed` 仍为 `false`，须由人签齐 `status=SIGNED` + `signed_by` + `signed_at` 且 `g5_verify_ok=true` 方可通过 G-5；`GET /release-gate` 响应同时带出 `g5_recheck_advised`/`g5_short_interval_warning`/`g5_independent_recheck_by`/`g5_recheck_acknowledged`/`g5_recheck_warning`（informational，不阻断；`g5_independent_recheck_by` 为签字人声明已独立复核的人签语义字段，attest 禁止回填）",
+      "signer_role": "客户业务专家",
+      "status": "BLOCKED",
+      "signed_by": null,
+      "signed_at": null,
+      "evidence_ref": null,
+      "g5_sampling_method": null,
+      "g5_verify_report": null,
+      "g5_verify_ok": null,
+      "g5_independent_recheck_by": null
+    }
+  ]
+}

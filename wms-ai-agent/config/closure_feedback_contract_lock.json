@@ -1,0 +1,339 @@
+{
+  "common_fields": [
+    {
+      "name": "record_schema_version",
+      "required": false,
+      "type": "enum",
+      "values": [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0"
+      ]
+    },
+    {
+      "name": "feedback_type",
+      "required": true,
+      "type": "enum",
+      "values": [
+        "actual_completion_time",
+        "actual_pick_path",
+        "actual_stockout"
+      ]
+    },
+    {
+      "name": "record_id",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "name": "warehouse_code",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "name": "occurred_at",
+      "required": true,
+      "type": "datetime"
+    },
+    {
+      "name": "source_system",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "name": "source",
+      "required": true,
+      "type": "enum",
+      "values": [
+        "wms_event",
+        "manual_entry",
+        "csv_import"
+      ]
+    },
+    {
+      "name": "suggestion_id",
+      "required": false,
+      "type": "int_or_null"
+    },
+    {
+      "name": "verified_by",
+      "required": false,
+      "type": "string_or_null"
+    },
+    {
+      "name": "evidence_ref",
+      "required": false,
+      "type": "string_or_null"
+    },
+    {
+      "name": "correction_of",
+      "required": false,
+      "type": "string_or_null"
+    },
+    {
+      "name": "correction_reason",
+      "required": false,
+      "type": "string_or_null"
+    }
+  ],
+  "compatibility": {
+    "current_version": "1.2.0",
+    "deprecated_schema_flag": "deprecated_schema",
+    "fail_on_unknown_version": true,
+    "legacy_calibration_note": "1.0.0/1.1.0 已落盘行按当前 1.2.0 字段/质量/去重/修正链规则二次校验通过后才计入 effective_valid_samples（样本量不丢）；但 next_action 仍按优先级 3 输出 migrate_legacy_schema_records，须重导或人工确认后方可进入 checklist 14.38 人工标定评审；legacy 数据不得绕过质量规则或直接触发自动标定",
+    "legacy_counts_toward_calibration": true,
+    "legacy_quality_rules_same_as_current": true,
+    "legacy_versions": [
+      "1.0.0",
+      "1.1.0"
+    ],
+    "policy": "read_with_deprecation_marker",
+    "supported_versions": [
+      "1.2.0"
+    ]
+  },
+  "ddl_columns": [
+    "id",
+    "feedback_key",
+    "record_schema_version",
+    "feedback_type",
+    "record_id",
+    "warehouse_code",
+    "occurred_at",
+    "source_system",
+    "source",
+    "suggestion_id",
+    "verified_by",
+    "evidence_ref",
+    "correction_of",
+    "correction_reason",
+    "payload_json",
+    "created_at"
+  ],
+  "downstream_consumers": [
+    {
+      "min_samples": 20,
+      "name": "weight_calibration",
+      "trigger": "manual_checklist_14_38_after_readiness_ready",
+      "uses": [
+        "actual_completion_time",
+        "actual_pick_path"
+      ]
+    },
+    {
+      "min_samples": 20,
+      "name": "layered_mapf_validation",
+      "trigger": "manual_checklist_14_38_after_readiness_ready",
+      "uses": [
+        "actual_pick_path",
+        "actual_completion_time"
+      ]
+    },
+    {
+      "min_samples": 20,
+      "name": "interval_recalibration",
+      "trigger": "manual_checklist_14_38_after_readiness_ready",
+      "uses": [
+        "actual_stockout"
+      ]
+    },
+    {
+      "min_samples": 20,
+      "name": "agent_quality_ground_truth",
+      "trigger": "manual_checklist_14_38_after_readiness_ready",
+      "uses": [
+        "actual_completion_time",
+        "actual_stockout"
+      ]
+    }
+  ],
+  "duplicate_detection": {
+    "edit_distance_max": 0,
+    "examples_flagged": [
+      "outbound-001 ≈ outbound-01（数字段去前导零后同为 outbound1）",
+      "outbound-001 ≈ outbound-1（数字段去前导零后同为 outbound1）"
+    ],
+    "examples_not_flagged": [
+      "SKU-A1 vs SKU-A2（归一化后 skua1 ≠ skua2：既无数字前导零差异，编辑距离 1 > edit_distance_max=0，故不告警；并非仅依赖编辑距离兜底）",
+      "BATCH-001 vs BATCH-002（归一化后 batch1 ≠ batch2，真实不同批次不误报）"
+    ],
+    "near_duplicate_rule": "case_and_punctuation_insensitive_alphanumeric_with_numeric_leading_zero_normalization",
+    "normalization_collision_warning": "前导零归一化会把 outbound-001 / outbound-01 / outbound-1 归为同一归一化键；现场须人工确认是 record_id 笔误还是真实不同批次号（001/01/1），不得以归一化相等直接改业务数据；确认笔误须用 correction_of 提交修正，--strict-duplicates 可升级为阻断",
+    "normalization_steps": [
+      "step1: 转小写并移除所有非 [a-z0-9] 字符（大小写/标点/连字符不敏感）",
+      "step2: 将每个连续数字段替换为其整数值（去前导零、至少保留 1 位；001 -> 1, 01 -> 1, 1 -> 1）",
+      "step3: 仅判定归一化后完全相等（edit_distance_max=0），不做 Levenshtein ≤1/2 模糊匹配"
+    ],
+    "note": "仅做归一化后精确相等判定，不做编辑距离 ≤1/2 模糊匹配；命中仅告警并输出 reason，确认笔误须用 correction_of 提交修正",
+    "numeric_leading_zero_normalized": true,
+    "reason_codes": [
+      "same_record_id_key_variants",
+      "numeric_prefix_normalized"
+    ]
+  },
+  "feedback_fields": {
+    "actual_completion_time": [
+      {
+        "name": "planned_completion_time",
+        "required": false,
+        "type": "datetime_or_null"
+      },
+      {
+        "name": "actual_start_time",
+        "required": false,
+        "type": "datetime_or_null"
+      },
+      {
+        "name": "actual_end_time",
+        "required": true,
+        "type": "datetime"
+      },
+      {
+        "min": 0,
+        "name": "actual_duration_minutes",
+        "required": true,
+        "type": "number"
+      },
+      {
+        "min": 0,
+        "name": "delay_minutes",
+        "required": false,
+        "type": "number"
+      },
+      {
+        "min": 0,
+        "name": "lift_cycles",
+        "required": false,
+        "type": "int_or_null"
+      }
+    ],
+    "actual_pick_path": [
+      {
+        "min_items": 1,
+        "name": "actual_location_sequence",
+        "required": true,
+        "type": "string_list"
+      },
+      {
+        "min": 1,
+        "name": "actual_stop_count",
+        "required": true,
+        "type": "int"
+      },
+      {
+        "min": 0,
+        "name": "actual_distance_units",
+        "required": false,
+        "type": "number_or_null"
+      },
+      {
+        "min": 0,
+        "name": "actual_duration_minutes",
+        "required": false,
+        "type": "number_or_null"
+      },
+      {
+        "name": "aisle_axis",
+        "required": false,
+        "type": "string_or_null"
+      }
+    ],
+    "actual_stockout": [
+      {
+        "name": "sku_code",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "min": 0,
+        "name": "stockout_qty",
+        "required": true,
+        "type": "number"
+      },
+      {
+        "name": "stockout_at",
+        "required": true,
+        "type": "datetime"
+      },
+      {
+        "min": 0,
+        "name": "forecast_qty_at_stockout",
+        "required": false,
+        "type": "number_or_null"
+      },
+      {
+        "min": 0,
+        "name": "replenishment_qty",
+        "required": false,
+        "type": "number_or_null"
+      }
+    ]
+  },
+  "idempotency_key_fields": [
+    "source_system",
+    "record_id",
+    "feedback_type"
+  ],
+  "quality_rules": {
+    "correction_chain_policy": "linear_latest_only",
+    "correction_requires_active_target": true,
+    "correction_requires_existing_key": true,
+    "correction_requires_reason": true,
+    "forbid_simulated_values_as_actual": true,
+    "manual_requires_verified_by": true,
+    "reject_duplicate_feedback_key": true,
+    "require_real_actual_end_time": true,
+    "warn_suspected_duplicate_record_id": true
+  },
+  "readiness_policy": {
+    "automatic_calibration_trigger": false,
+    "manual_gate": "checklist_14_38_manual_calibration_gate",
+    "next_action_single_value": true,
+    "priority_rule": "按 priority 升序取首个命中态（单值）；组合情况（如同时有 legacy 数据与样本不足）由高优先级态胜出，被压制的其他命中态在 next_action.suppressed_actions 中显式列出，不做黑盒选择",
+    "states": [
+      {
+        "action": "fix_rejected_records_before_calibration",
+        "blocking": true,
+        "priority": 1,
+        "reason": "存在拒收/幂等键漂移记录，须先修正落盘数据"
+      },
+      {
+        "action": "review_suspected_duplicates_before_calibration",
+        "blocking": true,
+        "priority": 2,
+        "reason": "存在疑似重复或 record_id 笔误，人工确认并按需提交 correction_of"
+      },
+      {
+        "action": "migrate_legacy_schema_records",
+        "blocking": true,
+        "priority": 3,
+        "reason": "存在旧版 schema 落盘数据（已标 deprecated_schema），须按当前版本重导或人工确认"
+      },
+      {
+        "action": "need_more_real_samples",
+        "blocking": true,
+        "priority": 4,
+        "reason": "有效样本（已剔除 superseded）不足，继续按真实结果补录；不得用建议值/仿真值反填"
+      },
+      {
+        "action": "ready_for_manual_calibration_review",
+        "blocking": false,
+        "priority": 5,
+        "reason": "全部下游消费者达到有效样本门槛；按 checklist 14.38 人工触发标定评审（无自动标定流程）"
+      }
+    ]
+  },
+  "schema_version": "1.2.0",
+  "supported_types": [
+    "enum",
+    "string",
+    "datetime",
+    "number",
+    "int",
+    "string_list",
+    "string_or_null",
+    "number_or_null",
+    "int_or_null",
+    "datetime_or_null"
+  ]
+}

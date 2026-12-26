@@ -190,7 +190,7 @@
 	// 取消复核：货损/货不对版时的退出通道。
 	// 订单退回「拣货中」，之后可在拣货任务里重新「确认生成复核包装」；库存不动（实物与账面早已扣过）。
 	const cancelRecheck = async (row: any) => {
-		let reason = '';
+		let reason: string;
 		try {
 			const { value } = await ElMessageBox.prompt('请填写取消原因（订单将退回拣货中，可重新确认拣货生成复核单）', '取消复核', {
 				inputPattern: /\S+/,

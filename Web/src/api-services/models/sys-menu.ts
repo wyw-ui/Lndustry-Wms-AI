@@ -1,5 +1,4 @@
 /* tslint:disable */
-/* eslint-disable */
 /**
  * SMF.NET 通用权限开发平台
  * smf软件-。<br/><u><b><font color='FF0000'> 思迈孚软件</font></b></u>
@@ -14,7 +13,6 @@
 
 import { MenuTypeEnum } from './menu-type-enum';
 import { StatusEnum } from './status-enum';
-import { SysMenu } from './sys-menu';
  /**
  * 系统菜单表
  *

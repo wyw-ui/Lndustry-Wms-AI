@@ -11,13 +11,13 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { CELL_W, PALLET_DROP } from '../rack3d/dimensions';
-import type { Board3DState, Board3DCell } from '../rack3d/types';
+import type { Board3DState, Board3DCell, Board3DTask } from '../rack3d/types';
 import { createTwinTextures, type TwinTextures } from './twinTextures';
 import { createTwinMaterials, TwinKit, disposeObject, type TwinMaterials } from './twinMaterials';
-import { buildHall } from './twinHall';
+import { HALL, buildHall } from './twinHall';
 import { computeRackLayout, buildRacks, type RackBuild } from './twinRacks';
 import { buildEquipment, createStackerRig, createAgvRig, type EquipmentBuild, type StackerRig, type AgvRig } from './twinEquipment';
-import { AGV, ROBOT, STACKER_CARRY_Y } from './twinLayout';
+import { AGV, ROBOT, STACKER_CARRY_Y, STATION_X, LINE_TOP, INBOUND_Z, OUTBOUND_Z } from './twinLayout';
 import { TwinFlow, type TwinDeviceAction } from './twinFlow';
 
 export interface TwinScheduleItem {
@@ -69,6 +69,24 @@ const seg = (v: number, a: number, b: number): number => {
 	return t * t * (3 - 2 * t);
 };
 const lerp = THREE.MathUtils.lerp;
+const clamp = THREE.MathUtils.clamp;
+
+// 相机活动范围：严格收在厂房内（距墙面留 0.9m、低于工矿灯 10.8m），
+// 旋转/缩放/平移/预置视角都被约束，不会穿墙、穿顶或退到厂房外。
+const CAM = {
+	minX: HALL.minX + 0.9,
+	maxX: HALL.maxX - 0.9,
+	minY: 0.45,
+	maxY: 10.2,
+	minZ: HALL.minZ + 0.9,
+	maxZ: HALL.maxZ - 0.9,
+	txMin: HALL.minX + 1.5,
+	txMax: HALL.maxX - 1.5,
+	tyMin: 0.2,
+	tyMax: 8.2,
+	tzMin: HALL.minZ + 1.5,
+	tzMax: HALL.maxZ - 1.5,
+} as const;
 
 export class TwinScene {
 	readonly scene = new THREE.Scene();
@@ -79,6 +97,7 @@ export class TwinScene {
 	private readonly root = new THREE.Group();
 	private readonly dynGroup = new THREE.Group();
 	private readonly mapfGroup = new THREE.Group();
+	private readonly taskGroup = new THREE.Group();
 	private readonly textures: TwinTextures;
 	private readonly mats: TwinMaterials;
 	private readonly kit: TwinKit;
@@ -99,8 +118,15 @@ export class TwinScene {
 	onBlankClick?: () => void;
 	private schedule: TwinScheduleItem[] = [];
 	private mapf: TwinMapfResult | null = null;
+	private structureSig = '';
+	private occupancySig = '';
+	private scheduleSig = '';
+	private taskSig = '';
 	/** 实时联动控制器：无仿真 schedule 时持续运行完整物料流闭环；有 schedule 时为 null（切时间轴回放） */
 	private flow: TwinFlow | null = null;
+	/** 巷道视角取景：从真实货架布局读取巷道中线与末立柱 X */
+	private aisleZ = 0;
+	private aisleEndX = 12.5;
 	private minute = 0;
 	private playing = false;
 	private disposed = false;
@@ -128,9 +154,11 @@ export class TwinScene {
 		this.mats = createTwinMaterials(this.textures);
 		this.kit = new TwinKit(this.mats);
 
-		this.scene.background = new THREE.Color(0x0a1a2b);
+		this.scene.background = new THREE.Color(0x9ec9e8);
+		this.scene.fog = new THREE.Fog(0xcfe3f5, 120, 300);
 		this.scene.add(this.root);
-		this.root.add(this.dynGroup, this.mapfGroup);
+		this.taskGroup.name = 'real-tasks';
+		this.root.add(this.dynGroup, this.mapfGroup, this.taskGroup);
 
 		// 后期链路：HalfFloat MSAA 缓冲 → 场景 → 泛光 → ACES/sRGB 输出
 		const rt = new THREE.WebGLRenderTarget(width * pixelRatio, height * pixelRatio, {
@@ -178,8 +206,8 @@ export class TwinScene {
 		this.controls.enableDamping = true;
 		this.controls.dampingFactor = 0.07;
 		this.controls.maxPolarAngle = Math.PI / 2 - 0.03;
-		this.controls.minDistance = 5;
-		this.controls.maxDistance = 170;
+		this.controls.minDistance = 4;
+		this.controls.maxDistance = 46;
 		this.setViewPreset('overview');
 
 		this.buildLighting();
@@ -189,7 +217,7 @@ export class TwinScene {
 		this.hall = hall.group;
 		this.root.add(this.hall);
 		for (const [x, y, z] of hall.lightSpots) {
-			const pt = new THREE.PointLight(0xfff1d8, 16, 30, 2);
+			const pt = new THREE.PointLight(0xfff1d8, 70, 32, 2);
 			pt.position.set(x, y, z);
 			this.scene.add(pt);
 		}
@@ -226,12 +254,80 @@ export class TwinScene {
 		this.scene.add(fill);
 	}
 
-	/** 重建快照驱动的立库货架 + 堆垛机 + AGV + 任务路线 */
-	setState(state: Board3DState, schedule: TwinScheduleItem[]): void {
+	/** 巷道 + 库位栅格签名：签名字不变时货架钢结构/堆垛机/AGV 无需重建 */
+	private structureSignature(state: Board3DState): string {
+		const aisles = state.aisles
+			.map((a) =>
+				[
+					a.id,
+					a.code,
+					a.rowNo,
+					a.colNo,
+					a.relatedRowNo ?? '',
+					a.stackerDeviceId ?? '',
+					a.stackerCode ?? '',
+					a.stackerName ?? '',
+					a.maxCol,
+					a.maxLayer,
+					a.maxDepth ?? '',
+					a.hasDoubleDepth ? 1 : 0,
+					a.isRelatedRow ? 1 : 0,
+				].join(':')
+			)
+			.join('|');
+		const cells = state.cells.map((c) => [c.id, c.code, c.aisleId, c.colNo, c.layerNo, c.depthNo].join(':')).join('|');
+		return `${aisles}#${cells}`;
+	}
+
+	private occupancySignature(cells: Board3DCell[]): string {
+		return cells
+			.map((c) => `${c.hasPallet ? 1 : 0}${c.hasCargo ? 1 : 0}${c.loadLevel ?? 0}${c.containerType ?? ''}${c.palletCode ?? ''}${c.hasTask ? 1 : 0}${c.taskId ?? ''}`)
+			.join('|');
+	}
+
+	private scheduleSignature(schedule: TwinScheduleItem[]): string {
+		return schedule
+			.map((s) => [s.wave_no, s.device_code, s.agv_id, s.arrive_minute, s.start_minute, s.stacker_finish_minute, s.finish_minute, s.pick_codes.join(',')].join(':'))
+			.join('|');
+	}
+
+	/**
+	 * 同步快照。返回 true 表示结构级重建（货架/设备/联动已重置），false 表示增量刷新。
+	 * 实时快照每 15 秒刷新一次：巷道与库位栅格不变时只刷新托盘/货箱占用层和真实任务图层，
+	 * 不清理场景、不重建 TwinFlow，避免设备动画周期性卡顿重启。
+	 */
+	setState(state: Board3DState, schedule: TwinScheduleItem[]): boolean {
+		const nextSchedule = schedule ?? [];
+		const structSig = this.structureSignature(state);
+		const schedSig = this.scheduleSignature(nextSchedule);
+
+		if (this.rackBuild && structSig === this.structureSig && schedSig === this.scheduleSig) {
+			this.schedule = nextSchedule;
+			const occSig = this.occupancySignature(state.cells);
+			if (occSig !== this.occupancySig) {
+				this.rackBuild.setOccupancy(state.cells);
+				this.occupancySig = occSig;
+				this.cellsByCode.clear();
+				for (const [code, cell] of this.rackBuild.cellsByCode) this.cellsByCode.set(code, cell);
+				this.flow?.setCells(state.cells);
+			}
+			this.renderTaskOverlay(state);
+			return false;
+		}
+
 		this.clearDynamic();
-		this.schedule = schedule ?? [];
+		this.structureSig = structSig;
+		this.occupancySig = this.occupancySignature(state.cells);
+		this.scheduleSig = schedSig;
+		this.schedule = nextSchedule;
 
 		const layout = computeRackLayout(state);
+		{
+			const g0 = layout.groups[0];
+			const s0 = g0?.slots[0];
+			this.aisleZ = g0?.aisleZ ?? 0;
+			this.aisleEndX = s0 ? s0.x0 + s0.rackLen : 12.5;
+		}
 		const racks = buildRacks(state, layout, this.mats, this.textures, this.kit);
 		this.dynGroup.add(racks.group);
 		this.rackBuild = racks;
@@ -294,14 +390,90 @@ export class TwinScene {
 		} else {
 			this.prepareReplayStatic();
 		}
+		this.renderTaskOverlay(state);
 		this.setTime(this.minute);
+		return true;
+	}
+
+	/**
+	 * 真实在途任务图层：只给「正在执行 / 设备已完成 / 异常」任务画取货→放货连线与目标标记。
+	 * 待处理（0/1/7）整批积压任务不画线，否则几十条直线贯穿货架成线网；队列数量见右侧任务列表与左侧在途概况。
+	 */
+	private renderTaskOverlay(state: Board3DState): void {
+		if (this.schedule.length) {
+			this.clearTaskOverlay();
+			return;
+		}
+		const liveStatuses = new Set([2, 3, 5, 6]);
+		const rank: Record<number, number> = { 2: 0, 5: 1, 6: 1, 3: 2 };
+		const tasks = (state.tasks || [])
+			.filter((t) => liveStatuses.has(t.status))
+			.sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || a.id - b.id)
+			.slice(0, 16);
+		const sig = tasks
+			.map((t) => [t.id, t.status, t.optType, t.aisleId ?? '', t.sourceLocationId ?? '', t.targetLocationId ?? ''].join(':'))
+			.join('|');
+		if (sig === this.taskSig) return;
+		this.taskSig = sig;
+		this.clearTaskOverlay();
+		if (!tasks.length) return;
+
+		const idToCode = new Map<number, string>();
+		for (const cell of state.cells) idToCode.set(cell.id, cell.code);
+		const statusColor: Record<number, number> = { 2: 0x38bdf8, 3: 0x4ade80, 5: 0xef4444, 6: 0xef4444 };
+		const stationPoint = (t: Board3DTask): THREE.Vector3 =>
+			new THREE.Vector3(STATION_X, 1.35, t.optType === 0 ? INBOUND_Z : OUTBOUND_Z);
+		const cellPoint = (id?: number | null): THREE.Vector3 | null => {
+			if (id === null || id === undefined) return null;
+			const code = idToCode.get(id);
+			const pos = code ? this.cellPositions.get(code) : undefined;
+			return pos ? new THREE.Vector3(pos.x, pos.y + 0.15, pos.z) : null;
+		};
+
+		for (const task of tasks) {
+			const color = statusColor[task.status] ?? 0x38bdf8;
+			const fallback = stationPoint(task);
+			const src = cellPoint(task.sourceLocationId) ?? fallback;
+			const dst = cellPoint(task.targetLocationId) ?? fallback;
+			// 取货 → 放货 连线
+			const lineGeo = new THREE.BufferGeometry().setFromPoints([src, dst]);
+			const lineMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.6 });
+			lineMat.userData.owned = true;
+			const line = new THREE.Line(lineGeo, lineMat);
+			line.name = `task-line-${task.id}`;
+			this.taskGroup.add(line);
+			// 起终点标记：源点圆盘 + 目标点竖向光柱
+			const srcMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.65 });
+			srcMat.userData.owned = true;
+			const srcMesh = new THREE.Mesh(this.kit.rounded, srcMat);
+			srcMesh.userData.sharedGeo = true;
+			srcMesh.scale.set(0.24, 0.12, 0.24);
+			srcMesh.position.set(src.x, src.y + 0.05, src.z);
+			this.taskGroup.add(srcMesh);
+
+			const dstMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.38 });
+			dstMat.userData.owned = true;
+			const beam = new THREE.Mesh(this.kit.box, dstMat);
+			beam.userData.sharedGeo = true;
+			beam.scale.set(0.08, 1.1, 0.08);
+			beam.position.set(dst.x, dst.y + 0.55, dst.z);
+			beam.name = `task-target-${task.id}`;
+			this.taskGroup.add(beam);
+		}
+	}
+
+	private clearTaskOverlay(): void {
+		for (const child of [...this.taskGroup.children]) {
+			this.taskGroup.remove(child);
+			disposeObject(child);
+		}
 	}
 
 	/** 回放模式：隐藏联动货载、机械手复位、检验台待机灯色 */
 	private prepareReplayStatic(): void {
 		this.equip.resetUnits();
 		this.equip.robot.setCarried(false);
-		this.equip.robot.setTool(ROBOT.pickX, ROBOT.beltTop + 0.24 + 0.42, ROBOT.beltZ);
+		this.equip.robot.setTool(ROBOT.pickX, ROBOT.beltTop + 0.25 + 0.42, ROBOT.beltZ);
 		const { lampMat, beamMesh } = this.equip.inspection;
 		beamMesh.visible = false;
 		lampMat.emissive.setHex(0xffa41c);
@@ -327,6 +499,8 @@ export class TwinScene {
 		this.agvOrder.length = 0;
 		this.cellPositions.clear();
 		this.cellsByCode.clear();
+		this.clearTaskOverlay();
+		this.taskSig = '';
 	}
 
 	/** 设置 MAPF 结果并重绘路径/拥堵热区（软件仿真图层） */
@@ -400,7 +574,7 @@ export class TwinScene {
 
 		this.schedule.forEach((item, i) => {
 			const target = item.pick_codes.map((code) => this.cellPositions.get(code)).find(Boolean);
-			// ---- 堆垛机：巷道口 ⇄ 目标库位，含升降 / 三级货叉伸缩 / 取货 ----
+			// ---- 堆垛机：待机位 → 目标库位取货 → 出库站台放货 → 回待机位（含升降 / 货叉伸缩） ----
 			const rig = this.stackers.get(item.device_code) ?? this.stackers.get('__default__');
 			if (rig && target && minute >= item.start_minute && minute < item.stacker_finish_minute) {
 				const ratio = THREE.MathUtils.clamp(
@@ -408,17 +582,57 @@ export class TwinScene {
 					0,
 					1
 				);
-				const p1 = seg(ratio, 0, 0.4);
-				const p2 = seg(ratio, 0.4, 0.52);
-				const p3 = seg(ratio, 0.52, 0.6);
-				const p4 = seg(ratio, 0.6, 0.72);
-				const p5 = seg(ratio, 0.72, 1);
-				const pickY = target.y - PALLET_DROP - STACKER_CARRY_Y;
-				const x = lerp(lerp(rig.homeX, target.x, p1), rig.homeX, p5);
-				const deckY = lerp(lerp(1.15, pickY, p1), 1.15, p5) + 0.16 * p3 * (1 - p5);
-				const dir = Math.sign(target.z - rig.aisleZ) || 1;
-				const delta = Math.abs(target.z - rig.aisleZ) || 2.8;
-				rig.setPose(x, deckY, dir * delta * (p2 - p4), p3 > 0.01 && p5 < 0.92);
+				const p1 = seg(ratio, 0, 0.28);
+				const p2 = seg(ratio, 0.28, 0.4);
+				const p3 = seg(ratio, 0.4, 0.45);
+				const p4 = seg(ratio, 0.45, 0.62);
+				const p5 = seg(ratio, 0.62, 0.74);
+				const p6 = seg(ratio, 0.74, 0.8);
+				const p7 = seg(ratio, 0.8, 0.88);
+				const p8 = seg(ratio, 0.88, 1);
+				const pickY = target.y - PALLET_DROP - STACKER_CARRY_Y - 0.16;
+				const outDeck = LINE_TOP - STACKER_CARRY_Y;
+				const dirA = Math.sign(target.z - rig.aisleZ) || 1;
+				const deltaA = Math.abs(target.z - rig.aisleZ) || 2.8;
+				const dirB = Math.sign(OUTBOUND_Z - rig.aisleZ) || -1;
+				const deltaB = Math.abs(OUTBOUND_Z - rig.aisleZ) || 5.2;
+				let x: number;
+				let deckY: number;
+				let fork: number;
+				if (ratio < 0.4) {
+					// 行至库位 + 伸叉
+					x = lerp(rig.homeX, target.x, p1);
+					deckY = lerp(1.15, pickY, p1);
+					fork = dirA * deltaA * p2;
+				} else if (ratio < 0.45) {
+					// 微提取出
+					x = target.x;
+					deckY = pickY + 0.16 * p3;
+					fork = dirA * deltaA;
+				} else if (ratio < 0.62) {
+					// 先缩叉，再载货驶向出库站台并下降
+					const rt = Math.min(1, p4 / 0.3);
+					const mv = seg(p4, 0.3, 1);
+					x = lerp(target.x, STATION_X, mv);
+					deckY = lerp(pickY + 0.16, outDeck + 0.16, mv);
+					fork = dirA * deltaA * (1 - rt);
+				} else if (ratio < 0.8) {
+					// 向出库站台伸叉放货（微降）
+					x = STATION_X;
+					deckY = outDeck + 0.16 * (1 - p6);
+					fork = dirB * deltaB * p5;
+				} else if (ratio < 0.88) {
+					// 缩叉
+					x = STATION_X;
+					deckY = outDeck;
+					fork = dirB * deltaB * (1 - p7);
+				} else {
+					// 缩叉后回待机位
+					x = lerp(STATION_X, rig.homeX, p8);
+					deckY = lerp(outDeck, 1.15, p8);
+					fork = 0;
+				}
+				rig.setPose(x, deckY, fork, ratio >= 0.4 && ratio < 0.8);
 			}
 			// ---- AGV：从装卸位沿环线载货驶向对应暂存接驳位 ----
 			const agv = this.agvs.get(item.agv_id);
@@ -442,30 +656,49 @@ export class TwinScene {
 		});
 	}
 
-	/** 视角预设：厂房全景 / 立库巷道 / 码垛工位 / 俯瞰布局 */
+	/** 视角预设：厂房全景 / 立库巷道 / 码垛工位 / 室内高角鸟瞰 */
 	setViewPreset(preset: string): void {
 		const aspect = Math.max(0.35, this.camera.aspect || 1);
 		const views: Record<string, { pos: [number, number, number]; target: [number, number, number]; fov: number }> = {
 			// 全景按宽高比分两套取景：宽屏从西南高位斜俯视整条产线；竖窄画幅拉近放宽视场
 			overview:
 				aspect < 0.95
-					? { pos: [-34.0, 11.2, 21.3], target: [-0.5, 1.1, 7.8], fov: 74 }
-					: { pos: [-35.7, 12.0, 22.4], target: [-1.2, 1.2, 8.0], fov: 63 },
-			aisle: { pos: [-4.8, 4.2, 1.25], target: [12.5, 3.1, -0.35], fov: 55 },
-			station: { pos: [-15.5, 4.6, 17.6], target: [-25.4, 1.5, 8.6], fov: 48 },
-			top: { pos: [-2, 0, 8.3], target: [-2, 0, 8], fov: aspect < 0.95 ? 52 : 42 },
+					? { pos: [-32.8, 9.9, 21.6], target: [-0.5, 1.1, 7.8], fov: 74 }
+					: { pos: [-33.6, 10.0, 22.4], target: [-1.2, 1.2, 8.0], fov: 63 },
+			aisle: { pos: [-4.8, 4.2, this.aisleZ + 0.9], target: [this.aisleEndX, 3.1, this.aisleZ], fov: 55 },
+			station: { pos: [-15.5, 4.6, 17.6], target: [-25.8, 1.6, 7.6], fov: 48 },
+			// 俯瞰改为室内南端高位（低于屋面/屋架，不穿顶），俯看整座厂房内部布局
+			top: { pos: [2.0, 10.1, 23.4], target: [1.4, 0.4, 3.2], fov: aspect < 0.95 ? 74 : 62 },
 		};
 		const view = views[preset] || views.overview;
-		if (view === views.top) {
-			// 俯瞰高度按画面宽高比自适应：横向覆盖 x∈[-37.5, 33.5]，纵向覆盖 z∈[-8.5, 24.5]
-			const tanHalf = Math.tan(THREE.MathUtils.degToRad(view.fov / 2));
-			view.pos[1] = Math.max(16.5 / tanHalf, 35.5 / (tanHalf * aspect));
-		}
 		this.camera.fov = view.fov;
 		this.camera.updateProjectionMatrix();
 		this.camera.position.set(...view.pos);
 		this.controls.target.set(...view.target);
 		this.controls.update();
+		this.clampCamera();
+	}
+
+	/** 约束相机与观察目标始终位于厂房内部：平移/缩放/旋转/阻尼惯性都不能把相机带出墙外或顶棚 */
+	private clampCamera(): void {
+		const t = this.controls.target;
+		const nx = clamp(t.x, CAM.txMin, CAM.txMax);
+		const ny = clamp(t.y, CAM.tyMin, CAM.tyMax);
+		const nz = clamp(t.z, CAM.tzMin, CAM.tzMax);
+		if (nx !== t.x || ny !== t.y || nz !== t.z) {
+			this.camera.position.x += nx - t.x;
+			this.camera.position.y += ny - t.y;
+			this.camera.position.z += nz - t.z;
+			t.set(nx, ny, nz);
+		}
+		const p = this.camera.position;
+		const cx = clamp(p.x, CAM.minX, CAM.maxX);
+		const cy = clamp(p.y, CAM.minY, CAM.maxY);
+		const cz = clamp(p.z, CAM.minZ, CAM.maxZ);
+		if (cx !== p.x || cy !== p.y || cz !== p.z) {
+			p.set(cx, cy, cz);
+			this.camera.lookAt(t);
+		}
 	}
 
 	/** 播放状态驱动输送线/机械臂等持续动画（回放模式用） */
@@ -520,6 +753,7 @@ export class TwinScene {
 		this.equip.update(dt, this.flow ? true : this.playing);
 		this.flow?.update(dt);
 		this.controls.update();
+		this.clampCamera();
 		this.composer.render();
 	};
 

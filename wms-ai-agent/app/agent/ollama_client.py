@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import asyncio
@@ -66,7 +65,6 @@ class OllamaClient:
         raise RuntimeError(f"Ollama 调用失败（重试 {self.max_retries} 次）: {detail}")
 
     async def embed(self, texts: list[str], model: str) -> list[list[float]]:
-        ""
         if not texts:
             return []
         last_exc: Exception | None = None

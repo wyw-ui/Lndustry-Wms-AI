@@ -1,0 +1,94 @@
+# P3-14 立库现场标定 SOP（真源）：标定值从哪来、怎么验收、未标定时怎么降级。
+# 运行时标定值以审计库 ai_calibration 为跨实例真源（由 POST /calibration 写入），
+# config/calibration_values.yaml 仅作离线兜底并标注 data_source；
+# 本文件只定义参数语义、采集方法、物理合理范围与验收口径，禁止手工臆造标定值。
+version: 1
+sop:
+  steps:
+    - "1. 现场测量：按 parameters[*].method 采集真实设备/库位数据，记录采样时间、样本量、测量人。"
+    - "2. 合理性校验：值必须落在 parameters[*].acceptance 范围内，超出范围拒绝写入（对齐 CALIBRATION_LIMITS）。"
+    - "3. 复核验收：用至少 20 条真实历史出库单/任务回放，对比仿真完工时间与 WMS 实际完工时间，误差 >30% 须重新测量。"
+    - "4. 落库生效：POST /calibration 写入审计库 ai_calibration（跨实例共享，本地 calibration_values.yaml 仅离线兜底）；GET /calibration 可核对 data_source 与标定状态。"
+    - "5. 变更留痕：每次修改标定值须在审计记录中留测量人与依据，禁止用仿真默认值冒充现场标定。"
+  upgrade_from_round39:
+    - "1. 检查 config/algorithm_params.yaml 的 slotting/reslot 是否仍有 distance_calibrated: false（第 39 轮旧写法）；若有，删除该键或改为 null 以启用三态推断，禁止原样保留。"
+    - "2. 若现场真实系数恰好 vertical_weight=layer_height_units=1.0，须显式改为 distance_calibrated: true，否则多层立库 asrs_3d 仍 fail_closed。"
+    - "3. 启动后检查配置校验 warnings：出现 'distance_calibrated=false 是第 39 轮及以前的旧版显式关写法' 即说明升级未完成；运行时 asrs_distance_guard 也会给出同等提示。"
+  acceptance_rule: "回放 20 条真实任务，仿真/实际完工时间平均绝对误差 <=30% 且无单项 >100% 才视为标定通过"
+degradation:
+  uncalibrated_policy: warn
+  rules:
+    - "meters_per_grid=0（未标定）：路径米数与仿真完工分钟仅为相对估算，不得宣传为物理分钟。"
+    - "vertical_weight/layer_height_units 为空（未标定）：slotting/reslot 禁止 asrs_3d 决策，降级平面参考并标 data_source=uncalibrated；适配器设 asrs_uncalibrated_policy=fail_closed 时直接拒绝建议。"
+    - "distance_calibrated 三态：null=未声明（按两项系数是否 ≠1.0 推断，algorithm_params.yaml 默认 null 且系数均 null）；false=显式关闭；true=显式声明已标定。若现场真实系数恰好 vertical_weight=layer_height_units=1.0，必须显式设 distance_calibrated=true，否则仍判定未标定 fail_closed。"
+    - "asrs_missing_layer_policy=fail_closed（默认）：asrs_3d 下库位缺层号不得进入候选，禁止按 0 层乐观近似；worst_case=按 layer_direction 指定的访问代价更大方向取已知层号极值保守近似（higher_is_farther 取 max、lower_is_farther 取 min；方向同时归一 3D 距离与重货层惩罚），须现场签字。"
+    - "物料命名规范（D-3）：默认编码在前，forecast_demand 仅全词/前缀匹配，name_match_suffix=false、max_contains_matches=2；若客户编码在后须业务签字后开启后缀匹配。"
+    - "wave.physical 上限为 0（未标定）：立库波次诊断标 blocking=true，拒绝进入建议中心白名单，不得用假设值放行。"
+    - "dock_capacity=0（未标定）：站台按无穷容量接入点建模，完工时间偏乐观，须显式披露。"
+parameters:
+  meters_per_grid:
+    value: 0
+    unit: "米/坐标格"
+    method: "卷尺测相邻库位中心距，取 10 组均值；托盘库按货位中心距，密集库按格距"
+    acceptance: "0 < value <= 10（对齐 CALIBRATION_LIMITS.meters_per_grid）"
+    affects: ["suggest_pick_path", "simulation"]
+  walk_speed_m_per_min:
+    value: 60
+    unit: "米/分钟"
+    method: "现场秒表测拣货员/AGV 直线行走 20 米耗时换算；AGV 按厂商额定速度并乘实测可用率"
+    acceptance: "0 < value <= 180"
+    affects: ["suggest_pick_path", "simulation"]
+  pick_minutes_per_stop:
+    value: 2
+    unit: "分钟/停靠点"
+    method: "抽样 30 个拣货停靠点，记录到达→确认拣选完成耗时中位数"
+    acceptance: "0 < value <= 15"
+    affects: ["suggest_pick_path", "simulation"]
+  vertical_weight:
+    value: null
+    unit: "无量纲"
+    method: "(层高米 / 提升机速度米每分) / (格距米 / 水平速度米每分)，由真实提升机与水平输送参数计算"
+    acceptance: "value > 0 且不超过现场实测提升机换层代价上限"
+    affects: ["suggest_locations", "suggest_reslot"]
+  layer_height_units:
+    value: null
+    unit: "层高米 / 格距米"
+    method: "卷尺测相邻层层高与水平格距，取比值"
+    acceptance: "value > 0"
+    affects: ["suggest_locations", "suggest_reslot"]
+  stacker_minutes_per_stop:
+    value: 0
+    unit: "分钟/拣货点"
+    method: "堆垛机单循环出入库实测耗时 / 单cycle停靠点数，抽样 50 个循环"
+    acceptance: "value > 0"
+    affects: ["suggest_waves.physical"]
+  max_aisles_per_wave:
+    value: 0
+    unit: "巷道数"
+    method: "设备调度约束：单波允许并发作业的巷道上限，由 WMS/PLC 调度策略给出"
+    acceptance: "正整数，<= 立库实际巷道数"
+    affects: ["suggest_waves.physical"]
+  max_stops_per_wave:
+    value: 0
+    unit: "拣货点数"
+    method: "按单波目标作业时长与单点节拍反推，经现场班组长确认"
+    acceptance: "正整数"
+    affects: ["suggest_waves.physical"]
+  max_wave_minutes:
+    value: 0
+    unit: "分钟"
+    method: "单波允许占用堆垛机总时长上限，由节拍窗口与交期约束给出"
+    acceptance: "value > 0"
+    affects: ["suggest_waves.physical"]
+  dock_capacity:
+    value: 0
+    unit: "缓存位数"
+    method: "现场清点出入库口/月台可缓存托盘数；0 表示无穷容量基线（不推荐生产）"
+    acceptance: "非负整数；>0 时启用有限排队模型"
+    affects: ["simulation"]
+  dock_service_minutes:
+    value: 0.5
+    unit: "分钟/托盘"
+    method: "实测站台扫码/复核/交接单次占用时长"
+    acceptance: "value > 0"
+    affects: ["simulation"]

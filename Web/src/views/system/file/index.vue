@@ -233,7 +233,7 @@ const openUploadDialog = () => {
 };
 
 // 通过onChanne方法获得文件列表
-const handleChange = (file: any, fileList: []) => {
+const handleChange = (_file: any, fileList: []) => {
 	state.fileList = fileList;
 };
 

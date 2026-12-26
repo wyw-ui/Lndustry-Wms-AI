@@ -8,10 +8,13 @@ import { AI_ENDPOINTS, bindPath } from './contract.generated';
 
 const env = (window as any).__env__ || {};
 const AI_BASE: string = env.VITE_AI_API_URL || `${window.location.protocol}//${window.location.hostname}:8100`;
+// 端到端预算：连接池 + 工具并发 + 首轮推理缓存后，默认 90s；
+// 现场 14B 首次冷启动较慢时可用 VITE_AI_TIMEOUT_MS 覆盖，不再无条件兜底 240s。
+const AI_TIMEOUT_MS = Number(env.VITE_AI_TIMEOUT_MS) || 90000;
 
 const aiHttp: AxiosInstance = axios.create({
 	baseURL: AI_BASE,
-	timeout: 240000,
+	timeout: AI_TIMEOUT_MS,
 	headers: { 'Content-Type': 'application/json' },
 });
 
@@ -20,6 +23,7 @@ aiHttp.interceptors.request.use((config) => {
 		const token = localStorage.getItem('access-token');
 		if (token) config.headers['X-WMS-Token'] = token;
 	} catch {
+		/* 预期降级：忽略可选读取失败并保留已有值 */
 	}
 	return config;
 });
@@ -42,6 +46,14 @@ export interface AiToolCall {
 }
 
 
+/** C-1：立库物理约束阻断后由 /chat 与 /chat/stream 顶层透传的可见提示 */
+export interface AiBlockingExcluded {
+	suggestion_type?: string;
+	waves?: number[];
+	reason?: string[];
+	notice?: string;
+}
+
 export interface AiChatResponse {
 	question?: string;
 	session_id?: string;
@@ -49,6 +61,7 @@ export interface AiChatResponse {
 	answer: string;
 	tool_calls: AiToolCall[];
 	warnings?: string[];
+	blocking_excluded?: AiBlockingExcluded[];
 	mode: string;
 	adapter?: string;
 	suggestions?: any[];
@@ -180,8 +193,11 @@ const aiApi = {
 	recordExecutionTrace: (id: number, body: Record<string, any>) =>
 		aiHttp.post(bindPath(AI_ENDPOINTS['suggestions.trace.create'].path, { suggestion_id: id }), body),
 	
+	// 单账号现场口径：操作人自述填名字即留痕（写入 approved_by，非身份可信凭据），不设审批流程。
 	approveSuggestion: (id: number, approver = 'AI Copilot 测评台', note = '') =>
-		aiHttp.post(bindPath(AI_ENDPOINTS['suggestions.approve'].path, { suggestion_id: id }), { approver, note }),
+		aiHttp.post(bindPath(AI_ENDPOINTS['suggestions.approve'].path, { suggestion_id: id }), {
+			approver, note,
+		}),
 	
 	rejectSuggestion: (id: number, reason = '测评驳回', approver = 'AI Copilot 测评台') =>
 		aiHttp.post(bindPath(AI_ENDPOINTS['suggestions.reject'].path, { suggestion_id: id }), { approver, reason: reason || '测评驳回' }),
@@ -221,8 +237,9 @@ const aiApi = {
 		aiHttp.post<any>('/twin/mapf', payload),
 	twinJobasrp: (payload: { warehouse_code?: string; max_batch_size?: number; switch_cost?: number; improve_iterations?: number }) =>
 		aiHttp.post<any>('/twin/jobasrp', payload),
-	twinAgv: (payload: { command: string; agv_id?: string; target?: string; task_no?: string }) =>
+	twinAgv: (payload: { command: string; agv_id?: string; target?: string; task_no?: string; trace_id?: string }) =>
 		aiHttp.post<any>('/twin/agv', payload),
+	twinAgvConfig: () => aiHttp.get<any>(bindPath(AI_ENDPOINTS['twin.agv-config'].path)),
 	twinDeviceSignals: (nodeIds?: string) => aiHttp.get<any>('/twin/device-signals', { params: nodeIds ? { node_ids: nodeIds } : {} }),
 	twinVision: (payload: { image_path: string; scene: string }) => aiHttp.post<any>('/twin/vision', payload),
 
@@ -236,6 +253,17 @@ const aiApi = {
 		amount_tolerance_abs?: number;
 		create_suggestion?: boolean;
 	}) => aiHttp.post<any>('/ocr/reconcile', payload),
+
+	// 现场事件接入与主动决策调度
+	ingestEvent: (payload: {
+		event_type: string; event_id?: string; warehouse_code?: string; sku_code?: string;
+		location_code?: string; task_no?: string; occurred_at?: string;
+		payload?: Record<string, any>; trigger_proactive?: boolean;
+	}) => aiHttp.post(AI_ENDPOINTS['events.ingest'].path, payload),
+
+	proactiveStatus: () => aiHttp.get<any>(AI_ENDPOINTS['proactive.status'].path),
+	proactiveRun: () => aiHttp.post<any>(AI_ENDPOINTS['proactive.run'].path),
+	securityAcl: () => aiHttp.get<any>(AI_ENDPOINTS['security.acl'].path),
 
 	// ROI 收益看板（只认真实执行成对基线；仿真收益单独标注，不作为真实节省）
 	analyticsRoi: () => aiHttp.get<any>('/analytics/roi'),

@@ -34,7 +34,7 @@ onMounted(() => {
 	version.value = 'v2.0.0';
 });
 
-const getVer = () => {
+const _getVer = () => {
 	version.value = 'v2.0.0';
 };
 

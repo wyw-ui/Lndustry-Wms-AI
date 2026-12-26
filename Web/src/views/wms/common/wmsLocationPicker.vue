@@ -159,7 +159,7 @@ const typeOptions = TYPE_OPTIONS;
 
 /** 从候选库位按字段去重、去空，用于库区/巷道筛选选项（随仓库切换自动更新） */
 const uniqField = (field: string): string[] =>
-	Array.from(new Set((props.options ?? []).map((o) => o[field]).filter((v) => !!v))).sort();
+	Array.from(new Set((props.options ?? []).map((o: any) => o[field]).filter((v: any) => !!v))).sort() as string[];
 
 /** ① 库区/巷道下拉选项 */
 const zoneOptions = computed(() => uniqField('zoneName'));
@@ -168,7 +168,7 @@ const aisleOptions = computed(() => uniqField('aisleName'));
 /** ② 多条件筛选：关键字命中编码/名称，其余按选中值精确匹配 */
 const filteredRows = computed(() => {
 	const kw = applied.keyword.trim().toLowerCase();
-	return (props.options ?? []).filter((o) => {
+	return (props.options ?? []).filter((o: any) => {
 		if (kw && ![o.code, o.name].some((v) => String(v ?? '').toLowerCase().includes(kw))) return false;
 		if (applied.zoneName && o.zoneName !== applied.zoneName) return false;
 		if (applied.aisleName && o.aisleName !== applied.aisleName) return false;
@@ -186,7 +186,7 @@ const pagedRows = computed(() => {
 /** 输入框展示：编码（归属仓库 / 巷道），与业务下拉口径一致 */
 const displayText = computed(() => {
 	if (props.modelValue === null || props.modelValue === undefined || props.modelValue === '') return '';
-	const row = (props.options ?? []).find((o) => String(o.id) === String(props.modelValue));
+	const row = (props.options ?? []).find((o: any) => String(o.id) === String(props.modelValue));
 	if (!row) return String(props.modelValue);
 	const place = [row.warehouseName, row.aisleName].filter(Boolean).join(' / ');
 	return place ? `${row.code}（${place}）` : row.code;

@@ -285,8 +285,7 @@ const setPaper = (type: string, value?: { width: number; height: number }) => {
 
 // 改变缩放比例
 const changeScale = (currentValue: number, oldValue: number) => {
-	let big = false;
-	currentValue <= oldValue ? (big = false) : (big = true);
+	const big = currentValue > oldValue;
 
 	let scaleVal = currentValue;
 	if (big) {

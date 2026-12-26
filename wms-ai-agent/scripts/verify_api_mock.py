@@ -132,7 +132,9 @@ def main() -> None:
         suggestion_id = int(row["id"])
         approved = store.approve(suggestion_id, "mock-tester", "假后端链路验证")
         config = ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.test_api.yaml")
-        outcome = ApiExecutor(config).execute(approved)
+        outcome = ApiExecutor(config, store).execute(
+            approved, override_token=os.environ.get("AI_VERIFY_APPROVER_TOKEN", "verify-operator-token")
+        )
         store.mark_execution(suggestion_id, outcome.status, outcome.as_dict())
 
         connection = pymysql.connect(**_root_kwargs(TEST_DATABASE))

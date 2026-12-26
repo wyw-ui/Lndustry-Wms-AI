@@ -251,7 +251,8 @@ rules:
       - '移库.{0,12}(?:单|订单)'
       - '调拨.{0,12}单'
       - 'stock_transfer'
-    exclude: []
+    exclude:
+      - '移库记录'
     examples:
       - 移库单列表
       - 移库订单有哪些
@@ -328,6 +329,24 @@ rules:
       - 配置的物料有哪些
       - 有哪些物料档案
       - 物料列表
+
+  - entity: task
+    patterns:
+      - '设备任务'
+      - 'task'
+    exclude:
+      - '设备.{0,12}维护'
+      - 'pick_task'
+      - 'putaway_task'
+      - '拣货任务'
+      - '上架任务'
+      - '盘点任务'
+    examples:
+      - 有哪些设备任务
+      - 设备任务列表
+      - 列出所有设备任务
+      - 当前配置的设备任务有哪些
+      - 查一下设备任务清单
 
   - entity: device
     patterns:
@@ -441,3 +460,15 @@ rules:
       - 当前往来单位有哪些
       - 查一下供应商清单
       - 列出所有商户
+
+  - entity: movement_order
+    patterns:
+      - '移库记录'
+      - 'movement_order'
+    exclude: []
+    examples:
+      - 有哪些移库记录
+      - 移库记录列表
+      - 列出所有移库记录
+      - 当前配置的移库记录有哪些
+      - 查一下移库记录清单

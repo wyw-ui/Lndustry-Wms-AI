@@ -11,8 +11,7 @@
       "SKU",
       "CATEGORY",
       "PRIORITY",
-      "SAVINGS",
-      "SEED"
+      "SAVINGS"
     ],
     "pick_path_strategies": [
       "NEAREST",
@@ -56,7 +55,14 @@
       "seeds": [
         42,
         43,
-        44
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51
       ],
       "agv_count": 3,
       "mapf_agv_count": 3,
@@ -69,11 +75,11 @@
   "data": {
     "adapter": "admin_net_wms",
     "database": "admin_wms_biz",
-    "movements_total": 131,
-    "movements_train": 63,
-    "movements_holdout": 68,
-    "cutoff": "2026-11-27",
-    "max_day": "2026-12-11",
+    "movements_total": 132,
+    "movements_train": 121,
+    "movements_holdout": 11,
+    "cutoff": "2026-12-09",
+    "max_day": "2026-12-23",
     "skus": 11,
     "locations": 128,
     "orders": 6,
@@ -87,43 +93,107 @@
   "sections": {
     "forecast_demand": {
       "kind": "holdout",
-      "wape": 0.7910503865635831,
-      "mape": 0.8898100570453013,
+      "wape": 0.18667283950617286,
+      "mape": 0.21485026455026457,
       "coverage": 1.0,
       "interval_low_pct": 0.8,
       "interval_high_pct": 20.0,
+      "interval_mode": "auto",
+      "effective_interval_mode": [
+        "envelope",
+        "residual"
+      ],
+      "interval_source": [
+        "滚动留出残差经验分位数(τ=0.1/0.9)",
+        "经验包络"
+      ],
+      "interval_degraded": true,
+      "train_sample_count": 121,
+      "forecast_sample_counts": [
+        9,
+        59
+      ],
       "rows": [
         [
-          "AI-GEAR-01",
-          "105.76",
-          "645.00",
-          "83.6%",
+          "AI-MOTOR-01",
+          "759.91",
+          "900.00",
+          "15.6%",
           "是",
-          45
+          59
         ],
         [
           "AI-BATTERY-01",
-          "99.53",
-          "882.00",
-          "88.7%",
+          "474.78",
+          "420.00",
+          "13.0%",
           "是",
-          45
+          59
         ],
         [
-          "AI-MOTOR-01",
-          "93.48",
-          "1739.00",
-          "94.6%",
+          "AI-GEAR-01",
+          "407.54",
+          "300.00",
+          "35.8%",
           "是",
-          45
+          59
         ]
       ],
-      "sample_count": 3
+      "sample_count": 3,
+      "evaluated_actual": 1620.0,
+      "total_actual": 1620.0,
+      "gap_codes": [],
+      "gap_qty": 0,
+      "wape_if_missing_as_zero": 0.18667283950617286,
+      "bias": 0.013722222222222198,
+      "interval_width_ratio": 3.073004390371629,
+      "pinball_low": 0.10000000000000002,
+      "pinball_high": 0.23774052910052912,
+      "pinball_mean": 0.16887026455026458,
+      "pinball_point_low": 0.15185708994708996,
+      "pinball_point_high": 0.06299317460317462,
+      "pinball_point_mean": 0.10742513227513228,
+      "pinball_mean_ratio_to_point": 1.5719809785084728,
+      "wmape_audit": {
+        "abs_error_sum": 302.41,
+        "evaluated_actual": 1620.0,
+        "terms": [
+          {
+            "sku_code": "AI-MOTOR-01",
+            "predicted": 759.91,
+            "actual": 900.0,
+            "abs_error": 140.09000000000003,
+            "pred_is_zero": false
+          },
+          {
+            "sku_code": "AI-BATTERY-01",
+            "predicted": 474.78,
+            "actual": 420.0,
+            "abs_error": 54.77999999999997,
+            "pred_is_zero": false
+          },
+          {
+            "sku_code": "AI-GEAR-01",
+            "predicted": 407.54,
+            "actual": 300.0,
+            "abs_error": 107.54000000000002,
+            "pred_is_zero": false
+          }
+        ],
+        "zero_prediction_in_evaluated": false,
+        "withdrawn_historical_values": [
+          "79.1%",
+          "90.9%",
+          "89.0%"
+        ]
+      },
+      "global_decision_usable": false,
+      "statistical_power": "insufficient_power"
     },
     "stockout_replenishment": {
       "kind": "decision_replay",
-      "stockout_count": 3,
-      "replenishment_count": 3,
+      "stockout_count": 7,
+      "replenishment_count": 7,
       "estimated_arrivals": 7
     },
     "waves": {
@@ -162,16 +232,251 @@
           2,
           6,
           "17.50",
-          1
-        ],
-        [
-          "SEED",
-          2,
-          6,
-          "17.50",
-          1
+          3
         ]
-      ]
+      ],
+      "objective": {
+        "AUTO": {
+          "total_walk_grid": 2,
+          "split_penalty": 0,
+          "deadline_risk": 0,
+          "merge_penalty": 1,
+          "uncovered": 0,
+          "uncovered_urgent": 0,
+          "exempt_count": 0,
+          "evaluated_order_count": 6,
+          "score": 1.33,
+          "comparable": true,
+          "data_completeness": {
+            "rows_total": 6,
+            "rows_missing_id": 0,
+            "id_complete": true
+          },
+          "weights": {
+            "deadline_risk": 3.0,
+            "uncovered": 5.0,
+            "uncovered_urgent": 3.0,
+            "max_orders_per_wave": 5,
+            "max_urgent_count": 1,
+            "uncovered_weight_mode": "total_urgent",
+            "plan_time_order_count": 0,
+            "urgent_source": "floor",
+            "weight_floor_applied": true,
+            "uncovered_weight_raw": 5.0,
+            "uncovered_weight_cap": null,
+            "uncovered_weight_cap_applied": false,
+            "large_batch_veto_risk": false
+          },
+          "normalized_kpis": {
+            "comparable": true,
+            "evaluated_order_count": 6,
+            "total_walk_grid": 2,
+            "walk_per_order": 0.3333,
+            "overdue_risk_order_count": 0,
+            "overdue_risk_rate": 0.0,
+            "split_order_count": 0,
+            "split_rate": 0.0,
+            "capacity_utilization_rate": 0.6,
+            "urgent_front_rate": 1.0,
+            "uncovered_order_count": 0,
+            "uncovered_rate": 0.0,
+            "note": "跨批可比较，不依赖 uncovered_weight；score 仅作批内排序。当前无实际完成时间标签，overdue_risk 为紧急单未靠前代理，非真实超时单数。"
+          },
+          "unit_note": "total_walk_grid 用同波 SKU 数近似拣货停留点数（需现场标定格距换算米）；score = 停留点/订单数 + 2×拆单 + 3×紧急单未靠前 + 1×未聚合波次 + 5×漏单 + 3×漏紧急单；漏单基价 = max(5, 3×本批紧急单数=1+1)=5，严格大于本批所有紧急单未靠前（3×1）；本批 plan_time 订单 0 单，max_urgent 来源 floor；当前批次不存在跨波反超（漏单永远最贵）；小批次权重落在下限 5（漏单基本惩罚、与 deadline 无关）；权重按批次动态，跨批 score 不可直比（UI/报告须同时展示 weights.max_urgent_count / uncovered_weight_mode / weight_floor_applied）；自身超容量豁免单不参与评价；越低越好"
+        },
+        "SKU": {
+          "total_walk_grid": 2,
+          "split_penalty": 0,
+          "deadline_risk": 0,
+          "merge_penalty": 1,
+          "uncovered": 0,
+          "uncovered_urgent": 0,
+          "exempt_count": 0,
+          "evaluated_order_count": 6,
+          "score": 1.33,
+          "comparable": true,
+          "data_completeness": {
+            "rows_total": 6,
+            "rows_missing_id": 0,
+            "id_complete": true
+          },
+          "weights": {
+            "deadline_risk": 3.0,
+            "uncovered": 5.0,
+            "uncovered_urgent": 3.0,
+            "max_orders_per_wave": 5,
+            "max_urgent_count": 1,
+            "uncovered_weight_mode": "total_urgent",
+            "plan_time_order_count": 0,
+            "urgent_source": "floor",
+            "weight_floor_applied": true,
+            "uncovered_weight_raw": 5.0,
+            "uncovered_weight_cap": null,
+            "uncovered_weight_cap_applied": false,
+            "large_batch_veto_risk": false
+          },
+          "normalized_kpis": {
+            "comparable": true,
+            "evaluated_order_count": 6,
+            "total_walk_grid": 2,
+            "walk_per_order": 0.3333,
+            "overdue_risk_order_count": 0,
+            "overdue_risk_rate": 0.0,
+            "split_order_count": 0,
+            "split_rate": 0.0,
+            "capacity_utilization_rate": 0.6,
+            "urgent_front_rate": 1.0,
+            "uncovered_order_count": 0,
+            "uncovered_rate": 0.0,
+            "note": "跨批可比较，不依赖 uncovered_weight；score 仅作批内排序。当前无实际完成时间标签，overdue_risk 为紧急单未靠前代理，非真实超时单数。"
+          },
+          "unit_note": "total_walk_grid 用同波 SKU 数近似拣货停留点数（需现场标定格距换算米）；score = 停留点/订单数 + 2×拆单 + 3×紧急单未靠前 + 1×未聚合波次 + 5×漏单 + 3×漏紧急单；漏单基价 = max(5, 3×本批紧急单数=1+1)=5，严格大于本批所有紧急单未靠前（3×1）；本批 plan_time 订单 0 单，max_urgent 来源 floor；当前批次不存在跨波反超（漏单永远最贵）；小批次权重落在下限 5（漏单基本惩罚、与 deadline 无关）；权重按批次动态，跨批 score 不可直比（UI/报告须同时展示 weights.max_urgent_count / uncovered_weight_mode / weight_floor_applied）；自身超容量豁免单不参与评价；越低越好"
+        },
+        "CATEGORY": {
+          "total_walk_grid": 2,
+          "split_penalty": 0,
+          "deadline_risk": 0,
+          "merge_penalty": 1,
+          "uncovered": 0,
+          "uncovered_urgent": 0,
+          "exempt_count": 0,
+          "evaluated_order_count": 6,
+          "score": 1.33,
+          "comparable": true,
+          "data_completeness": {
+            "rows_total": 6,
+            "rows_missing_id": 0,
+            "id_complete": true
+          },
+          "weights": {
+            "deadline_risk": 3.0,
+            "uncovered": 5.0,
+            "uncovered_urgent": 3.0,
+            "max_orders_per_wave": 5,
+            "max_urgent_count": 1,
+            "uncovered_weight_mode": "total_urgent",
+            "plan_time_order_count": 0,
+            "urgent_source": "floor",
+            "weight_floor_applied": true,
+            "uncovered_weight_raw": 5.0,
+            "uncovered_weight_cap": null,
+            "uncovered_weight_cap_applied": false,
+            "large_batch_veto_risk": false
+          },
+          "normalized_kpis": {
+            "comparable": true,
+            "evaluated_order_count": 6,
+            "total_walk_grid": 2,
+            "walk_per_order": 0.3333,
+            "overdue_risk_order_count": 0,
+            "overdue_risk_rate": 0.0,
+            "split_order_count": 0,
+            "split_rate": 0.0,
+            "capacity_utilization_rate": 0.6,
+            "urgent_front_rate": 1.0,
+            "uncovered_order_count": 0,
+            "uncovered_rate": 0.0,
+            "note": "跨批可比较，不依赖 uncovered_weight；score 仅作批内排序。当前无实际完成时间标签，overdue_risk 为紧急单未靠前代理，非真实超时单数。"
+          },
+          "unit_note": "total_walk_grid 用同波 SKU 数近似拣货停留点数（需现场标定格距换算米）；score = 停留点/订单数 + 2×拆单 + 3×紧急单未靠前 + 1×未聚合波次 + 5×漏单 + 3×漏紧急单；漏单基价 = max(5, 3×本批紧急单数=1+1)=5，严格大于本批所有紧急单未靠前（3×1）；本批 plan_time 订单 0 单，max_urgent 来源 floor；当前批次不存在跨波反超（漏单永远最贵）；小批次权重落在下限 5（漏单基本惩罚、与 deadline 无关）；权重按批次动态，跨批 score 不可直比（UI/报告须同时展示 weights.max_urgent_count / uncovered_weight_mode / weight_floor_applied）；自身超容量豁免单不参与评价；越低越好"
+        },
+        "PRIORITY": {
+          "total_walk_grid": 2,
+          "split_penalty": 0,
+          "deadline_risk": 0,
+          "merge_penalty": 1,
+          "uncovered": 0,
+          "uncovered_urgent": 0,
+          "exempt_count": 0,
+          "evaluated_order_count": 6,
+          "score": 1.33,
+          "comparable": true,
+          "data_completeness": {
+            "rows_total": 6,
+            "rows_missing_id": 0,
+            "id_complete": true
+          },
+          "weights": {
+            "deadline_risk": 3.0,
+            "uncovered": 5.0,
+            "uncovered_urgent": 3.0,
+            "max_orders_per_wave": 5,
+            "max_urgent_count": 1,
+            "uncovered_weight_mode": "total_urgent",
+            "plan_time_order_count": 0,
+            "urgent_source": "floor",
+            "weight_floor_applied": true,
+            "uncovered_weight_raw": 5.0,
+            "uncovered_weight_cap": null,
+            "uncovered_weight_cap_applied": false,
+            "large_batch_veto_risk": false
+          },
+          "normalized_kpis": {
+            "comparable": true,
+            "evaluated_order_count": 6,
+            "total_walk_grid": 2,
+            "walk_per_order": 0.3333,
+            "overdue_risk_order_count": 0,
+            "overdue_risk_rate": 0.0,
+            "split_order_count": 0,
+            "split_rate": 0.0,
+            "capacity_utilization_rate": 0.6,
+            "urgent_front_rate": 1.0,
+            "uncovered_order_count": 0,
+            "uncovered_rate": 0.0,
+            "note": "跨批可比较，不依赖 uncovered_weight；score 仅作批内排序。当前无实际完成时间标签，overdue_risk 为紧急单未靠前代理，非真实超时单数。"
+          },
+          "unit_note": "total_walk_grid 用同波 SKU 数近似拣货停留点数（需现场标定格距换算米）；score = 停留点/订单数 + 2×拆单 + 3×紧急单未靠前 + 1×未聚合波次 + 5×漏单 + 3×漏紧急单；漏单基价 = max(5, 3×本批紧急单数=1+1)=5，严格大于本批所有紧急单未靠前（3×1）；本批 plan_time 订单 0 单，max_urgent 来源 floor；当前批次不存在跨波反超（漏单永远最贵）；小批次权重落在下限 5（漏单基本惩罚、与 deadline 无关）；权重按批次动态，跨批 score 不可直比（UI/报告须同时展示 weights.max_urgent_count / uncovered_weight_mode / weight_floor_applied）；自身超容量豁免单不参与评价；越低越好"
+        },
+        "SAVINGS": {
+          "total_walk_grid": 2,
+          "split_penalty": 0,
+          "deadline_risk": 0,
+          "merge_penalty": 1,
+          "uncovered": 0,
+          "uncovered_urgent": 0,
+          "exempt_count": 0,
+          "evaluated_order_count": 6,
+          "score": 1.33,
+          "comparable": true,
+          "data_completeness": {
+            "rows_total": 6,
+            "rows_missing_id": 0,
+            "id_complete": true
+          },
+          "weights": {
+            "deadline_risk": 3.0,
+            "uncovered": 5.0,
+            "uncovered_urgent": 3.0,
+            "max_orders_per_wave": 5,
+            "max_urgent_count": 1,
+            "uncovered_weight_mode": "total_urgent",
+            "plan_time_order_count": 0,
+            "urgent_source": "floor",
+            "weight_floor_applied": true,
+            "uncovered_weight_raw": 5.0,
+            "uncovered_weight_cap": null,
+            "uncovered_weight_cap_applied": false,
+            "large_batch_veto_risk": false
+          },
+          "normalized_kpis": {
+            "comparable": true,
+            "evaluated_order_count": 6,
+            "total_walk_grid": 2,
+            "walk_per_order": 0.3333,
+            "overdue_risk_order_count": 0,
+            "overdue_risk_rate": 0.0,
+            "split_order_count": 0,
+            "split_rate": 0.0,
+            "capacity_utilization_rate": 0.6,
+            "urgent_front_rate": 1.0,
+            "uncovered_order_count": 0,
+            "uncovered_rate": 0.0,
+            "note": "跨批可比较，不依赖 uncovered_weight；score 仅作批内排序。当前无实际完成时间标签，overdue_risk 为紧急单未靠前代理，非真实超时单数。"
+          },
+          "unit_note": "total_walk_grid 用同波 SKU 数近似拣货停留点数（需现场标定格距换算米）；score = 停留点/订单数 + 2×拆单 + 3×紧急单未靠前 + 1×未聚合波次 + 5×漏单 + 3×漏紧急单；漏单基价 = max(5, 3×本批紧急单数=1+1)=5，严格大于本批所有紧急单未靠前（3×1）；本批 plan_time 订单 0 单，max_urgent 来源 floor；当前批次不存在跨波反超（漏单永远最贵）；小批次权重落在下限 5（漏单基本惩罚、与 deadline 无关）；权重按批次动态，跨批 score 不可直比（UI/报告须同时展示 weights.max_urgent_count / uncovered_weight_mode / weight_floor_applied）；自身超容量豁免单不参与评价；越低越好"
+        }
+      }
     },
     "slotting": {
       "kind": "sensitivity",
@@ -179,55 +484,55 @@
         [
           0.0,
           0.0,
-          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "-, -, -, -, -",
           "0/5"
         ],
         [
           0.0,
           0.001,
-          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "-, -, -, -, -",
           "0/5"
         ],
         [
           0.0,
           0.005,
-          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "-, -, -, -, -",
           "0/5"
         ],
         [
           8.0,
           0.0,
-          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "-, -, -, -, -",
           "0/5"
         ],
         [
           8.0,
           0.001,
-          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "-, -, -, -, -",
           "0/5"
         ],
         [
           8.0,
           0.005,
-          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "-, -, -, -, -",
           "0/5"
         ],
         [
           16.0,
           0.0,
-          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "-, -, -, -, -",
           "0/5"
         ],
         [
           16.0,
           0.001,
-          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "-, -, -, -, -",
           "0/5"
         ],
         [
           16.0,
           0.005,
-          "1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1-2, 1-1-1",
+          "-, -, -, -, -",
           "0/5"
         ]
       ]
@@ -238,65 +543,65 @@
         [
           10.0,
           0.0,
-          5,
-          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
-          "high"
+          0,
+          "无建议",
+          "low / 0.00"
         ],
         [
           10.0,
           2.0,
-          5,
-          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
-          "high"
+          0,
+          "无建议",
+          "low / 0.00"
         ],
         [
           10.0,
           5.0,
-          5,
-          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
-          "high"
+          0,
+          "无建议",
+          "low / 0.00"
         ],
         [
           20.0,
           0.0,
-          5,
-          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
-          "high"
+          0,
+          "无建议",
+          "low / 0.00"
         ],
         [
           20.0,
           2.0,
-          5,
-          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
-          "high"
+          0,
+          "无建议",
+          "low / 0.00"
         ],
         [
           20.0,
           5.0,
-          5,
-          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
-          "high"
+          0,
+          "无建议",
+          "low / 0.00"
         ],
         [
           40.0,
           0.0,
-          5,
-          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
-          "high"
+          0,
+          "无建议",
+          "low / 0.00"
         ],
         [
           40.0,
           2.0,
-          5,
-          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
-          "high"
+          0,
+          "无建议",
+          "low / 0.00"
         ],
         [
           40.0,
           5.0,
-          5,
-          "456->1-1-2-1, AI-BATTERY-01->1-1-1-2, AI-GEAR-01->1-1-1-2",
-          "high"
+          0,
+          "无建议",
+          "low / 0.00"
         ]
       ]
     },
@@ -314,18 +619,18 @@
         [
           "S_SHAPE",
           2,
-          1.0,
+          4.54,
           "坐标格",
-          5.5,
-          "布局感知巷道遍历（按列分组巷道，组内按行顺序或蛇形前进），减少跨巷道回头；拥堵和设备状态按配置权重处理；耗时公式：(距离(坐标格)×1.5 + 停留点数×2分钟；未标定格距，仅供相"
+          10.8,
+          "布局感知巷道遍历（按col分组巷道，组内顺序或蛇形前进），减少跨巷道回头；与 NEAREST 统一从锚点起算且全段采用欧氏距离；拥堵和设备状态按配置权重处理；耗时公式：(距离(坐标"
         ],
         [
           "RETURN",
           2,
-          1.0,
+          4.54,
           "坐标格",
-          5.5,
-          "布局感知巷道遍历（按列分组巷道，组内按行顺序或蛇形前进），减少跨巷道回头；拥堵和设备状态按配置权重处理；耗时公式：(距离(坐标格)×1.5 + 停留点数×2分钟；未标定格距，仅供相"
+          10.8,
+          "布局感知巷道遍历（按col分组巷道，组内顺序或蛇形前进），减少跨巷道回头；与 NEAREST 统一从锚点起算且全段采用欧氏距离；拥堵和设备状态按配置权重处理；耗时公式：(距离(坐标"
         ]
       ]
     },
@@ -350,19 +655,28 @@
       ],
       "labor": {
         "warehouse_code": "全部仓",
-        "history_days": 1,
-        "order_history_days": 0,
-        "task_history_days": 0,
-        "avg_orders_per_day": 0.0,
-        "avg_tasks_per_day": 0.0,
+        "history_days": 9,
+        "order_history_days": 9,
+        "task_history_days": 8,
+        "avg_orders_per_day": 2.33,
+        "avg_tasks_per_day": 1.38,
         "avg_pick_lines_per_day": 0.0,
-        "forecast_orders": 0.0,
-        "forecast_tasks": 0.0,
-        "forecast_labor_hours": 0.0,
-        "suggested_headcount": 0,
-        "no_demand_note": "当前样本无历史工作量，不建议排班",
-        "headcount_note": "",
+        "forecast_orders": 32.67,
+        "forecast_tasks": 19.25,
+        "forecast_labor_hours": 21.06,
+        "data_status": "ok",
+        "suggested_headcount": 0.2,
+        "insufficient_data_reason": null,
+        "no_demand_note": "",
+        "headcount_note": "此处为日均人力当量（可小于1），不是排班人数；实际排班需按班次向上取整",
         "horizon_days": 14,
+        "efficiency_factor": 1.0,
+        "kpi_definition": "weight_per_order=0.35 人时/单，weight_per_task=0.5 人时/任务，weight_per_pick_line=0 人时/拣货行；日均人时 = 日订单×w_order + 日任务×w_task + 日拣货行×w_line（÷效率系数 1）；suggested_headcount = 日均人时 / shift_hours(8 小时/班) = 日均人力当量 FTE，不是排班人数，实际排班按班次向上取整",
+        "assumptions": [
+          "未考虑人员效率波动（新员工/疲劳/班次差异），可通过 efficiency_factor 注入现场系数",
+          "未考虑技能矩阵（不同任务需不同技能）与订单结构变化（大单 vs 小单的人时差异）",
+          "权重为业务经验值（人时/单），须现场用真实工时 OLS 校准"
+        ],
         "weight_source": "config/algorithm_params.yaml（业务经验值，后续可 OLS 校准）",
         "pick_line_source": "未接真实拣选行字段，本版不计入",
         "method": "历史日均订单×0.35 + 任务×0.5 + 拣选行×0.0（人时），按班次 8 小时折算；拣选行未接真实字段，本版不计入"
@@ -394,14 +708,70 @@
           2,
           7.3,
           2
+        ],
+        [
+          45,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
+        ],
+        [
+          46,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
+        ],
+        [
+          47,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
+        ],
+        [
+          48,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
+        ],
+        [
+          49,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
+        ],
+        [
+          50,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
+        ],
+        [
+          51,
+          "real_snapshot",
+          2,
+          2,
+          7.3,
+          2
         ]
       ],
       "mapf": {
-        "ok": true,
-        "valid": true,
-        "agent_count": 2,
-        "makespan": 3,
-        "error": null
+        "ok": false,
+        "valid": null,
+        "agent_count": null,
+        "makespan": null,
+        "error": "检测到多层立库（warehouse_type 或 layer_no>1），当前 MAPF 为二维巷道投影，不含提升机换层时间，会系统性低估行程；已 fail-closed。请改用分层图模式；仅在人工审批并配置 WMS_ALLOW_MULTILEVEL_PROJECTION=true 后由人工显式开启二维投影（禁止 LLM/工具自动传 true）"
       },
       "jobasrp_rows": [
         [
@@ -418,5 +788,33 @@
         ]
       ]
     }
+  },
+  "global_decision_usable": false,
+  "statistical_power": "insufficient_power",
+  "global_decision_reason": "留出仅 3 个可评估 SKU / 11 条标签 < min_samples_per_metric=30；禁止把预测值/区间/策略得分作为决策依据",
+  "p1_3_weight_cap": {
+    "uncovered_weight_cap": null,
+    "large_batch_veto_threshold": 50.0
+  },
+  "interval_origin": {
+    "interval_mode": "auto",
+    "effective_interval_mode": [
+      "envelope",
+      "residual"
+    ],
+    "interval_source": [
+      "滚动留出残差经验分位数(τ=0.1/0.9)",
+      "经验包络"
+    ],
+    "interval_degraded": true,
+    "sample_count": 121,
+    "evaluated_sample_count": 3,
+    "forecast_sample_counts": [
+      9,
+      59
+    ],
+    "interval_low_pct": 0.8,
+    "interval_high_pct": 20.0,
+    "verdict": "留出评估固定区间 [0.8,20] 为配置经验包络；存在样本不足降级为启发式包络的 SKU（interval_degraded=true）；全部非统计置信区间，不得用于决策；全局 decision_usable=false"
   }
 }

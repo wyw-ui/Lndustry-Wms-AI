@@ -133,11 +133,11 @@ const showGraph = async () => {
 	}
 };
 
-const onNodeClick = (nodeObject: RGNode, $event: RGUserEvent) => {
+const onNodeClick = (nodeObject: RGNode, _$event: RGUserEvent) => {
 	console.log('onNodeClick:', nodeObject);
 };
 
-const onLineClick = (lineObject: RGLine, linkObject: RGLink, $event: RGUserEvent) => {
+const onLineClick = (lineObject: RGLine, _linkObject: RGLink, _$event: RGUserEvent) => {
 	console.log('onLineClick:', lineObject);
 };
 </script>

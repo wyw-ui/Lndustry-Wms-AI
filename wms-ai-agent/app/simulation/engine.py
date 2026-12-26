@@ -19,7 +19,9 @@ from ..algorithms.wave import suggest_waves
 from ..domain.models import Device, Location, OutboundOrder
 
 WAVE_STRATEGIES = ("AUTO", "SKU", "CATEGORY", "PRIORITY", "SAVINGS", "SEED")
-ROUTING_STRATEGIES = ("NEAREST", "S_SHAPE", "RETURN")
+# P1-1：生产下拉仅此四种；SAVINGS/SEED 保留在 WAVE_STRATEGIES 仅供离线对照实验。
+PRODUCTION_WAVE_STRATEGIES = ("AUTO", "SKU", "CATEGORY", "PRIORITY")
+ROUTING_STRATEGIES = ("NEAREST", "S_SHAPE", "RETURN", "OPTIMIZED")
 
 # 现场标定参数的物理合理上限（防异常大值污染仿真分钟数）。
 # 取值为立库场景的物理上界：密集库格距 0.8-1.5m，托盘库 1-2m；高速 AGV ≤120m/min、
@@ -85,6 +87,12 @@ def run_simulation(
     seed: int = 42,
     calibration: dict[str, Any] | None = None,
     virtual_agv_count: int = 0,
+    dock_capacity: int = 0,
+    dock_queue_model: str = "infinite",
+    dock_service_minutes: float = 0.5,
+    arrival_model: str = "simultaneous",
+    order_arrival_times: dict[str, float] | None = None,
+    arrival_rate_per_hour: float = 0.0,
 ) -> dict[str, Any]:
     """跑一个仿真场景。orders/locations/devices 必须是真实快照，不能由本函数生成。"""
     params = load_algorithm_params()
@@ -110,11 +118,30 @@ def run_simulation(
             continue
         pick_params[key] = value
         applied_calibration[key] = value
+    # P2-4：到达时间建模（显式区分真实时间戳 / 泊松 / 数据欠账同时到达）
+    arrival_model = str(arrival_model or "simultaneous").strip().lower()
+    if arrival_model not in {"simultaneous", "timestamps", "poisson"}:
+        arrival_model = "simultaneous"
+    # P2-3 / 第 59 轮 P0-E：站台排队由 dock_capacity 唯一决定，dock_queue_model 为派生输出标签。
+    # capacity>0 强制 finite（传 infinite 不能绕过有限缓存排队）；capacity=0 强制 infinite（传 finite 不能凭空造排队）。
+    dock_capacity = max(0, int(dock_capacity or 0))
+    dock_queue_model = "finite" if dock_capacity > 0 else "infinite"
+    arrival_note = {
+        "simultaneous": "数据层欠账：真实订单 created_at 未映射，任务在仿真 0 分钟同时到达；"
+                        "拥堵与等待指标偏保守，建议适配器补 order_arrival_time 映射后重跑",
+        "timestamps": "按真实订单 created_at / order_arrival_times 相对基准时刻映射到仿真分钟；"
+                      "缺时间戳的订单按 0 分钟并单独披露",
+        "poisson": f"按泊松到达率 {arrival_rate_per_hour:g} 单/小时注入到达间隔（仿真假设，非真实时间戳）",
+    }[arrival_model]
+    dock_note = (
+        f"站台/出入库口有限缓存 {dock_capacity} 位（单次占用 {dock_service_minutes:g} 分钟），"
+        "站台排队与堆垛机排队共同决定完工时间；容量/服务分钟须现场标定"
+        if dock_capacity > 0
+        else "站台/出入库口缓冲：零排队、无穷容量接入点；现场若有站台缓存上限，完工时间偏乐观"
+    )
     assumptions: list[str] = [
-        "任务在仿真 0 分钟同时到达（真实订单缺少到达时间字段）",
-        "站台/出入库口缓冲：真实数据无站台队列与缓存位字段，仿真将站台视为零排队、无穷容量接入点，"
-        "仅堆垛机资源排队产生拥堵；现场若存在站台缓存位上限或月台排队，本仿真未建模，"
-        "完工时间可能偏乐观，接真实设备信号后需补充站台缓冲约束再标定",
+        arrival_note,
+        dock_note,
         "设备服务时间取 suggest_pick_path 的估算分钟数，需现场标定格距和速度后才有物理意义",
         "拥堵来自堆垛机资源排队，未叠加路径算法中的拥堵提示（避免重复计算）",
     ]
@@ -146,6 +173,14 @@ def run_simulation(
         "devices": "real_snapshot" if devices else "empty",
         "warehouse_code": warehouse_code or "全部仓库",
         "assumptions": assumptions,
+        "arrival_model": arrival_model,
+        "arrival_source": (
+            "order_created_at" if arrival_model == "timestamps"
+            else ("poisson_assumption" if arrival_model == "poisson" else "data_debt_simultaneous")
+        ),
+        "dock_queue_model": dock_queue_model,
+        "dock_capacity": dock_capacity or None,
+        "dock_service_minutes": dock_service_minutes if dock_capacity > 0 else None,
         "calibration": {
             "meters_per_grid": float(pick_params.get("meters_per_grid", 0) or 0),
             "walk_speed_m_per_min": float(pick_params.get("walk_speed_m_per_min", 60) or 60),
@@ -235,7 +270,10 @@ def run_simulation(
             )
         breakdown_target = matched.code if matched else active_devices[0].code
     elif breakdown_duration > 0:
-        warnings.append("本次只有 1 台堆垛机，停机后无设备可用，仿真不注入停机（避免全部任务无限等待）")
+        warnings.append(
+            "本次只有 1 台堆垛机，停机后无设备可用，仿真未注入停机（避免全部任务无限等待）；"
+            "本次返回的完工时间等同无停机场景，不是停机后的结果，详见 scenario.breakdown_injected=false"
+        )
     # 停机期间的实际并发由 down_devices 控制；资源槽保持全量设备数，
     # 避免 SimPy Resource 容量固定导致设备恢复后仍被永久降容。
     effective_capacity = max(1, capacity - (1 if breakdown_target else 0))
@@ -292,8 +330,46 @@ def run_simulation(
             "distance_reliable": distance_reliable,
         })
 
+    # P2-4：为各波次分配到达时刻（真实时间戳 / 泊松 / 同时到达）。
+    order_by_no = {order.order_no: order for order in effective_orders}
+    created_times = [
+        order.created_at for order in effective_orders
+        if getattr(order, "created_at", None) is not None
+    ]
+    base_created = min(created_times) if created_times else None
+    arrival_missing = 0
+    rng = random.Random(seed)
+    for spec in task_specs:
+        arrival = 0.0
+        if arrival_model == "poisson" and arrival_rate_per_hour > 0:
+            arrival = rng.expovariate(arrival_rate_per_hour / 60.0)
+        elif arrival_model == "timestamps":
+            found = False
+            for order_no in spec["order_numbers"]:
+                explicit = (order_arrival_times or {}).get(order_no)
+                if explicit is not None:
+                    arrival = max(0.0, float(explicit))
+                    found = True
+                    break
+                order = order_by_no.get(order_no)
+                created = getattr(order, "created_at", None) if order else None
+                if created is not None and base_created is not None:
+                    arrival = max(0.0, (created - base_created).total_seconds() / 60.0)
+                    found = True
+                    break
+            if not found:
+                arrival_missing += 1
+        spec["arrival_minute"] = round(arrival, 2)
+    if arrival_model == "timestamps" and arrival_missing:
+        warnings.append(
+            f"{arrival_missing} 个波次缺少 created_at/order_arrival_times，按 0 分钟到达；"
+            "请适配器补 order_arrival_time 映射后再评估拥堵"
+        )
+    data_source["arrival_missing_waves"] = arrival_missing
+
     env = simpy.Environment()
     machines = simpy.Resource(env, capacity=capacity)
+    docks = simpy.Resource(env, capacity=dock_capacity) if dock_capacity > 0 else None
     # 用 Store 管理具体 AGV 编号，保证同一编号不会被两个任务同时占用
     agv_store = simpy.Store(env, capacity=agv_count) if agv_count else None
     if agv_store is not None:
@@ -306,6 +382,8 @@ def run_simulation(
     task_stats: list[dict[str, Any]] = []
 
     def pick_task(spec: dict[str, Any]) -> Any:
+        if spec["arrival_minute"] > 0:
+            yield env.timeout(spec["arrival_minute"])
         arrive = env.now
         with machines.request() as request:
             yield request
@@ -357,6 +435,19 @@ def run_simulation(
                     "object": spec["wave_no"],
                     "detail": f"{agv_id} 释放，搬运完成",
                 })
+            dock_wait = 0.0
+            if docks is not None:
+                dock_arrive = env.now
+                with docks.request() as dock_request:
+                    yield dock_request
+                    dock_wait = env.now - dock_arrive
+                    timeline.append({
+                        "minute": round(env.now, 2),
+                        "event": "站台排队开始",
+                        "object": spec["wave_no"],
+                        "detail": f"站台排队 {round(dock_wait, 2)} 分钟",
+                    })
+                    yield env.timeout(max(0.0, float(dock_service_minutes)))
             finish = env.now
             timeline.append({
                 "minute": round(finish, 2),
@@ -374,6 +465,8 @@ def run_simulation(
                 "finish": finish,
                 "wait": start - arrive,
                 "agv_wait": agv_wait,
+                "dock_wait": dock_wait,
+                "arrival_minute": spec["arrival_minute"],
                 "duration": spec["duration_minutes"],
                 "order_numbers": list(spec["order_numbers"]),
                 "pick_codes": list(spec["pick_codes"]),
@@ -406,6 +499,7 @@ def run_simulation(
     makespan = max((stats["finish"] for stats in task_stats), default=0.0)
     total_wait = sum(stats["wait"] for stats in task_stats)
     total_agv_wait = sum(stats["agv_wait"] for stats in task_stats)
+    total_dock_wait = sum(stats["dock_wait"] for stats in task_stats)
     total_busy = sum(stats["duration"] for stats in task_stats)
     reliable_distances = [s["distance_grids"] for s in task_specs if s["distance_grids"] is not None]
     total_distance = sum(reliable_distances) if reliable_distances else None
@@ -423,6 +517,8 @@ def run_simulation(
         "total_wait_minutes": round(total_wait, 2),
         "avg_wait_minutes": round(total_wait / len(task_stats), 2) if task_stats else 0.0,
         "max_wait_minutes": round(max((s["wait"] for s in task_stats), default=0.0), 2),
+        "total_dock_wait_minutes": round(total_dock_wait, 2),
+        "avg_dock_wait_minutes": round(total_dock_wait / len(task_stats), 2) if task_stats else 0.0,
         "device_utilization": round(total_busy / (capacity * makespan), 4) if makespan > 0 else 0.0,
         "total_distance_grids": round(total_distance, 2) if total_distance is not None else None,
         "total_distance_meters": (
@@ -440,6 +536,21 @@ def run_simulation(
         "time_basis": "现场标定（物理分钟）" if meters_per_grid > 0 else "相对估算（未标定格距）",
     }
     timeline.sort(key=lambda item: (item["minute"], item["event"]))
+    model_assumptions = {
+        # 第 49 轮：仿真模型边界结构化输出，禁止把相对估算当现场完工承诺。
+        "no_lift": True,
+        "multi_layer_mapf": False,
+        "station_zero_queue": dock_capacity <= 0,
+        "station_infinite_capacity": dock_capacity <= 0,
+        "station_capacity": dock_capacity if dock_capacity > 0 else None,
+        "calibrated": meters_per_grid > 0,
+        "time_basis": "现场标定（物理分钟）" if meters_per_grid > 0 else "相对估算（未标定格距）",
+        "disclaimer": (
+            "内部推演模型：不含提升机换层与多层立库 MAPF；"
+            + ("站台按有限容量排队" if dock_capacity > 0 else "站台零排队/无穷容量")
+            + ("；时间已按现场格距标定" if meters_per_grid > 0 else "；未标定时分钟数仅为相对估算，不得作为现场完工时间承诺")
+        ),
+    }
     return {
         "meta": algorithm_meta(
             engine="simpy",
@@ -447,6 +558,7 @@ def run_simulation(
             routing_strategy=routing_strategy,
             seed=seed,
         ),
+        "model_assumptions": model_assumptions,
         "data_source": data_source,
         "warnings": warnings,
         "input_summary": {
@@ -464,6 +576,14 @@ def run_simulation(
             "breakdown_device": breakdown_device,
             "breakdown_at_minute": breakdown_at_minute,
             "breakdown_duration_minutes": breakdown_duration_minutes,
+            # 结构化标记：请求了停机但实际未注入时（如仅 1 台设备），
+            # 结果为"无停机"场景，不能让调用方误读为"停机后"的完工时间。
+            "breakdown_injected": bool(breakdown_target),
+            "breakdown_requested": breakdown_duration > 0,
+            "breakdown_skipped_reason": (
+                "仅 1 台堆垛机，停机后无设备可用，未注入停机（结果等同无停机）"
+                if breakdown_duration > 0 and not breakdown_target else None
+            ),
             "device_limit": limit,
             "virtual_agv_count": agv_count,
             "seed": seed,
@@ -520,5 +640,6 @@ def compare_scenarios(baseline: dict[str, Any], candidate: dict[str, Any]) -> di
         "baseline_scenario": baseline["scenario"],
         "candidate_scenario": candidate["scenario"],
         "data_source": baseline["data_source"],
+        "model_assumptions": baseline.get("model_assumptions"),
         "diff": diff,
     }

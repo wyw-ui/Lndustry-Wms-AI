@@ -239,7 +239,7 @@ const onLanguageChange = async (lang: string) => {
 	Local.remove('themeConfig');
 	themeConfig.value.globalI18n = lang;
 	Local.set('themeConfig', themeConfig.value);
-	window.$changeLang(lang)
+	window.$changeLang?.(lang)
 	other.useTitle();
 	initI18nOrSize('globalI18n', 'disabledI18n');
 };

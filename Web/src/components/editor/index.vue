@@ -56,7 +56,7 @@ const state = reactive({
 		MENU_CONF: {
 			uploadImage: {
 				fieldName: 'file',
-				customUpload(file: File, insertFn: any) {
+				customUpload(file: File, _insertFn: any) {
 					getAPI(SysFileApi).apiSysFileUploadFilePostForm(file).then(({data}) => {
 						if (data.type == 'success' && data.result) {
 							editorRef.value.insertNode({ type: 'image', src: data.result.url, alt: data.result.fileName, href: data.result.url, children: [{ text: '' }] })
@@ -67,7 +67,7 @@ const state = reactive({
 				},
 			},
 			insertImage: {
-				checkImage(src: string, alt: string, href: string): boolean | string | undefined {
+				checkImage(src: string, _alt: string, _href: string): boolean | string | undefined {
 					if (src.indexOf('http') !== 0) {
 						return '图片网址必须以 http/https 开头';
 					}

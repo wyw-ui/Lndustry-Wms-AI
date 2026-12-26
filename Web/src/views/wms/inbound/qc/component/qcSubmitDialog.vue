@@ -73,7 +73,7 @@
 	//       前端先校验「合格 + 不合格 = 送检」，与后端状态机的校验保持一致。
 	// 流转：提交后合格数生成上架任务、不合格数冻结在暂存位，单据汇总为 已合格 / 已不合格。
 	// ============================================================================
-	import { reactive, ref, watch } from 'vue';
+	import { reactive, watch } from 'vue';
 	import { ElMessage } from 'element-plus';
 	import { wmsQcOrderApi } from '/@/api/wms';
 

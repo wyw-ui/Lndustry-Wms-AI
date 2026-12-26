@@ -1,8 +1,11 @@
-""
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import os
 import re
+import time as _time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,16 +16,22 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 from ..config import BASE_DIR
+from ..adapters.sql_adapter import query_scope_var
+from . import llm_cache
 from ..tools.registry import ToolRegistry
-from .intent_router import resolve_intent
+from .intent_router import injection_policy, injection_settings, resolve_intent, suspects_injection
 from .ollama_client import OllamaClient, message_content
 from .render import (
     collect_warnings,
     customer_view_executed,
+    has_contradictory_order_status,
     has_contradictory_status,
     render_customer_fallback,
+    has_hallucinated_context,
     has_hallucinated_entity,
     has_hallucinated_number,
+    has_hallucinated_binding,
+    has_hallucinated_warehouse_binding,
     humanize_datetime,
     humanize_technical_values,
     render_query_answer,
@@ -79,6 +88,7 @@ SYSTEM_PROMPT = (
 _INTENT_HINT = _intent_examples_hint()
 if _INTENT_HINT:
     SYSTEM_PROMPT += "\n典型问法映射（内部参考，不要向用户复述）：\n" + _INTENT_HINT
+logger = logging.getLogger(__name__)
 
 
 def _answer_result(answer: str, executed: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
@@ -163,6 +173,36 @@ async def _route_by_meaning(
     """主模型优先；分类器只在低置信度时兜底，且逐个调用纠正、不去重掉其他意图。"""
     valid_names = set(registry.names())
     calls = [call for call in tool_calls if isinstance(call, dict)]
+    # P0-5 / P0-B（第 39 轮）：疑似 Prompt 注入时禁用分类器兜底，且与非注入路径同构地
+    # 只保留已注册工具调用——绝不能因为「注入路径」反而放宽到未注册工具。
+    # 决策点披露：注入疑似时 intent.tool=None，上层 answer() 走 irrelevant=True 拒答，
+    # 不执行任何工具调用（含被劫持的 unknown 工具），也不回退到主模型原始 tool_calls。
+    if suspects_injection(question):
+        from ..observability import METRICS
+        METRICS.inc("intent_injection_suspected")
+        known_only = [
+            call for call in calls
+            if str((call.get("function") or {}).get("name") or "") in valid_names
+        ]
+        # 第 42 轮 P1-B：现场前 30 天观察期可显式设 injection_policy=observe（仅告警不拒答，
+        # 用于采集真实问法误拦样本）；但仍丢弃未知工具、维持 <user_question> 隔离与工具白名单。
+        # 默认 block：C-2 连已注册工具也一并丢弃，返回空列表本身即 fail-closed；
+        # 上层 answer() 再按 intent.tool=None 走 irrelevant=True 拒答，形成双保险。
+        if injection_policy() == "observe":
+            return known_only, {
+                "method": "injection_observe_only",
+                "injection_suspected": True,
+                "injection_observe_only": True,
+                "observation_days": injection_settings()["observation_days"],
+                "unknown_tool_calls_dropped": len(calls) - len(known_only),
+            }
+        return [], {
+            "method": "injection_suspected",
+            "injection_suspected": True,
+            "tool": None,
+            "known_tool_calls_dropped": len(known_only),
+            "unknown_tool_calls_dropped": len(calls) - len(known_only),
+        }
     known = [
         call for call in calls
         if str((call.get("function") or {}).get("name") or "") in valid_names
@@ -171,8 +211,32 @@ async def _route_by_meaning(
         call for call in calls
         if str((call.get("function") or {}).get("name") or "") not in valid_names
     ]
-    # 主模型已经给出合法工具调用：不再跑分类器，避免两套决策互相覆盖。
+    # 主模型已经给出合法工具调用：默认不再跑分类器，避免两套决策互相覆盖。
+    # P1-3：known-but-wrong 语义一致性校验默认开启（仅显式关闭时关闭）——
+    # 分类器与主模型结果不同时只打标 + 计数 known_tool_disagreement，绝不覆盖主模型。
     if known and not unknown:
+        consistency_flag = os.environ.get("AI_KNOWN_TOOL_CONSISTENCY_CHECK", "1").strip().lower()
+        if consistency_flag not in {"0", "false", "no", "off"}:
+            try:
+                check_intent = await resolve_intent(question, client, registry.names())
+            except Exception:  # noqa: BLE001
+                check_intent = None
+            classifier_tool = str((check_intent or {}).get("tool") or "")
+            known_names = [
+                str((call.get("function") or {}).get("name") or "") for call in known
+            ]
+            if classifier_tool in valid_names and classifier_tool not in known_names:
+                from ..observability import METRICS
+                METRICS.inc("known_tool_disagreement")
+                # P0-1：不以 next(iter(set)) 归因（受 hash 随机化影响、不可复现）；
+                # 取主模型原始调用顺序中的首个合法工具名，仅用于 metric 归因，不影响实际执行。
+                return known, {
+                    "tool": known_names[0],
+                    "method": "known-consistency-disagreement",
+                    "disagreement": True,
+                    "classifier_tool": classifier_tool,
+                    "raw": (check_intent or {}).get("raw"),
+                }
         return known, None
 
     intent = await resolve_intent(question, client, registry.names())
@@ -211,6 +275,17 @@ async def _route_by_meaning(
 
 
 MAX_TOOL_CALLS_PER_REQUEST = 3
+# 工具并发上限：避免突发多工具查询打爆数据库连接池；默认 3 与单次调用上限一致。
+TOOL_CONCURRENCY = max(1, int(os.environ.get("AI_TOOL_CONCURRENCY", "3")))
+_tool_semaphore: asyncio.Semaphore | None = None
+
+
+def _tool_gate() -> asyncio.Semaphore:
+    """在事件循环内惰性创建信号量，避免导入期绑定错误的 loop。"""
+    global _tool_semaphore
+    if _tool_semaphore is None:
+        _tool_semaphore = asyncio.Semaphore(TOOL_CONCURRENCY)
+    return _tool_semaphore
 
 _COMPOUND_ACTION = (
     r"(?:查|查询|查看|生成|做|建议|推荐|分析|预测|创建|新增|修改|安排|规划|计算|处理|补货|调拨|波次|上架|拣货|盘点|移库)"
@@ -416,26 +491,55 @@ class Orchestrator:
             function["arguments"] = cleaned
 
     async def _execute(self, tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        executed: list[dict[str, Any]] = []
-        for call in tool_calls:
+        """并发执行多个工具，保持调用顺序；并发度受信号量限制。
+
+        某些工具依赖 contextvars（query_scope_var / wms_token_var），
+        asyncio.gather 在同一任务上下文中调度，子协程继承当前上下文，语义不变。
+        """
+        gate = _tool_gate()
+
+        async def run_one(call: dict[str, Any]) -> dict[str, Any]:
             function = call.get("function") or {}
             name = str(function.get("name") or "")
             arguments = function.get("arguments") or {}
             if not isinstance(arguments, dict):
                 arguments = {}
-            try:
-                result = await self.registry.call(name, arguments)
-            except Exception as exc:
-                result = {"ok": False, "tool": name, "error": str(exc)}
-            executed.append(
-                {
-                    "id": call.get("id"),
-                    "name": name,
-                    "arguments": arguments,
-                    "result": result,
-                }
-            )
-        return executed
+            from ..observability import METRICS
+            started = _time.perf_counter()
+            async with gate:
+                try:
+                    result = await self.registry.call(name, arguments)
+                except Exception as exc:
+                    # 第 36 轮：底层异常原文可能含表名/路径/配置等内部细节，
+                    # 只写日志、不回传给 LLM 汇总，避免泄露到客户回答。
+                    logger.warning("tool %s failed [%s]: %s", name, type(exc).__name__, exc)
+                    result = {
+                        "ok": False,
+                        "tool": name,
+                        "error": (
+                            f"查询执行失败（{type(exc).__name__}），已记录日志；"
+                            "请稍后重试或联系管理员，勿依据本次结果做业务决策"
+                        ),
+                    }
+            METRICS.observe_tool(_time.perf_counter() - started, bool(result.get("ok")))
+            return {
+                "id": call.get("id"),
+                "name": name,
+                "arguments": arguments,
+                "result": result,
+            }
+
+        return await asyncio.gather(*(run_one(call) for call in tool_calls))
+
+    async def _chat_timed(self, *args: Any, **kwargs: Any) -> Any:
+        """统一 LLM 调用埋点：P3-8 公开调用次数与延迟分位。"""
+        from ..observability import METRICS
+        started = _time.perf_counter()
+        try:
+            return await self.client.chat(*args, **kwargs)
+        finally:
+            METRICS.observe_llm(_time.perf_counter() - started)
+            METRICS.inc("llm_calls")
 
     async def _summarize(
         self,
@@ -445,7 +549,7 @@ class Orchestrator:
     ) -> str:
         system = extra_system or SYSTEM_PROMPT
         payload = json.dumps(executed, ensure_ascii=False)
-        response = await self.client.chat(
+        response = await self._chat_timed(
             [
                 {"role": "system", "content": system},
                 {"role": "user", "content": question},
@@ -460,7 +564,6 @@ class Orchestrator:
         question: str,
         on_progress: Callable[[str, str], None] | None = None,
     ) -> dict[str, Any]:
-        ""
         def emit(stage: str, text: str) -> None:
             if on_progress is not None:
                 on_progress(stage, text)
@@ -480,11 +583,21 @@ class Orchestrator:
         system_message = {"role": "system", "content": SYSTEM_PROMPT}
         user_message = {"role": "user", "content": question}
         tools = self.registry.ollama_tools()
-        response = await self.client.chat(
-            [system_message, user_message], tools=tools, options={"temperature": 0}
-        )
-        assistant_message = response.get("message") or {}
-        tool_calls = assistant_message.get("tool_calls") or []
+        cache_messages = [system_message, user_message]
+        scope = dict(query_scope_var.get() or {})
+        cached_calls = llm_cache.get(cache_messages, tools, scope)
+        if cached_calls is not None:
+            from ..observability import METRICS
+            METRICS.inc("cache_hits")
+            response = {"message": {"tool_calls": cached_calls}, "cached": True}
+            assistant_message = response["message"]
+            tool_calls = cached_calls
+        else:
+            response = await self._chat_timed(
+                cache_messages, tools=tools, options={"temperature": 0}
+            )
+            assistant_message = response.get("message") or {}
+            tool_calls = assistant_message.get("tool_calls") or []
 
 
         if not tool_calls:
@@ -492,7 +605,7 @@ class Orchestrator:
                 "role": "user",
                 "content": f"{question}\n请直接调用已提供的工具查询真实数据，不要只用文字回答。",
             }
-            response = await self.client.chat(
+            response = await self._chat_timed(
                 [system_message, user_message, retry_message],
                 tools=tools,
                 options={"temperature": 0},
@@ -505,6 +618,17 @@ class Orchestrator:
 
 
         tool_calls, intent = await _route_by_meaning(question, tool_calls, self.registry, self.client)
+        # 只缓存首轮模型直接给出的合法工具调用；经分类器纠正的结果不缓存，避免固化误判。
+        if (
+            cached_calls is None
+            and tool_calls
+            and not intent
+            and all(
+                str((call.get("function") or {}).get("name") or "") in set(self.registry.names())
+                for call in tool_calls
+            )
+        ):
+            llm_cache.put(cache_messages, tools, scope, tool_calls)
         if len(tool_calls) > MAX_TOOL_CALLS_PER_REQUEST:
             tool_calls = tool_calls[:MAX_TOOL_CALLS_PER_REQUEST]
 
@@ -528,6 +652,10 @@ class Orchestrator:
 
         emit("query", "正在查询真实仓储数据…")
         self._normalize_arguments(question, tool_calls)
+        # 补齐 tool_call id，保证后续每个工具结果都能用匹配的 tool_call_id 回填给 OpenAI 兼容接口。
+        for index, call in enumerate(tool_calls):
+            if isinstance(call, dict) and not call.get("id"):
+                call["id"] = f"call_{index}"
         executed = await self._execute(tool_calls)
 
 
@@ -538,23 +666,49 @@ class Orchestrator:
             )
 
         emit("summarize", "正在整理成客户能看懂的答案…")
-        follow_up = await self.client.chat(
+        compacted = _compact_tool_payload(executed)
+        # OpenAI 规范要求每条 tool_calls 各对应一条 role=tool 消息且 tool_call_id 精确匹配；
+        # 多工具合并成一条会导致 vLLM/OpenAI 报 400 或模型无法分辨结果归属。
+        tool_messages: list[dict[str, Any]] = []
+        for index, item in enumerate(executed):
+            call_id = str(item.get("id") or f"call_{index}")
+            payload = compacted[index] if index < len(compacted) else item
+            tool_messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": str(item.get("name") or ""),
+                    "content": json.dumps(payload, ensure_ascii=False),
+                }
+            )
+        follow_up = await self._chat_timed(
             [
                 system_message,
                 user_message,
                 assistant_message,
-                {"role": "tool", "content": json.dumps(_compact_tool_payload(executed), ensure_ascii=False)},
+                *tool_messages,
             ],
             options={"temperature": 0},
         )
         answer = message_content(follow_up) or json.dumps(executed, ensure_ascii=False)
 
 
-        if (
-            has_hallucinated_number(answer, executed)
-            or has_hallucinated_entity(answer, executed, allowed_text=question)
-            or has_contradictory_status(answer, executed, allowed_text=question)
-        ):
+        # P3-8：逐层记录防幻觉拦截，便于公开四层各自拦截率（任一命中即确定性兜底）
+        from ..observability import METRICS
+        layer_checks = (
+            ("layer1_number", has_hallucinated_number(answer, executed, allowed_text=question)),
+            ("layer2_entity", has_hallucinated_entity(answer, executed, allowed_text=question)),
+            ("layer3_status", has_contradictory_status(answer, executed, allowed_text=question)
+             or has_contradictory_order_status(answer, executed, allowed_text=question)),
+            ("layer4_binding", has_hallucinated_context(answer, executed, allowed_text=question)
+             or has_hallucinated_binding(answer, executed, allowed_text=question)
+             or has_hallucinated_warehouse_binding(answer, executed, allowed_text=question)),
+        )
+        if any(hit for _layer, hit in layer_checks):
+            for layer, hit in layer_checks:
+                if hit:
+                    METRICS.inc(f"hallucination_{layer}")
+            METRICS.inc("hallucination_fallbacks")
             answer = render_customer_fallback(executed)
 
 

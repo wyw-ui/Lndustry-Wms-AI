@@ -23,6 +23,13 @@ from app.config import BASE_DIR
 STATUSES = ("pending", "approved", "rejected", "executed", "failed")
 
 
+class NoTraceStore:
+    """api 模式执行测试必须提供可用审计存储，否则幂等护栏 fail-closed。"""
+
+    def execution_traces(self, suggestion_id):
+        return []
+
+
 class FakeStore:
     def __init__(self) -> None:
         self.items: dict[int, dict[str, Any]] = {}
@@ -73,19 +80,33 @@ class FakeStore:
     def approval_log(self, suggestion_id: int) -> list[dict[str, Any]]:
         return list(self.logs.get(suggestion_id, []))
 
-    def approve(self, suggestion_id: int, approver: str, note: str) -> dict[str, Any]:
+    def approve(
+        self, suggestion_id: int, approver: str, note: str,
+        approver_verified: str | None = None,
+    ) -> dict[str, Any]:
         item = self._get(suggestion_id)
         item["status"] = transition(item["status"], "approve")
         item["approved_by"] = approver
         item["approval_note"] = note
-        self.logs[suggestion_id].append({"action": "approve", "actor": approver, "note": note})
+        self.logs[suggestion_id].append({
+            "action": "approve", "actor": approver, "note": note,
+            "approver_claimed": approver, "approver_verified": approver_verified,
+            "approval_identity_status": "verified" if approver_verified else "unverified_claimed_only",
+        })
         return dict(item)
 
-    def reject(self, suggestion_id: int, approver: str, reason: str) -> dict[str, Any]:
+    def reject(
+        self, suggestion_id: int, approver: str, reason: str,
+        approver_verified: str | None = None,
+    ) -> dict[str, Any]:
         item = self._get(suggestion_id)
         item["status"] = transition(item["status"], "reject")
         item["approved_by"] = approver
-        self.logs[suggestion_id].append({"action": "reject", "actor": approver})
+        self.logs[suggestion_id].append({
+            "action": "reject", "actor": approver,
+            "approver_claimed": approver, "approver_verified": approver_verified,
+            "approval_identity_status": "verified" if approver_verified else "unverified_claimed_only",
+        })
         return dict(item)
 
     def mark_execution(
@@ -183,7 +204,7 @@ def test_execution_failure_marks_failed_not_success():
 def test_audit_only_executor_never_writes_business_data():
     config = ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.yaml")
     assert config.mode == "audit_only"
-    outcome = AuditOnlyExecutor(config).execute({"id": 1, "suggestion_type": "suggest_waves"})
+    outcome = AuditOnlyExecutor(config).execute({"id": 1, "suggestion_type": "suggest_waves"}, override_token="test-approver-token")
     assert outcome.status == "executed"
     assert outcome.detail["business_write"] is False
 
@@ -195,9 +216,8 @@ def test_api_executor_reports_unreachable_backend(monkeypatch):
         raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr("app.audit.executor.httpx.request", fail)
-    outcome = ApiExecutor(config).execute(
-        {"id": 9, "suggestion_type": "suggest_replenishment", "content": {}}
-    )
+    outcome = ApiExecutor(config, NoTraceStore()).execute(
+        {"id": 9, "suggestion_type": "suggest_replenishment", "content": {}}, override_token="test-approver-token")
     assert outcome.status == "failed"
     assert "connection refused" in outcome.message
     assert outcome.detail["business_write"] is False
@@ -206,8 +226,7 @@ def test_api_executor_reports_unreachable_backend(monkeypatch):
 def test_sql_executor_refuses_unmapped_type():
     config = ExecutionConfig.from_yaml(BASE_DIR / "config" / "execution.yaml", "sql")
     outcome = SqlExecutor(config).execute(
-        {"id": 9, "suggestion_type": "suggest_replenishment", "content": {}}
-    )
+        {"id": 9, "suggestion_type": "suggest_replenishment", "content": {}}, override_token="test-approver-token")
     assert outcome.status == "failed"
     assert "禁止写业务库" in outcome.message
 

@@ -1,5 +1,4 @@
 /* tslint:disable */
-/* eslint-disable */
 /**
  * SMF.NET 通用权限开发平台
  * smf软件-。<br/><u><b><font color='FF0000'> 思迈孚软件</font></b></u>
@@ -12,7 +11,6 @@
  * Do not edit the class manually.
  */
 
-import { JToken } from './jtoken';
  /**
  * 
  *

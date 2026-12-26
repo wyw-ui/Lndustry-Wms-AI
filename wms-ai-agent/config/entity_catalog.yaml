@@ -581,6 +581,38 @@ entities:
       label: 状态
     - column: create_time
       label: 创建时间
+  task:
+    title: 设备任务
+    table: wms_task
+    id_field: id
+    search_fields:
+    - task_no
+    fields:
+    - column: id
+      label: 编号
+    - column: task_no
+      label: 任务单号
+    - column: task_type
+      label: 任务类型
+    - column: status
+      label: 状态
+    - column: warehouse_id
+      label: 仓库
+  movement_order:
+    title: 移库记录
+    table: wms_movement_order
+    id_field: id
+    search_fields:
+    - order_no
+    fields:
+    - column: id
+      label: 编号
+    - column: order_no
+      label: 单号
+    - column: status
+      label: 状态
+    - column: warehouse_id
+      label: 仓库
   inventory_sn:
     table: wms_inventory_sn
     id_field: id

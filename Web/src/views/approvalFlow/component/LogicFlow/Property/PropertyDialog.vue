@@ -9,15 +9,15 @@ import { reactive, ref } from 'vue';
 
 import PropertyCommon from '/@/views/approvalFlow/component/LogicFlow/Property/PropertyCommon.vue';
 
-var props = defineProps({
+var _props = defineProps({
 	lf: Object,
 	nodeData: Object,
 });
-const emit = defineEmits(['setPropertiesFinish']);
+const _emit = defineEmits(['setPropertiesFinish']);
 
-const ruleFormRef = ref();
+const _ruleFormRef = ref();
 
-const state = reactive({});
+const _state = reactive({});
 
 const setProperties = () => {};
 </script>

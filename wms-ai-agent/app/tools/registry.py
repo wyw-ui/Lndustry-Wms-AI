@@ -1,4 +1,3 @@
-""
 from __future__ import annotations
 
 import asyncio
@@ -13,31 +12,56 @@ class ToolDefinition(BaseModel):
     description: str
     parameters: dict[str, Any] = Field(default_factory=dict)
     read_only: bool = True
+    # P3-1：工具声明渲染提示/模板名，渲染层查表而非按工具名硬编码。
+    render_hint: str = ""
 
 
 def _coerce_value(key: str, value: Any, schema: Mapping[str, Any]) -> Any:
-    """Coerce common LLM scalar slips without widening tool contracts."""
+    """Coerce common LLM scalar slips without widening tool contracts.
+
+    P1-6：强转失败显式报错，不再静默回退默认值/原值；数字型参数做范围校验。
+    """
     expected = schema.get("type")
     if expected == "integer" and not isinstance(value, bool):
-        if isinstance(value, str) and value.strip().lstrip("+-").isdigit():
-            return int(value.strip())
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.lstrip("+-").isdigit():
+                value = int(stripped)
+            else:
+                raise ValueError(f"参数 {key} 需要整数，收到 {value!r}，无法转换")
+        elif not isinstance(value, int):
+            raise ValueError(f"参数 {key} 需要整数，收到 {value!r}，无法转换")
     elif expected == "number" and not isinstance(value, bool):
         if isinstance(value, str):
             try:
-                return float(value.strip())
-            except ValueError:
-                pass
+                value = float(value.strip())
+            except ValueError as exc:
+                raise ValueError(f"参数 {key} 需要数字，收到 {value!r}，无法转换") from exc
+        elif not isinstance(value, (int, float)):
+            raise ValueError(f"参数 {key} 需要数字，收到 {value!r}，无法转换")
     elif expected == "string" and value is not None and not isinstance(value, str):
-        return str(value)
+        value = str(value)
     elif expected == "boolean" and isinstance(value, str):
         lowered = value.strip().lower()
         if lowered in {"true", "1", "yes"}:
-            return True
-        if lowered in {"false", "0", "no"}:
-            return False
+            value = True
+        elif lowered in {"false", "0", "no"}:
+            value = False
+        else:
+            raise ValueError(f"参数 {key} 需要布尔值，收到 {value!r}，无法转换")
     enum = schema.get("enum")
     if isinstance(enum, list) and enum and value not in enum:
-        raise ValueError(f"参数 {key} 只能取以下值：{'、'.join(str(item) for item in enum)}")
+        raise ValueError(
+            f"参数 {key}={value!r} 非法，可选：{'、'.join(str(item) for item in enum)}"
+        )
+    # 数字范围校验：clamp 前先拒绝明显越界，避免静默用错参数。
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        minimum = schema.get("minimum")
+        maximum = schema.get("maximum")
+        if minimum is not None and value < minimum:
+            raise ValueError(f"参数 {key} 不得小于 {minimum}，收到 {value}")
+        if maximum is not None and value > maximum:
+            raise ValueError(f"参数 {key} 不得大于 {maximum}，收到 {value}")
     return value
 
 
@@ -75,11 +99,27 @@ class ToolRegistry:
         # 没有声明参数 schema 的工具不接受任何 LLM 传参，避免幻觉字段透传到 handler。
         if not properties and raw_args:
             raise ValueError("该能力不接受参数，请直接提问或按表单填写后再提交。")
+        # P3-3：软边界统一 clamp + warnings；硬边界 minimum/maximum 仍严格报错不静默改值。
+        coercion_warnings: list[str] = []
+        normalized_args: dict[str, Any] = {}
+        for key, value in raw_args.items():
+            if key not in properties:
+                continue
+            schema = properties.get(key) or {}
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                soft_min = schema.get("soft_minimum")
+                soft_max = schema.get("soft_maximum")
+                if soft_min is not None and value < soft_min:
+                    coercion_warnings.append(f"参数 {key}={value} 低于软下限 {soft_min}，已 clamp 到 {soft_min}")
+                    value = soft_min
+                if soft_max is not None and value > soft_max:
+                    coercion_warnings.append(f"参数 {key}={value} 高于软上限 {soft_max}，已 clamp 到 {soft_max}")
+                    value = soft_max
+            normalized_args[key] = value
         # LLM 偶尔会补出不存在的参数或把数字写成字符串；先按声明收敛，再校验必填。
         args = {
             key: _coerce_value(key, value, properties.get(key) or {})
-            for key, value in raw_args.items()
-            if key in properties
+            for key, value in normalized_args.items()
         }
         missing: list[str] = []
         for key in required:
@@ -96,8 +136,19 @@ class ToolRegistry:
 
         handler = self._handlers[name]
         if asyncio.iscoroutinefunction(handler):
-            return await handler(**args)
-        return await asyncio.to_thread(handler, **args)
+            result = await handler(**args)
+        else:
+            result = await asyncio.to_thread(handler, **args)
+        # P1-6 参数回显：让 LLM/审计看到实际用了哪些参数（强转/剔除幻觉字段之后）。
+        # 只注入到带 meta 的 ToolResult 结果（写入 meta.arguments_used），
+        # 不改变简单 handler 的返回结构，避免污染既有精确断言与非 dict 返回类型。
+        if isinstance(result, dict) and isinstance(result.get("meta"), dict):
+            meta = dict(result["meta"])
+            meta.setdefault("arguments_used", dict(args))
+            if coercion_warnings:
+                meta["coercion_warnings"] = coercion_warnings
+            result = {**result, "meta": meta}
+        return result
 
     def ollama_tools(self) -> list[dict[str, Any]]:
         return [

@@ -1,4 +1,3 @@
-/* eslint-disable */
 import { hiprint } from 'vue-plugin-hiprint';
 import logoImg from '/@/assets/logo.png';
 
