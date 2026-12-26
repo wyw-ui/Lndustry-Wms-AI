@@ -8,6 +8,7 @@ wms-ai-agent/.clear-manifest.json
 # Python 运行产物
 wms-ai-agent/**/__pycache__/
 wms-ai-agent/.pytest_cache/
+wms-ai-agent/.pytest_tmp_*/
 wms-ai-agent/*.log
 # 运行态记录与内部调查产物（非交付文档，交付文档在 wms-ai-agent/docs/）
 wms-ai-agent/.data/
