@@ -185,3 +185,13 @@ def test_p0_2_external_risk_sentence_and_doc_bloat_gate():
     for name in ("WMS-AI全能力总览.md", "审查意见逐条核对结论.md"):
         assert P0_2_EXTERNAL_RISK_SENTENCE in (ROOT / "docs" / name).read_text(encoding="utf-8"), name
     assert check() == []
+
+
+def test_frontend_gate_baseline_uses_single_process_eslint_api():
+    """第 62 轮：大提交（数百 Web 文件）下基线 ESLint 不逐文件 spawn CLI，避免耗时线性放大。"""
+    gate = (WEB / "scripts" / "frontend-gate.mjs").read_text(encoding="utf-8")
+    assert "async function eslintBaseline(targets)" in gate
+    assert "createRequire(path.join(WEB_ROOT, 'package.json'))('eslint')" in gate
+    assert "engine.lintText(old, { filePath: path.resolve(WEB_ROOT, rel) })" in gate
+    assert "const base = await eslintBaseline(eslintTarget);" in gate
+    assert "'--stdin', '--stdin-filename', rel" not in gate

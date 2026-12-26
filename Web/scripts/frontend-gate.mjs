@@ -74,21 +74,26 @@ function eslintCurrent(targets) {
   return { ...collectEslintIssues(out.output), raw: out.output, code: out.code };
 }
 
-/** 用 --stdin --stdin-filename 对 HEAD 基线内容跑同一套 ESLint 规则，不落地临时文件。 */
-function eslintBaseline(targets) {
+/**
+ * 对 HEAD 基线内容跑同一套 ESLint 规则，不落地临时文件。
+ * 使用 ESLint Node API 在同一进程内逐文件 lintText（filePath 与 CLI 完全一致，
+ * 配置/覆盖规则逐字等价），避免每个文件 spawn 一次 CLI 导致大提交（数百文件）耗时线性放大。
+ */
+async function eslintBaseline(targets) {
   const errors = new Set();
   const warnings = new Set();
+  if (!targets.length) return { errors, warnings };
+  const { ESLint } = createRequire(path.join(WEB_ROOT, 'package.json'))('eslint');
+  const engine = new ESLint({ cwd: WEB_ROOT });
   for (const rel of targets) {
     const old = headContent(rel);
     if (old == null) continue; // 新增文件基线为空
-    const out = run(
-      'node',
-      ['node_modules/eslint/bin/eslint.js', '-f', 'json', '--stdin', '--stdin-filename', rel],
-      { input: old },
-    );
-    const issues = collectEslintIssues(out.output, rel);
-    for (const e of issues.errors) errors.add(e);
-    for (const w of issues.warnings) warnings.add(w);
+    const [result] = await engine.lintText(old, { filePath: path.resolve(WEB_ROOT, rel) });
+    for (const m of result?.messages || []) {
+      const sig = `${rel}|${m.ruleId || 'parse'}|${m.message}`;
+      if (m.severity === 2) errors.add(sig);
+      else if (m.severity === 1) warnings.add(sig);
+    }
   }
   return { errors, warnings };
 }
@@ -227,6 +232,7 @@ let exitCode = 0;
 const warnings = [];
 const debt = debtState();
 
+(async () => {
 try {
   const argv = process.argv.slice(2);
   const { baseRef, cliFiles } = parseBaseArgv(argv, STRICT_CI);
@@ -288,7 +294,7 @@ try {
       );
       for (const line of detailLines) console.error(`[frontend-gate][eslint-detail] ${line}`);
     } else {
-      const base = eslintBaseline(eslintTarget);
+      const base = await eslintBaseline(eslintTarget);
       const newErrors = [...lint.errors].filter((e) => !base.errors.has(e));
       if (newErrors.length) {
         eslintState = 'FAIL';
@@ -387,5 +393,4 @@ try {
 } finally {
   cleanup();
 }
-
-process.exit(exitCode);
+})().finally(() => process.exit(exitCode));
