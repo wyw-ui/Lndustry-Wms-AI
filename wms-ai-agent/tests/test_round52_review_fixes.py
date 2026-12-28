@@ -177,7 +177,7 @@ def test_s33_agent_quality_eval_sample_size_and_honesty():
     assert result["honesty"]["pass_meaning"] == "framework_self_check_not_quality_measurement"
     assert result["honesty"]["stub_pass_is_not_quality_measurement"] is True
     assert result["honesty"]["live_llm_required_for_quality_claim"] is True
-    report = (ROOT / "docs/Agent质量评估报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs/当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "框架自检 / 回归基线，不是质量度量" in report
     assert "live_llm_thresholds" in report
     cfg = yaml.safe_load((ROOT / "config/agent_quality_eval.yaml").read_text(encoding="utf-8"))
@@ -237,7 +237,7 @@ def test_s36_interval_comparison_insufficient_power():
     assert data["statistical_conclusion_allowed"] is False
     assert data["min_holdout_samples"] == 30
     assert "不得宣称 residual 显著优于固定包络" in data["power_note"]
-    report = (ROOT / "docs/算法回测报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs/当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "statistical_significance=insufficient_power" in report
 
 

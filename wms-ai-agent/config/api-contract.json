@@ -3864,6 +3864,270 @@
     ],
     "forbiddenTransitionCount": 52
   },
+  "auditStateMachine":   {
+    "sourceOfTruth": "app/audit/state.py",
+    "states": [
+      "approved",
+      "cancelled",
+      "executed",
+      "executing",
+      "failed",
+      "pending",
+      "rejected",
+      "rolled_back"
+    ],
+    "actions": [
+      "approve",
+      "cancel",
+      "claim",
+      "execute",
+      "fail",
+      "reject",
+      "retry",
+      "rollback"
+    ],
+    "transitions": {
+      "pending": {
+        "approve": "approved",
+        "reject": "rejected",
+        "cancel": "cancelled"
+      },
+      "approved": {
+        "execute": "executed",
+        "fail": "failed",
+        "cancel": "cancelled",
+        "claim": "executing"
+      },
+      "executing": {
+        "execute": "executed",
+        "fail": "failed"
+      },
+      "rejected": {},
+      "executed": {
+        "rollback": "rolled_back"
+      },
+      "failed": {
+        "retry": "pending",
+        "rollback": "rolled_back"
+      },
+      "rolled_back": {},
+      "cancelled": {}
+    },
+    "terminalStates": [
+      "cancelled",
+      "rejected",
+      "rolled_back"
+    ],
+    "failedRetryTarget": "pending",
+    "failedRetryRequiresManualReapproval": true,
+    "explicitlyForbidden": [
+      {
+        "from": "failed",
+        "action": "retry",
+        "target": "approved",
+        "reason": "失败重试必须先回 PENDING 重新人工审批，禁止自动执行或沿用首次批准"
+      }
+    ],
+    "forbiddenTransitionCount": 52
+  },
+  "auditStateMachine":   {
+    "sourceOfTruth": "app/audit/state.py",
+    "states": [
+      "approved",
+      "cancelled",
+      "executed",
+      "executing",
+      "failed",
+      "pending",
+      "rejected",
+      "rolled_back"
+    ],
+    "actions": [
+      "approve",
+      "cancel",
+      "claim",
+      "execute",
+      "fail",
+      "reject",
+      "retry",
+      "rollback"
+    ],
+    "transitions": {
+      "pending": {
+        "approve": "approved",
+        "reject": "rejected",
+        "cancel": "cancelled"
+      },
+      "approved": {
+        "execute": "executed",
+        "fail": "failed",
+        "cancel": "cancelled",
+        "claim": "executing"
+      },
+      "executing": {
+        "execute": "executed",
+        "fail": "failed"
+      },
+      "rejected": {},
+      "executed": {
+        "rollback": "rolled_back"
+      },
+      "failed": {
+        "retry": "pending",
+        "rollback": "rolled_back"
+      },
+      "rolled_back": {},
+      "cancelled": {}
+    },
+    "terminalStates": [
+      "cancelled",
+      "rejected",
+      "rolled_back"
+    ],
+    "failedRetryTarget": "pending",
+    "failedRetryRequiresManualReapproval": true,
+    "explicitlyForbidden": [
+      {
+        "from": "failed",
+        "action": "retry",
+        "target": "approved",
+        "reason": "失败重试必须先回 PENDING 重新人工审批，禁止自动执行或沿用首次批准"
+      }
+    ],
+    "forbiddenTransitionCount": 52
+  },
+  "auditStateMachine":   {
+    "sourceOfTruth": "app/audit/state.py",
+    "states": [
+      "approved",
+      "cancelled",
+      "executed",
+      "executing",
+      "failed",
+      "pending",
+      "rejected",
+      "rolled_back"
+    ],
+    "actions": [
+      "approve",
+      "cancel",
+      "claim",
+      "execute",
+      "fail",
+      "reject",
+      "retry",
+      "rollback"
+    ],
+    "transitions": {
+      "pending": {
+        "approve": "approved",
+        "reject": "rejected",
+        "cancel": "cancelled"
+      },
+      "approved": {
+        "execute": "executed",
+        "fail": "failed",
+        "cancel": "cancelled",
+        "claim": "executing"
+      },
+      "executing": {
+        "execute": "executed",
+        "fail": "failed"
+      },
+      "rejected": {},
+      "executed": {
+        "rollback": "rolled_back"
+      },
+      "failed": {
+        "retry": "pending",
+        "rollback": "rolled_back"
+      },
+      "rolled_back": {},
+      "cancelled": {}
+    },
+    "terminalStates": [
+      "cancelled",
+      "rejected",
+      "rolled_back"
+    ],
+    "failedRetryTarget": "pending",
+    "failedRetryRequiresManualReapproval": true,
+    "explicitlyForbidden": [
+      {
+        "from": "failed",
+        "action": "retry",
+        "target": "approved",
+        "reason": "失败重试必须先回 PENDING 重新人工审批，禁止自动执行或沿用首次批准"
+      }
+    ],
+    "forbiddenTransitionCount": 52
+  },
+  "auditStateMachine":   {
+    "sourceOfTruth": "app/audit/state.py",
+    "states": [
+      "approved",
+      "cancelled",
+      "executed",
+      "executing",
+      "failed",
+      "pending",
+      "rejected",
+      "rolled_back"
+    ],
+    "actions": [
+      "approve",
+      "cancel",
+      "claim",
+      "execute",
+      "fail",
+      "reject",
+      "retry",
+      "rollback"
+    ],
+    "transitions": {
+      "pending": {
+        "approve": "approved",
+        "reject": "rejected",
+        "cancel": "cancelled"
+      },
+      "approved": {
+        "execute": "executed",
+        "fail": "failed",
+        "cancel": "cancelled",
+        "claim": "executing"
+      },
+      "executing": {
+        "execute": "executed",
+        "fail": "failed"
+      },
+      "rejected": {},
+      "executed": {
+        "rollback": "rolled_back"
+      },
+      "failed": {
+        "retry": "pending",
+        "rollback": "rolled_back"
+      },
+      "rolled_back": {},
+      "cancelled": {}
+    },
+    "terminalStates": [
+      "cancelled",
+      "rejected",
+      "rolled_back"
+    ],
+    "failedRetryTarget": "pending",
+    "failedRetryRequiresManualReapproval": true,
+    "explicitlyForbidden": [
+      {
+        "from": "failed",
+        "action": "retry",
+        "target": "approved",
+        "reason": "失败重试必须先回 PENDING 重新人工审批，禁止自动执行或沿用首次批准"
+      }
+    ],
+    "forbiddenTransitionCount": 52
+  },
   "notes": [
     "AI 服务默认 audit_only，不会自动写业务库；当前版本按现场单账号口径，经 WMS 后端 API 使用服务账号令牌 WMS_API_TOKEN + 审批留痕（操作人自述、客户知情签字），不做用户级权限校验。当前版本不支持多账号差异权限；若未来现场改为多账号，须重新评估权限模型后再实施。",
     "AI 服务 execution.yaml / execution.api_realtime.yaml 的 endpoint 使用 contract_ref 引用本文件，不再重复写路径。",
@@ -3871,9 +4135,9 @@
     "refreshTotal 会覆盖重算库存总账，非幂等空操作；调用前必须备份 wms_inventory。",
     "D-2（REST 语义澄清）：POST /analytics/roi/ab-significance 仅用于携带成对基线数组，纯调用 paired_ab_test 计算显著性，不落库、不缓存、不写审计、无任何状态变更，故 bearer:read / read 角色自洽。",
     "P3-C（上市门禁可查）：GET /release-gate 只读返回 G-1~G-5 的当前签字状态与 blockers；机器真源为 config/release_gate.json，按逐条 status/signed_by/signed_at/evidence_ref 实时计算，不信任顶层 release_allowed。未全部签齐恒为 release_allowed=false。",
-    "第 57 轮 P1-E/P1-F：GET /release-gate 同时返回 machine_blockers / machine_blocker_ids（真源 config/release_gate.json::machine_release_blockers）：M-1 为用户级行级隔离/角色继承代码缺口（签字不可替代），M-2 为动态机器校验的一键部署包新鲜度（调用 check_deployment_freshness.py）；任一未 PASSED 即 release_allowed=false，不得对外称工程可交付。",
-    "第 57 轮 P1-B/C/G：回测当前口径 WMAPE 18.7% / MAPE 21.5%（3 SKU/11 标签，全局 decision_usable=false，pinball 1.572>1 仅经验包络）；suggest_reslot 响应 data_quality 带 deprecated=true / deprecated_fields / interpretation_warning，旧字段不渲染。",
-    "第 58 轮 P0-A：GET /release-gate 同时返回 auth_scope（真源 config/auth_scope.yaml：auth_mode=single_service_account、WMS_API_TOKEN 服务账号令牌、操作人自述 approval_identity_trust=unverified_claimed_only、客户 G-1 知情签字）。M-1 在本期单账号口径下为 NOT_APPLICABLE_SINGLE_ACCOUNT，切换 WMS_AUTH_MODE=multi_account 即恒 BLOCKED（RBAC/ABAC 行级策略与越权测试，签字不可替代）；M-2 部署包新鲜度仍为发布阻断。",
-    "第 58 轮 P0-C/I/J：多层立库未标定默认 asrs_uncalibrated_policy=fail_closed（warn 强制 blocking 且不可审批）；plan_mapf 工具 schema 不暴露 allow_multilevel_projection（LLM 传 true 无效）；SAVINGS 合成降级 basis=synthetic_stress_test/calibrated=false，非永久，须业务签字 + 真实回测经人工复核入口恢复。"
+    "GET /release-gate 同时返回 machine_blockers / machine_blocker_ids（真源 config/release_gate.json::machine_release_blockers）：M-1 为用户级行级隔离/角色继承代码缺口（签字不可替代），M-2 为动态机器校验的一键部署包新鲜度（调用 check_deployment_freshness.py）；任一未 PASSED 即 release_allowed=false，不得对外称工程可交付。",
+    "回测当前口径 WMAPE 18.7% / MAPE 21.5%（3 SKU/11 标签，全局 decision_usable=false，pinball 1.572>1 仅经验包络）；suggest_reslot 响应 data_quality 带 deprecated=true / deprecated_fields / interpretation_warning，旧字段不渲染。",
+    "GET /release-gate 同时返回 auth_scope（真源 config/auth_scope.yaml：auth_mode=single_service_account、WMS_API_TOKEN 服务账号令牌、操作人自述 approval_identity_trust=unverified_claimed_only、客户 G-1 知情签字）。M-1 在本期单账号口径下为 NOT_APPLICABLE_SINGLE_ACCOUNT，切换 WMS_AUTH_MODE=multi_account 即恒 BLOCKED（RBAC/ABAC 行级策略与越权测试，签字不可替代）；M-2 部署包新鲜度仍为发布阻断。",
+    "多层立库未标定默认 asrs_uncalibrated_policy=fail_closed（warn 强制 blocking 且不可审批）；plan_mapf 工具 schema 不暴露 allow_multilevel_projection（LLM 传 true 无效）；SAVINGS 合成降级 basis=synthetic_stress_test/calibrated=false，非永久，须业务签字 + 真实回测经人工复核入口恢复。"
   ]
 }

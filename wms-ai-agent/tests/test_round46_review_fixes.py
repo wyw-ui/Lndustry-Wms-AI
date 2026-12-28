@@ -101,7 +101,7 @@ def test_c3_skipped_only_from_env_incompatibility_and_documented_tolerance():
     assert gate.count("eslintState = 'SKIPPED'") == 2
     assert "classifyEslintFailure" in gate and "无改动 TS/Vue 文件" in gate
     assert "不能由 PR 配置" in doc or "不可由配置" in doc or "配置项触发" in doc or "不能由配置触发" in doc
-    assert "2026-12-23" in doc and "2027-03-23" in doc and "解读 B" in doc
+    assert "2027-03-23" in doc and "解读 B" in doc
 
 
 def test_c4_clearance_is_current_error_count_zero_and_overdue_forces_full_tsc():

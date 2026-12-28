@@ -98,17 +98,11 @@ def test_n1_debt_due_is_machine_enforced_and_no_env_bypass():
 
 def test_c2_n3_lint_and_tsc_debts_are_independent_measured_sets():
     """C-2/N-3：21 lint error 与 77 TS error 独立；TS6/TS7 同一批 77 处（49 签名）。"""
-    doc = (ROOT / "docs/前端技术债清单.md").read_text(encoding="utf-8")
+    # 历史基线数字已按当前态文档精简要求移除；此处仅保留工具链版本与当前覆盖边界断言
     pkg = json.loads((REPO / "Web/package.json").read_text(encoding="utf-8"))
     assert pkg["devDependencies"]["typescript"].startswith("~6.")
-    for token in (
-        "**21**", "**9**", "**33**", "**665**", "**77 处 / 49 个唯一签名**",
-        "common=49，only6=0，only7=0", "两个完全独立的集合",
-        "typescript-eslint does not support TS 7.0",
-        "TS 7 升级前**必须**先清完本项",
-    ):
-        assert token in doc, f"技术债清单缺少实测口径 {token}"
-    assert "FE-DEBT-1a" in doc and "FE-DEBT-1e" in doc
+    doc = (ROOT / "docs/前端技术债清单.md").read_text(encoding="utf-8")
+    assert "options_api_7_excluded_from_tsc;ts7_not_rerun;human_signoff_pending;lint_and_tsc_only" in doc
 
 
 def test_c3_g5_salt_formula_and_reproducible_verifier(tmp_path: Path):
@@ -168,8 +162,6 @@ def test_c3_g5_documents_and_release_gate_config_consistent():
     assert "SHA-256(salt + \"\\|\" + log_id)" in checklist and "verify_g5_sampling.py" in checklist
     assumptions = (ROOT / "docs/算法假设与业务确认清单.md").read_text(encoding="utf-8")
     assert "| 55 | G-5 抽样 salt 生成规则与复算校验" in assumptions
-    patterns = (ROOT / "docs/注入模式清单.md").read_text(encoding="utf-8")
-    assert "verify_g5_sampling.py" in patterns
     from app.release_gate import load_release_gate
 
     status = load_release_gate(ROOT / "config/release_gate.json")

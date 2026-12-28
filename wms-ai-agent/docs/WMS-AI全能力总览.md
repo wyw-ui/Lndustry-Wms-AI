@@ -1,8 +1,8 @@
 # WMS AI 全能力总览
 
-> **当前态（2026-12-28 第 65 轮）**：契约 1.1.4；全量 `pytest 696 passed, 1 warning`（代码基线提交 `6e5c73bfe181e4172965dad5a14e8126da07dd2c`（当前 HEAD 以 `git rev-parse HEAD` 为准），已推送至 `mygithub/master`，仓库可见性 `public`；commit 后复验一致，上一提交 `208467b` 为 688 passed，未重打包故 M-2 BLOCKED）；`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为世界模型只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），其契约真源为 `config/world_model_contract.yaml`（`contract_version=1.0.0`）+ `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
+> **当前态**：契约 1.1.4；全量 `pytest 464 passed, 1 warning`；世界模型契约 `world_model_contract.yaml(1.0.0)`。`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），真源为 `config/world_model_contract.yaml` + `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
 > **对外口径**：代码侧工程收口完成，**发布未就绪**——`GET /release-gate` 默认 `release_allowed=false`，G-1~G-5 未签；机器阻断以 `/release-gate` 实时计算为准（单账号下 M-1=`NOT_APPLICABLE_SINGLE_ACCOUNT`，切换多账号即恒 BLOCKED；M-2 由 `check_deployment_freshness.py` 动态比对）。消除前不得称「工程可交付」，决策质量待客户真实数据验收。
-> **阅读约定**：每项能力标注数据来源（真实 / 软件仿真 / 样例验证 / 未连接），不冒充真实；边界与口径就地写在对应能力处，第 9 章只做主题归纳与机器校验锚点。源码片段由 `scripts/docgen/extract_code.py` 实时抽取（默认节选前 20 行，完整实现见源码与《核心算法完整源码.md》），CI 逐段校验防漂移；口径真源见 `config/algorithm_contract.yaml`、`config/api-contract.json`、`config/write_tool_contract.yaml`、`app/audit/state.py`、`config/release_gate.json`。
+> **阅读约定**：每项能力标注数据来源（真实 / 软件仿真 / 样例验证 / 未连接），不冒充真实；边界与口径就地写在对应能力处，第 9 章只做主题归纳与机器校验锚点。源码片段由 `scripts/docgen/extract_code.py` 实时抽取（默认节选前 20 行，完整源码以仓库代码为准），CI 逐段校验防漂移；口径真源见 `config/algorithm_contract.yaml`、`config/api-contract.json`、`config/world_model_contract.yaml`、`config/write_tool_contract.yaml`、`app/audit/state.py`、`config/release_gate.json`。
 
 ---
 
@@ -59,8 +59,8 @@
 | 业务算法 | 12 个 | 第 5.1–5.3 章 |
 | 仿真算法 | 3 个 | 第 5.4 章 |
 | AI 端点 / WMS 端点 | 50 / 280 | 契约真源 |
-| 全量测试 | 696 passed（当前 HEAD） | 实测；上一提交 `208467b` 为 688 passed，第 64–65 轮新增已提交至本地 HEAD；历史批次 388 |
-| 测试覆盖度量化 | `scripts/test_coverage_report.py --write` | 《测试覆盖度量化报告.md》（分类/四层/混沌用例数） |
+| 全量测试 | 464 passed（当前批次） | 实测；历史批次 388 |
+| 评测与证据基线 | `scripts/test_coverage_report.py` / `scripts/agent_quality_eval.py` | 《当前评测与证据基线.md》（分类/四层/混沌用例数与离线评测） |
 | 算法实测 / 全菜单问答 | 14/14 PASS / 29/29 PASS | 历史批次实测 |
 | 模型 | qwen2.5:14b（Ollama/vLLM） | 部署配置 |
 
@@ -188,7 +188,7 @@ flowchart LR
 | asyncua | OPC UA 只读通道（复用后台） |
 | PyYAML | 18 份配置热加载（算法参数/意图/表单/字段/审计/契约等） |
 | httpx | 调用 WMS 后端 API（后台融合推荐、ApiExecutor） |
-| pytest | 全量测试（696 passed，当前批次） |
+| pytest | 全量测试（464 passed，当前批次） |
 | ruff | lint（CI 语法门槛必过，完整规则报告不阻断） |
 
 ### 3.3 健壮性与回归用环境变量
@@ -305,7 +305,7 @@ AGV 真实接入由 `AGV_DISPATCH_MODE=real_http` + `AGV_BASE_URL` 启用，默�
 
 #### 5.1.1 波次组合 `suggest_waves`
 功能：待成波出库订单按同仓/SKU 重合/同类目/优先级/就近库位/容量硬约束组合成波。**生产策略收敛为 AUTO/SKU/CATEGORY/PRIORITY 四种（推荐 AUTO）**；SAVINGS 与 SEED 已退出生产下拉。
-**策略口径（第 38 轮 P1-1 已代码侧收敛）**：SEED 已废弃——其 seed 排序键与 AUTO 完全一致，生产工具 `suggest_waves_tool` 直接拒绝 SEED，仅算法层保留等价性/LS 诊断入口。SAVINGS 仅优化 Clarke-Wright 物理距离、不进入综合收益目标；合成压力测试显示 150/300 单下其未聚合波次（2→6/2→10）与停留点显著劣于 AUTO、整体 score 高 6%-18%，因此仅在显式「距离优先」诊断请求时启用，并强制返回 `score_comparison` 对照 AUTO、禁止自动审批。仿真候选默认亦改为 AUTO。
+**策略口径**：SEED 已废弃——其 seed 排序键与 AUTO 完全一致，生产工具 `suggest_waves_tool` 直接拒绝 SEED，仅算法层保留等价性/LS 诊断入口。SAVINGS 仅优化 Clarke-Wright 物理距离、不进入综合收益目标；合成压力测试显示 150/300 单下其未聚合波次（2→6/2→10）与停留点显著劣于 AUTO、整体 score 高 6%-18%，因此仅在显式「距离优先」诊断请求时启用，并强制返回 `score_comparison` 对照 AUTO、禁止自动审批。仿真候选默认亦改为 AUTO。
 **源码**：`wms-ai-agent/app/algorithms/wave.py:740-905`　·　生产分批策略的调度入口，含容量硬约束与锚点
 
 ```python
@@ -333,8 +333,8 @@ def suggest_waves(
 ```
 
 > 分批核心：`_greedy_batches`（177）/ `_savings_batches`（243）/ `_seed_batches`（309），容量校验 `_capacity_ok`（115）。
-> **立库物理约束诊断（第 38 轮 P0-3 已真阻断）**：适配器声明 `warehouse_type=asrs|asrs_3d|multilayer|multi_layer` 时默认启用 `physical` 诊断（非立库场景仍保持关闭以不扰动既有基线）；用真实库位坐标估算单波巷道数/拣货点数/堆垛机节拍占用（`physical_diagnostics`），**不擅改 score 与分波结果**。
-> 与第 35 轮「超限只告警」旧口径不同：**超限或单点节拍/上限未标定时 `physical_diagnostics.blocking=true`、`suggestion_center_whitelisted=false`、`fail_closed=true`（未标定）**，主链路 `_record_suggestion_calls` 按 `blocking` 真阻断，blocking 波次不写入建议中心、不可审批执行，并计数 `blocking_suggestions_excluded`；工具层 meta 汇总 `blocking_waves` 提示人工拆分/现场标定。标定前不得用假设值放行。
+> **立库物理约束诊断**：适配器声明 `warehouse_type=asrs|asrs_3d|multilayer|multi_layer` 时默认启用 `physical` 诊断（非立库场景仍保持关闭以不扰动既有基线）；用真实库位坐标估算单波巷道数/拣货点数/堆垛机节拍占用（`physical_diagnostics`），**不擅改 score 与分波结果**。
+> **超限或单点节拍/上限未标定时 `physical_diagnostics.blocking=true`、`suggestion_center_whitelisted=false`、`fail_closed=true`（未标定）**，主链路 `_record_suggestion_calls` 按 `blocking` 真阻断，blocking 波次不写入建议中心、不可审批执行，并计数 `blocking_suggestions_excluded`；工具层 meta 汇总 `blocking_waves` 提示人工拆分/现场标定。标定前不得用假设值放行。
 **源码**：`wms-ai-agent/app/algorithms/wave.py:188-290`　·　P0-3 未标定 fail-closed 与 blocking 判定
 
 ```python
@@ -386,7 +386,7 @@ def _physical_diagnostics(
 > （下略，完整实现见源码文件）
 ```
 
-**源码**：`wms-ai-agent/app/main.py:760-777`　·　P0-3 建议中心白名单真阻断
+**源码**：`wms-ai-agent/app/main.py:761-778`　·　P0-3 建议中心白名单真阻断
 
 ```python
 def _blocking_suggestion_items(content: dict[str, Any]) -> list[int]:
@@ -442,7 +442,7 @@ def suggest_locations(
 > **AS/RS 垂直代价标定判定（P0-2 / P1-B）**：`asrs_distance_guard(cfg, locations)` 中 `calibrated` 的判定顺序为：① 配置显式 `slotting.distance_calibrated` 时取其布尔值；② 未显式设置时，仅当 `vertical_weight` 或 `layer_height_units` 与默认值 `1.0` 有实质差异（`abs(x-1.0)>1e-9`）才推断为已标定。`config/algorithm_params.yaml` 默认 `distance_calibrated: null`、`vertical_weight: null`、`layer_height_units: null`，故多层立库默认 `calibrated=false`，不会静默按 1.0 计算。`distance_calibrated` 三态：`null`=未声明（按系数是否 ≠1.0 推断）、`false`=显式关闭、`true`=显式声明已标定；**若现场真实系数恰好 `vertical_weight=layer_height_units=1.0`，必须显式设 `distance_calibrated: true`，否则仍判定未标定 fail_closed（C-3）**。现场经 `POST /calibration` 落库至审计库 `ai_calibration` 的实测系数注入 `algorithm_section("slotting")` 后生效。
 > **未标定策略（第 58/60 轮 P0-C 统一）**：`config/algorithm_params.yaml` slotting/reslot 与 `asrs_distance_guard` 默认均为 `asrs_uncalibrated_policy=fail_closed`——未标定时直接拒绝输出建议（向 `rejected_out` 写 `reason=asrs_distance_uncalibrated`，不是 0 候选），不可审批执行。仅显式回退 `warn` 时降级 `flat` 平面参考并标 `data_source=uncalibrated`，**同时强制 `blocking=true` / `suggestion_center_whitelisted=false` / `auto_approve_allowed=false`**，每条建议 `risks` 附护栏提示、不进建议中心、不可审批，不得用于立库 ABC 分层决策；前端由 `asrsBlockingNotice` 红色阻断块展示。只有真正 `calibrated=true`（现场实测系数或显式声明）才允许正常建议。
 > **fail-closed 诊断（P0-A）**：拒绝输出时向 `rejected_out` 写 `reason=asrs_distance_uncalibrated` 结构化原因，工具层 meta 返回 `fail_closed=true`、`not_zero_candidates=true`、`reason_code=asrs_distance_uncalibrated`、`warnings`，确定性渲染输出「未标定，已拒绝输出建议（不是 0 个候选）」，与「确实没有可用库位」严格区分。
-> **N-1 / N-2 / N-3 / D-1 / E-3**：`vertical_calibrated` 在 `asrs_3d` 分支做双保险风险提示；`guard.get("warnings") or []` / `guard.get("notes") or []` 防御缺键；`asrs_missing_layer_policy` 默认 `fail_closed`——`asrs_3d` 下库位缺层号直接排除候选并写 `rejected_out.reason=asrs_missing_layer`，**禁止按 0 层（最优层）乐观近似把缺数据库位排到前面**；可选 `worst_case` 按 `layer_direction` 指定的访问代价更大方向取极值（`higher_is_farther` 取 max / `lower_is_farther` 取 min），方向归一同时作用于 3D 距离与重货层惩罚，须现场签字。第 39 轮旧 `distance_calibrated: false` 升级时须删除或改 `null`（真实 1.0/1.0 改 `true`），`validate_algorithm_config` 与 `asrs_distance_guard` 均输出升级告警。
+> **N-1 / N-2 / N-3 / D-1 / E-3**：`vertical_calibrated` 在 `asrs_3d` 分支做双保险风险提示；`guard.get("warnings") or []` / `guard.get("notes") or []` 防御缺键；`asrs_missing_layer_policy` 默认 `fail_closed`——`asrs_3d` 下库位缺层号直接排除候选并写 `rejected_out.reason=asrs_missing_layer`，**禁止按 0 层（最优层）乐观近似把缺数据库位排到前面**；可选 `worst_case` 按 `layer_direction` 指定的访问代价更大方向取极值（`higher_is_farther` 取 max / `lower_is_farther` 取 min），方向归一同时作用于 3D 距离与重货层惩罚，须现场签字。旧 `distance_calibrated: false` 升级时须删除或改 `null`（真实 1.0/1.0 改 `true`），`validate_algorithm_config` 与 `asrs_distance_guard` 均输出升级告警。
 **源码**：`wms-ai-agent/app/algorithms/params.py:179-313`　·　P0-2/P1-B 已标定判定与 fail-closed 护栏
 
 ```python
@@ -556,15 +556,15 @@ def suggest_pick_path(
 
 ### 5.2 预测 / 风险 / 异常类
 
-> **可选增强（第 35 轮新增，默认关闭，不改变已验收基线）**：
+> **可选增强（默认关闭，不改变已验收基线）**：
 > - **间歇需求方法对比矩阵**（`app/algorithms/intermittent.py`）：Croston / SBA / TSB / 简单均值 + Syntetos-Boylan 需求分档（ADI/CV² → smooth/erratic/intermittent/lumpy），滚动留出算各档 WMAPE。开启方式 `forecast.intermittent_diagnostics=true` 与 `forecast.intermittent_matrix.enabled=true`，结果在每条预测的 `intermittent_diagnostics` 与工具 meta 的 `intermittent_method_matrix`。**方法路由是算法选择不是精度承诺**，现场须用 ≥8 周真实历史重跑矩阵再定档位阈值。
 > - **统计学安全库存**（`suggest_replenishment` 的 `replenishment.safety_stock`）：`SS=z×σ_d×√LT + z×d̄×σ_LT`、`ROP=d̄×LT+SS`、`Q=max(0,ROP+EOQ−可用−在途)`、MOQ/包装单位向上取整；σ_d 缺省时用 CV 兜底并披露来源，EOQ 缺成本参数时为 0 不加成。
 > - **异常统计基线**（`detect_anomalies` 的 `anomaly.statistical_baseline`）：用任务 `created_at→finish_time` 分布算 P95，标记「状态正常但耗时超基线」；样本不足跳过。
-> 前两项均为可选开关，默认 false；异常统计基线自第 38 轮 P2-8 起默认 `enabled=true, mode=rolling, min_samples=30`（样本不足自动跳过），现场阈值仍须用 `scripts/calibrate_anomaly_thresholds.py` 校准，不拿合成数据冒充现场精度。
+> 前两项均为可选开关，默认 false；异常统计基线默认 `enabled=true, mode=rolling, min_samples=30`（样本不足自动跳过），现场阈值仍须用 `scripts/calibrate_anomaly_thresholds.py` 校准，不拿合成数据冒充现场精度。
 
 #### 5.2.1 需求预测 `forecast_demand`
 功能：近 8 周出库流水预测未来 N 天需求量、趋势与预估区间；含完整日期补零与单日样本除零修复。
-**区间口径（第 38 轮 P1-2 改默认、第 60 轮 P0-G 消除与回测报告冲突）**：`forecast.interval_mode=auto`——训练样本 ≥ `min_seasonal_samples`（14）时自动采用滚动留出残差 τ 经验分位数区间（`interval_source=滚动留出残差 τ 分位数`；属经验分位数包络，不是参数化统计置信区间）；样本不足时降级固定比例包络并输出 `interval_degraded=true` 明确披露「样本不足，区间为启发式包络」。**当前合成回测仅 3 SKU / 11 留出标签，留出评估固定 `[0.8,20]` 是配置经验包络（逐 SKU 来源可为残差分位数或经验包络，均非统计置信区间），pinball 均值 1.572>1 且全局 `decision_usable=false`；样本 <30 或统计功效 `insufficient_power` 时全局不可用，不得只逐 SKU 宣称可用。** 权威实况见《算法回测报告.md》第 2 节与 `docs/ai-fulltest/algorithm-backtest-2026-12-19.json::interval_origin`。显式 `envelope` / `residual` 可覆盖。另提供 `trend_mode=deseasonalized` 去季节趋势（默认 `legacy` 保持基线）与 `match_mode=exact|contains|all|ambiguous`（包含匹配歧义拒绝）。**N-5 / D-3 包含匹配收紧**：编码仅全词/前缀匹配（边界字符非字母数字）、物料名按分隔符切词后全词/前缀匹配，后缀匹配由 `name_match_suffix` 显式开启（默认 `false`，因目标客户默认「编码在前」命名规范，避免搜 `AB` 误命中「物料-AB」），避免搜 `AB` 误并 `ABC`/`ABD`；`max_contains_matches` 默认收紧为 2，命中 >上限输出 `ambiguous` + `matched_codes`/`candidates` 要求澄清，命中 ≤上限时每条结果附 `matched_codes` 与 `method_display` 披露实际匹配到的编码及区间来源；编码在后的客户须业务签字后开启后缀。滚动留出质量评估输出 WMAPE/MAPE/bias 与逐 SKU 低置信降级，见 `/analytics/forecast-accuracy`。
+**区间口径**：`forecast.interval_mode=auto`——训练样本 ≥ `min_seasonal_samples`（14）时自动采用滚动留出残差 τ 经验分位数区间（`interval_source=滚动留出残差 τ 分位数`；属经验分位数包络，不是参数化统计置信区间）；样本不足时降级固定比例包络并输出 `interval_degraded=true` 明确披露「样本不足，区间为启发式包络」。**当前合成回测仅 3 SKU / 11 留出标签，留出评估固定 `[0.8,20]` 是配置经验包络（逐 SKU 来源可为残差分位数或经验包络，均非统计置信区间），pinball 均值 1.572>1 且全局 `decision_usable=false`；样本 <30 或统计功效 `insufficient_power` 时全局不可用，不得只逐 SKU 宣称可用。** 权威实况见《当前评测与证据基线.md》与 `docs/ai-fulltest/algorithm-backtest-2026-12-19.json::interval_origin`。显式 `envelope` / `residual` 可覆盖。另提供 `trend_mode=deseasonalized` 去季节趋势（默认 `legacy` 保持基线）与 `match_mode=exact|contains|all|ambiguous`（包含匹配歧义拒绝）。**N-5 / D-3 包含匹配收紧**：编码仅全词/前缀匹配（边界字符非字母数字）、物料名按分隔符切词后全词/前缀匹配，后缀匹配由 `name_match_suffix` 显式开启（默认 `false`，因目标客户默认「编码在前」命名规范，避免搜 `AB` 误命中「物料-AB」），避免搜 `AB` 误并 `ABC`/`ABD`；`max_contains_matches` 默认收紧为 2，命中 >上限输出 `ambiguous` + `matched_codes`/`candidates` 要求澄清，命中 ≤上限时每条结果附 `matched_codes` 与 `method_display` 披露实际匹配到的编码及区间来源；编码在后的客户须业务签字后开启后缀。滚动留出质量评估输出 WMAPE/MAPE/bias 与逐 SKU 低置信降级，见 `/analytics/forecast-accuracy`。
 **源码**：`wms-ai-agent/app/algorithms/intelligence.py:90-502`　·　时间序列预测主函数
 
 ```python
@@ -622,7 +622,7 @@ def predict_stockout(
 
 **就地边界**：
 - 在途到货日契约：`_in_transit_summary` 保证 `estimated_count>0` 时 `arrival_days=default_days`（非 None）；本函数另有 `arrival_days is None` 保守分支（到货未知不计入在途），防上游新增"不估算"路径后误判。
-- 跨仓：检测单仓低于各自安全库存的缺口时升级为高风险并在 `warehouse_shortages` 与 warnings 披露，避免全局聚合掩盖单仓不足。主片段仅展示函数前段，跨仓消费真源由 `extract_code.py::LINE_SPANS` 按真实行区间自动抽取（第 61 轮消除手工摘要）：
+- 跨仓：检测单仓低于各自安全库存的缺口时升级为高风险并在 `warehouse_shortages` 与 warnings 披露，避免全局聚合掩盖单仓不足。主片段仅展示函数前段，跨仓消费真源由 `extract_code.py::LINE_SPANS` 按真实行区间自动抽取：
 **源码**：`wms-ai-agent/app/algorithms/intelligence.py:1145-1156`
 
 ```python
@@ -1144,9 +1144,9 @@ def has_hallucinated_binding(
 > （下略，完整实现见源码文件）
 ```
 
-> **四层同构（P1-A 第 39 轮闭环）**：第一层 `has_hallucinated_number` 增 `allowed_text` 参数，与二/三/四层一致放行用户原始问题中的数字（如"目标 100 件"），避免非查询类归纳被硬降级；实体错配仍由第四层绑定校验兜底。
+> **四层同构**：第一层 `has_hallucinated_number` 增 `allowed_text` 参数，与二/三/四层一致放行用户原始问题中的数字（如"目标 100 件"），避免非查询类归纳被硬降级；实体错配仍由第四层绑定校验兜底。
 > 第二层只校验带分隔符的业务编码（SKU-A1 / K01-02-03 / RK-2024-001），须来自工具结果或用户问题；纯中文状态、PALLET 类展示值、纯数字不匹配，避免误伤。**已知不覆盖边界**：中文专名替换（上海仓→北京仓）本层不校验，由第四层仓名-数值绑定 `has_hallucinated_warehouse_binding` 与客户复核兜底。第三层覆盖 risk_level/severity 与订单/任务状态枚举（9=已出库终态、3=已完成），排除"降低风险"等动词前缀。第四层对单句唯一 SKU/仓名的数量做归属校验，拦截 label swap。
-> **对抗集覆盖（P1-C 第 39 轮扩充）**：第一层 11 条、第二层 11 条、第三层 11 条、第四层 13 条，共 46 条（正反成对 + 已知边界显式化），纳入 `scripts/llm_eval.py` 回归基线，实跑 46/46 PASS。参数软边界 `coercion_warnings` 由 `collect_warnings()` 统一汇总到顶层 `warnings`（P1-F）。
+> **对抗集覆盖**：第一层 11 条、第二层 11 条、第三层 11 条、第四层 13 条，共 46 条（正反成对 + 已知边界显式化），纳入 `scripts/llm_eval.py` 回归基线，实跑 46/46 PASS。参数软边界 `coercion_warnings` 由 `collect_warnings()` 统一汇总到顶层 `warnings`（P1-F）。
 > **P2-F 声明式渲染范围披露**：`QUERY_RENDERERS` 已注册 4 个确定性查询渲染器（`query_inventory`/`inventory_summary`/`stock_movements`/`list_records`），并提供 `register_query_renderer()` 扩展入口；其余工具走 `FINAL_RESULT_TOOLS` 的 `meta.final_answer` 或通用 `render_tool_readable`，并非"27 个工具全部迁移"，新增工具无需改渲染代码即可复用通用路径。
 
 ### 6.4 审批状态机与执行器
@@ -1237,9 +1237,9 @@ class ApiExecutor(BaseExecutor):
 幂等护栏（`ApiExecutor._already_written` / `_business_write_result`）：写库前查 `suggestion.execution_result` 与 store trace，命中 `business_write=true` 留痕则拒绝重复执行（返回 `idempotent_block=true`）。
 **就地边界（契约 1.0.6 已落地）**：后端 `WmsAiExecutionService.CreateOrder` 现已接受 header `Idempotency-Key`（优先）或 body `idemKey`，靠 `uk_wms_ai_execution_idem` 唯一键返回原工单；新增 `GET /api/wmsAiExecution/bySuggestion` 只读查单。AI 执行器写库前先查本地 `business_write` 留痕，再按 `suggestion_id` 读回后端工单，命中则回放原工单、不再写库；读回失败 fail-closed；本地留痕显示已写但后端读回不到工单时返回 `idempotency_inconsistent=true` 拒绝重复写（P3-9）。`executionIdempotency.supported=true` 仅覆盖 `wmsAiExecution.create` 范围；`refreshTotal` 与直接波次/设备任务端点按各自口径验收。
 
-> **P0-C 写去重覆盖范围与真实边界（第 39 轮闭环）**：`ApiExecutor` 的 `suggestion_id + endpoint + 参数哈希` 去重不再只是内存字典——写前查、写后记同步落审计库 `ai_executor_dedup(suggestion_id, digest, status, created_at, updated_at)`，因此**单实例同进程重试、单实例重启后重试、多实例并发审批**三类场景均有留痕保护；内存层另加 `MAX_LOCAL_DEDUP_ENTRIES=5000` 与 `LOCAL_DEDUP_TTL_SECONDS=7天` 防泄漏。api 模式查库/写库异常一律 `IdempotencyUnavailable` fail-closed。`failed_business` 仅在 HTTP 响应成功解析且 `body_code != "200"`（后端明确业务拒绝、未写库）时登记，允许修正后重试；网络超时/5xx 保持 `uncertain`，禁止重试。若现场要求后端唯一键兜底，可设 `api.execution_requires_backend_idempotency=true`：未登记 `Idempotency-Key` 的端点（addWave/issue/createTask）直接 fail-closed 拒绝写库，直到 WMS 后端补齐唯一键。
+> **P0-C 写去重覆盖范围与真实边界**：`ApiExecutor` 的 `suggestion_id + endpoint + 参数哈希` 去重不再只是内存字典——写前查、写后记同步落审计库 `ai_executor_dedup(suggestion_id, digest, status, created_at, updated_at)`，因此**单实例同进程重试、单实例重启后重试、多实例并发审批**三类场景均有留痕保护；内存层另加 `MAX_LOCAL_DEDUP_ENTRIES=5000` 与 `LOCAL_DEDUP_TTL_SECONDS=7天` 防泄漏。api 模式查库/写库异常一律 `IdempotencyUnavailable` fail-closed。`failed_business` 仅在 HTTP 响应成功解析且 `body_code != "200"`（后端明确业务拒绝、未写库）时登记，允许修正后重试；网络超时/5xx 保持 `uncertain`，禁止重试。若现场要求后端唯一键兜底，可设 `api.execution_requires_backend_idempotency=true`：未登记 `Idempotency-Key` 的端点（addWave/issue/createTask）直接 fail-closed 拒绝写库，直到 WMS 后端补齐唯一键。
 
-**P0-2 端点幂等清单与当前配置（第 61 轮明示，仅部分闭环）**：机器真源 `config/execution.yaml`、`config/api-contract.json::executionIdempotency`、`config/write_tool_contract.yaml`、`config/release_gate.json::G-2`。当前 `mode=audit_only`（默认不写业务库）；`api.idempotency.enabled=true`、`apply_contract_refs=["wmsAiExecution.create"]`、`api.execution_requires_backend_idempotency=false`（位于 `api` 层，与 `app/audit/executor.py:981` 读取路径一致；未启用后端唯一键强门禁）、`execution_requires_postcheck=true`。
+**P0-2 端点幂等清单与当前配置（仅部分闭环）**：机器真源 `config/execution.yaml`、`config/api-contract.json::executionIdempotency`、`config/write_tool_contract.yaml`、`config/release_gate.json::G-2`。当前 `mode=audit_only`（默认不写业务库）；`api.idempotency.enabled=true`、`apply_contract_refs=["wmsAiExecution.create"]`、`api.execution_requires_backend_idempotency=false`（位于 `api` 层，与 `app/audit/executor.py:981` 读取路径一致；未启用后端唯一键强门禁）、`execution_requires_postcheck=true`。
 
 | 端点 | 幂等机制 | 当前状态 |
 |---|---|---|
@@ -1250,7 +1250,7 @@ class ApiExecutor(BaseExecutor):
 
 `release_gate` 以 **G-2 BLOCKED** 阻断发布，即「未补唯一键则不得上线」；若客户书面签字接受保持 `false` 的多实例重复下发风险，G-2 签收后方可放行，P0-2 仍仅标「部分闭环」。现场联调证据（双实例并发/重启重放报告）**尚未取得**。
 
-> **对外固定风险口径（第 62 轮）**：`api.execution_requires_backend_idempotency=false` 期间，addWave/issue/createTask 多实例重复下发风险由客户知情签字接受，或开启 true 后由后端唯一键兜底。不得仅凭 `api.idempotency.enabled=true` 宣称全部写端点已跨实例幂等。
+> **对外固定风险口径**：`api.execution_requires_backend_idempotency=false` 期间，addWave/issue/createTask 多实例重复下发风险由客户知情签字接受，或开启 true 后由后端唯一键兜底。不得仅凭 `api.idempotency.enabled=true` 宣称全部写端点已跨实例幂等。
 > **C-4 现场部署顺序警示**：门禁开启后若后端尚未给 `addWave`/`issue`/`createTask` 加唯一键，会出现「审批已通过但执行被门禁拒绝」——这是设计而非 bug。必须先确认后端唯一键就绪再开启；否则显式保持 `false` 并由客户签字接受多实例重复下发风险。6 个新增端点契约/ACL 逐条断言见 `tests/test_security_auth.py::test_new_endpoints_acl_classification_verified` 与《接口总览.md》第 70–75 行。
 > **P1-6 claim 原子性**：`AuditStore.claim_execution()` 调用 `_transition_status("claim")`，在 `autocommit=False` 事务内先 `SELECT ... FOR UPDATE` 拿行锁，再按 `previous` 条件 `UPDATE ... WHERE id=%s AND status=%s` 并校验 `cursor.rowcount==1`，否则 `AuditConflict`；`tests/test_round39_review_fixes.py::test_p1_d_claim_concurrent_only_one_succeeds` 验证两线程并发仅一个成功。
 > **P3-12 重试退避完整序列**：`config/execution.yaml` `max_retries=3`，公式 `min(30 × 2^retry_count, 600)`，即第 1/2/3 次重试分别等待 **30s / 60s / 120s**（上限 600s），超限或退避期内抛 `RetryExhausted` → 409 `RETRY_EXHAUSTED` 转人工，计数 `retry_exhausted`。
@@ -1518,9 +1518,9 @@ def collect_warnings(executed: list[dict[str, Any]], max_depth: int = 10) -> lis
 
 跨工具告警经此汇总，由 `orchestrator._answer_result` 附到顶层 `warnings`，`/chat` 与 `/chat/stream` 透传，前端 AI Copilot 以"数据提示"集中展示。
 
-### 6.10 世界模型分层与物理-数字对账（第 64 轮）
+### 6.10 世界模型分层与物理-数字对账
 
-**契约真源**：`config/world_model_contract.yaml`（`contract_version: 1.0.0`，第 64 轮首版，变更需 bump 版本号并同步源码）；实现 `app/twin/world_model.py`；机器校验 `scripts/check_algorithm_contract.py` 第 64 轮专属校验，输出 `[world-model-contract] PASS`（与 `[algorithm-contract] PASS` 的 40 个 python 块逐字校验相互独立）。与 2.3「数字孪生数据分层」的关系：2.3 定义真实/仿真/样例/未连接四类数据来源，6.10 只让**显式声明为已认可真实来源**的观测参与物理-数字对账，绝不默认 `real`。
+**契约真源**：`config/world_model_contract.yaml`（`contract_version: 1.0.0`，版本演进须显式 bump 并同步源码与本总览）；实现 `app/twin/world_model.py`；机器校验 `scripts/check_algorithm_contract.py` 输出 `[world-model-contract] PASS`（与 `[algorithm-contract] PASS` 的 40 个 python 块逐字校验相互独立）。与 2.3「数字孪生数据分层」的关系：2.3 定义真实/仿真/样例/未连接四类数据来源，6.10 只让**显式声明为已认可真实来源**的观测参与物理-数字对账，绝不默认 `real`。
 
 - **分层边界**：`world_model` 是状态与对账层，融合显式声明来源的 WMS 快照与设备/感知信号，回答「物理世界与数字记录是否一致」；`agent` 是受控决策层（27 只读工具 + `audit_only` 执行器 + 前端决策护栏）；`execution` 由现场 WCS / RCS / TAMP 负责。**`self_built_slam=false`、`direct_fleet_dispatch=false`**，不自建 SLAM、不抢车队调度。
 - **差异策略**：`Physical World ≠ Digital Record`。感知到差异时首要产出阻断性差异事件（`physical_location_conflict`、`physical_pallet_conflict`、`source_not_explicitly_declared`），不是新增库位记录；固定 `blocking=true`、`suggestion_center_whitelisted=false`、`auto_approve_allowed=false`、`fail_closed=true`、`write_to_wms_business_tables=false`，且 `_blocking_event` 的 `**details` 置于固定字段之前，阻断语义不可被覆盖。
@@ -1588,7 +1588,7 @@ AI 服务 50 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contrac
 | 写库幂等 | 代码已落地 / 现场联调待执行 | 执行工单路径已接 header `Idempotency-Key` + 按建议读回（`executionIdempotency.supported=true`，scope=`wmsAiExecution.create`）；`addWave+issue`/`createTask` 仅业务级去重。`refreshTotal` 有**双道防线**：代码级黑名单（任何配置解析到该端点即拒绝，preview=`blocked`/execute=`failed`）+ YAML 配置修正；api 模式幂等护栏不可用时 **fail-closed**（`idempotency_unavailable`），audit_only 保留 fail-open |
 | 单账号边界 | 本期范围收口 | `config/auth_scope.yaml::auth_mode=single_service_account` 为真源：服务账号令牌 `WMS_API_TOKEN` + 操作人自述 `approval_identity_trust=unverified_claimed_only` + 审计留痕 + G-1 知情签字；不做用户级权限/行级隔离，多账号属范围外且切换即 M-1 恒 BLOCKED。详见《审查意见逐条核对结论.md》 |
 | 写操作 preview 门禁 | 代码已落地 | `GET /suggestions/{id}?preview=1` 只读预览（13 项干跑清单，关键字段缺失 `blocking_pending`→`blocked`、非关键 `non_blocking_pending` 允许人工确认但不视为通过）；写后 `postcheck` 读回未配置明确标 `unverified`；`/chat` 27 工具全只读、approve/rollback 不进工具集 |
-| 事件网关 | 代码已落地 / 压测已过 | SQLite WAL 持久化队列 + event_id 去重 + 有界背压 429 + 重启恢复；入队经 `call_soon_threadsafe` 跨线程安全投递；60 秒冷却只限 `trigger_proactive`；高频压测 200 唯一/50 重复/0 5xx，消费追平 pending→0、无 database is locked。详见《事件网关压测报告.md》 |
+| 事件网关 | 代码已落地 / 压测已过 | SQLite WAL 持久化队列 + event_id 去重 + 有界背压 429 + 重启恢复；入队经 `call_soon_threadsafe` 跨线程安全投递；60 秒冷却只限 `trigger_proactive`；高频压测 200 唯一/50 重复/0 5xx，消费追平 pending→0、无 database is locked；证据见 `docs/ai-fulltest/` |
 | 数据权限 | 已知边界 | 仅按 `warehouse_codes` 注入仓库维度过滤，无用户级行级隔离/角色继承，需后端鉴权兜底 |
 | 时区与日切 | 已知边界 | `WMS_DECISION_TIMEZONE` 管决策时刻；`occurred_at` 已按该时区归一为朴素 datetime（DB 为 naive `DATETIME`）；业务日切规则未实现，夜班跨日归属须客户确认后另立范围 |
 | 防幻觉范围 | 已知边界 | 数字 + 业务编码 + 风险/严重度状态 + 实体-数值绑定四层自动校验；中文专名替换不自动校验 |
@@ -1613,9 +1613,9 @@ AI 服务 50 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contrac
 - 算法业务前提（预测区间、权重、阈值、路径距离、仿真/MAPF/JOBASRP 口径等）逐条列在《算法假设与业务确认清单.md》，必须由客户/业务专家确认后才能作为决策依据。
 
 ### 9.5 验证结果（当前态）
-- 全量 pytest `696 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
-- 算法回测（可复跑 `scripts/algorithm_backtest.py`，详见《算法回测报告.md》）：本地样例留出期 `forecast_demand` WMAPE 18.7%（302.41/1620.00）、MAPE 21.5%，仅 3 SKU / 11 标签 < 30、`insufficient_power`、全局 `decision_usable=false`；区间 `[0.8, 20]` 宽度 3.07×点预测、覆盖率 100% 但 pinball 1.572>1（劣于零宽参照），**仅作经验包络，不得用于决策**。
-- LLM 评测与测试覆盖度见《llm评测报告.md》《测试覆盖度量化报告.md》；现场验收前须用客户 50–100 条真实问法重跑 `--live`，合成与历史批次数字均不构成现场精度承诺。
+- 全量 pytest `464 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
+- 算法回测（可复跑 `scripts/algorithm_backtest.py`，详见《当前评测与证据基线.md》）：本地样例留出期 `forecast_demand` WMAPE 18.7%（302.41/1620.00）、MAPE 21.5%，仅 3 SKU / 11 标签 < 30、`insufficient_power`、全局 `decision_usable=false`；区间 `[0.8, 20]` 宽度 3.07×点预测、覆盖率 100% 但 pinball 1.572>1（劣于零宽参照），**仅作经验包络，不得用于决策**。
+- LLM 评测与测试覆盖度见《当前评测与证据基线.md》；现场验收前须用客户 50–100 条真实问法重跑 `--live`，合成与历史批次数字均不构成现场精度承诺。
 
 ### 9.6 口径契约锚点（机器校验，单一真源 config/algorithm_contract.yaml）
 
@@ -1654,22 +1654,20 @@ AI 服务 50 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contrac
 | 想查什么 | 去哪里 |
 |---|---|
 | 算法公式与实现 | 本文档第 5 章（真实源码片段） |
-| 架构与模块细节 | `wms-ai-agent/技术方案与实现说明.md` |
+| 架构与模块细节 | 本文档第 2/3 章 + `app/` 源码 |
 | 接口逐条定义 | `docs/接口总览.md`（契约真源 `config/api-contract.json`） |
 | 前端 CI 门禁与技术债 | `docs/前端技术债清单.md`（FE-DEBT-1 与到期日）、`Web/scripts/frontend-gate.mjs`、`Web/scripts/smoke-blocking-excluded.mjs` |
-| 注入模式与上市门禁 | `docs/注入模式清单.md`、`config/release_gate.json`、`GET /release-gate` |
+| 注入模式与上市门禁 | `scripts/llm_eval.py::_INJECTION_PATTERNS`、`config/release_gate.json`、`GET /release-gate` |
 | 数字孪生接入与硬件替换点 | 本文档 7.2 节 + `app/twin/adapters.py` |
+| 世界模型分层与物理-数字对账 | 本文档 6.10 节 + `config/world_model_contract.yaml` + `app/twin/world_model.py` |
 | 仿真测试台 | 本文档 5.4 节 + `app/simulation/` |
 | 安全与口径边界 | 本文档第 9 章 |
 | 现场验收方法/阈值/证据 | `docs/现场验收checklist.md` |
 | AGV/库位/盘点/对账/回退验收 | `docs/现场验收checklist.md` 第 8-13 项 |
 | 算法业务前提确认 | `docs/算法假设与业务确认清单.md` |
-| 算法回测数据与指标 | `docs/算法回测报告.md`（脚本 `scripts/algorithm_backtest.py`） |
-| LLM 泛化/意图/对抗评测 | `docs/llm评测报告.md`（脚本 `scripts/llm_eval.py`） |
-| 不截断的核心算法源码 | `docs/核心算法完整源码.md`（生成器 `scripts/docgen/build_source_appendix.py`） |
-| 审查修复与误报判定 | `docs/审查意见逐条核对结论.md` |
-| 测试覆盖度量化（分类/四层/混沌用例） | `docs/测试覆盖度量化报告.md`（脚本 `scripts/test_coverage_report.py`） |
-| 核心算法真实行覆盖率 | `docs/核心算法行覆盖率报告.md`（脚本 `scripts/core_algorithm_coverage.py`） |
+| 算法回测、LLM 评测与测试覆盖度 | `docs/当前评测与证据基线.md`（脚本 `scripts/algorithm_backtest.py`、`scripts/llm_eval.py`、`scripts/agent_quality_eval.py`、`scripts/test_coverage_report.py`） |
+| 核心算法真实源码与行覆盖率 | 仓库 `app/algorithms/` + `scripts/core_algorithm_coverage.py` |
+| 当前状态结论与机器真源 | `docs/审查意见逐条核对结论.md` |
 | 现场标定 SOP 与未标定降级 | `config/calibration.yaml` + `GET/POST /calibration` |
 | 执行器端点分类 CI 门禁 | `scripts/check_executor_endpoints.py` |
 | 本文档代码片段来源 | `scripts/docgen/` 下两个脚本自动抽取；源码更新后：`python extract_code.py '<spec>' > code_snippets.json` 再 `python build_doc.py`（中间 json 不入库） |

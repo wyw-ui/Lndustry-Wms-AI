@@ -219,7 +219,7 @@ def test_s35_agent_quality_metric_counts_and_report():
     for key, size in result["sample_sizes"].items():
         assert counts[key]["total"] == size
         assert counts[key]["passed"] <= size
-    report = (ROOT / "docs/Agent质量评估报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs/当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "| 负向调用拒绝率 | 1.0 | 32/32 |" in report
     assert "不再是旧的 3 条样本" in report
     assert "## 阈值来源" in report

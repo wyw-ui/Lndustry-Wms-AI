@@ -126,6 +126,9 @@ def test_consistent_declared_real_still_audit_only():
     assert res["auto_approve_allowed"] is False
     assert res["write_to_wms_business_tables"] is False
     assert "不构成现场精度认证" in res["reason"]
+    from app.twin.world_model import ACCEPTED_REAL_SOURCES
+    for src in ACCEPTED_REAL_SOURCES:
+        assert src in res["reason"]
 
 
 def test_world_model_readonly_endpoints():

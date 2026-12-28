@@ -251,7 +251,7 @@ def test_p0_f_cross_warehouse_shortages_in_stockout_and_replenishment():
 
 
 def test_p0_g_interval_origin_reported_and_json():
-    report = (ROOT / "docs" / "算法回测报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs" / "当前评测与证据基线.md").read_text(encoding="utf-8")
     for token in ("interval_mode=auto", "effective_interval_mode=", "interval_source=",
                   "interval_degraded=true", "sample_count=", "global_decision_usable=false",
                   "配置经验包络", "区间来源（P0-G）"):
@@ -275,7 +275,7 @@ def test_p0_h_i_j_hard_gates():
     from app.tools.registry import ToolRegistry
     from app.tools.simulation_tools import register_simulation_tools
 
-    report = (ROOT / "docs" / "算法回测报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs" / "当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "suggested_headcount = max(1, round" not in report
     assert "无 `max(1, ...)`" in report
     schema = register_simulation_tools(ToolRegistry(), None).get("plan_mapf").parameters["properties"]

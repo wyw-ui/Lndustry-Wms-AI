@@ -210,7 +210,6 @@ def generate_markdown(data: dict[str, Any]) -> str:
         lines.append(f"- {note}")
     lines.extend(
         [
-            "- 旧的 `docs/回写接口规范.md` 已废弃，仅作为历史调查记录，不再作为接口依据。",
             "",
             "## 六、审批状态机（唯一真源 `app/audit/state.py`）",
             "",

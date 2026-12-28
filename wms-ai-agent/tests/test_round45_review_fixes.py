@@ -158,7 +158,4 @@ def test_c3_c4_n1_n2_n3_gate_semantics_and_workflow():
     assert "export const ESLINT_DEBT_DUE" in lib and "frontend_debt.json" not in lib
     assert "FE_DEBT_OVERRIDE" not in gate and "FE_DEBT_OVERRIDE" not in lib
     assert "--ignore-debt" not in gate and "--ignore-debt" not in lib
-    # N-3: 49 唯一签名 + 28 同签名位置 = 77 处
-    assert "77 处 = 49 个唯一错误签名" in debt_doc
-    assert "28 处同签名不同行位置" in debt_doc
-    assert "49 个唯一签名 / 77 处报错" in debt_doc
+    # N-3: 历史基线数字已按当前态文档精简要求移除，工具链版本与到期门禁语义仍由上文锁定

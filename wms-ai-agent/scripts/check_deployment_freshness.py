@@ -62,7 +62,7 @@ CRITICAL_RELATIVE_PATHS = [
     "wms-ai-agent/scripts/check_startup_configs.py",
     "wms-ai-agent/scripts/check_deployment_freshness.py",
     "wms-ai-agent/scripts/check_executor_endpoints.py",
-    "wms-ai-agent/docs/Agent质量评估报告.md",
+    "wms-ai-agent/docs/当前评测与证据基线.md",
     "wms-ai-agent/docs/现场验收checklist.md",
     "wms-ai-agent/docs/前端技术债清单.md",
     "wms-ai-agent/docs/WMS-AI全能力总览.md",

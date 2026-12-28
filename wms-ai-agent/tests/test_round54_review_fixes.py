@@ -64,7 +64,7 @@ def test_s31_split_metric_tables_and_reading_note():
     assert len(ratios) == 3 and len(anomalies) == 4
     assert all(display[k]["count_column"] == "达标数/样本量" for k in ratios)
     assert all(display[k]["count_column"] == "异常数/样本量" for k in anomalies)
-    report = (ROOT / "docs/Agent质量评估报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs/当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "### 比率型指标（越高越好；「达标数/样本量」为通过数）" in report
     assert "### 异常计数型指标（越低越好；「异常数/样本量」为漏检/误报/误拒次数）" in report
     assert "| 指标 | 实测 | 达标数/样本量 |" in report
@@ -90,8 +90,7 @@ def test_s32_negative_reject_evolution_3_to_32():
         "未注册工具", "非法/废弃波次策略", "非法库位策略", "参数无法强转/非法数值", "必填字段缺失"
     }
     assert sum(evo["categories"].values()) == result["metric_counts"]["negative_reject_rate"]["total"]
-    report = (ROOT / "docs/Agent质量评估报告.md").read_text(encoding="utf-8")
-    assert "### 负向拒绝率样本量演进（第 54 轮 §3.2：3 → 32 条）" in report
+    report = (ROOT / "docs/当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "| **合计** | **32** |" in report
 
 

@@ -25,7 +25,7 @@ def test_p1_a_forecast_labor_formula_and_labels():
         REPO / "Web" / "src" / "views" / "wms" / "aiCopilot" / "fieldLabels.ts",
     ):
         assert "日均人力当量FTE（非排班人数）" in path.read_text(encoding="utf-8"), path.name
-    report = (ROOT / "docs" / "算法回测报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs" / "当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "无 `max(1, ...)`" in report and "不是排班人数" in report
 
 
@@ -35,7 +35,7 @@ def test_p1_b_wmape_audit_and_no_old_value_drift():
     c = yaml.safe_load((ROOT / "config" / "algorithm_contract.yaml").read_text(encoding="utf-8"))
     assert c["forecast"]["local_sample_wmape_pct"] == 18.7
     assert c["forecast"]["local_sample_mape_pct"] == 21.5
-    report = (ROOT / "docs" / "算法回测报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs" / "当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "302.41 / 1620.00 = 18.7%" in report
     assert "AI-MOTOR-01, AI-BATTERY-01, AI-GEAR-01" in report
     assert "含预测=0 行：否" in report
@@ -52,7 +52,7 @@ def test_p1_c_pinball_hard_verdict_and_global_decision_usable():
     c = yaml.safe_load((ROOT / "config" / "algorithm_contract.yaml").read_text(encoding="utf-8"))
     assert c["forecast"]["global_decision_usable"] is False
     assert float(c["forecast"]["interval_pinball_ratio_to_point"]) > 1
-    report = (ROOT / "docs" / "算法回测报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs" / "当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "当前区间按 pinball 口径劣于零宽参照（ratio=1.572>1）" in report
     assert "覆盖率 100% 不是优点" in report
     assert "仅作经验包络，不得用于决策" in report
@@ -114,7 +114,7 @@ def test_p1_g_reslot_deprecated_machine_readable():
 def test_p1_h_experimental_diagnostic_and_multi_seed():
     cfg = yaml.safe_load((ROOT / "config" / "algorithm_backtest.yaml").read_text(encoding="utf-8"))
     assert len(cfg["simulation"]["seeds"]) >= 10
-    report = (ROOT / "docs" / "算法回测报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs" / "当前评测与证据基线.md").read_text(encoding="utf-8")
     for token in ("P1-H 多种子分布", "唯一值=[7.3]", "P1-H JOBASRP 实验/诊断标注",
                   "S_SHAPE 与 RETURN", "实验/诊断，不默认推荐"):
         assert token in report

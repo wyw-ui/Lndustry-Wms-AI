@@ -162,8 +162,8 @@ def test_p13_large_batch_veto_risk_and_optional_cap():
 
 
 def test_p14_p15_reports_and_frontend_disclose_boundaries():
-    synthetic = (ROOT / "docs/合成数据压力测试报告.md").read_text(encoding="utf-8")
-    backtest = (ROOT / "docs/算法回测报告.md").read_text(encoding="utf-8")
+    synthetic = (ROOT / "docs/当前评测与证据基线.md").read_text(encoding="utf-8")
+    backtest = (ROOT / "docs/当前评测与证据基线.md").read_text(encoding="utf-8")
     for token in ("SAVINGS vs AUTO", "自动降级阈值", "total_walk_grid", "split_penalty",
                   "deadline_risk", "merge_penalty", "uncovered",
                   "合成数据只证明框架弹性，不是客户精度承诺", "站台队列", "AGV 台数不敏感"):

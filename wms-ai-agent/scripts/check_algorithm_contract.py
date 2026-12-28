@@ -216,7 +216,7 @@ def check() -> list[str]:
     ):
         if label_path.is_file() and "日均人力当量FTE（非排班人数）" not in label_path.read_text(encoding="utf-8"):
             errors.append(f"P1-A：{label_path.name} 未使用 FTE 标签")
-    backtest_report = ROOT / "docs" / "算法回测报告.md"
+    backtest_report = ROOT / "docs" / "当前评测与证据基线.md"
     breport = backtest_report.read_text(encoding="utf-8") if backtest_report.is_file() else ""
     if "max(1, round(日均人时/班次小时, 1))`" in breport:
         errors.append("P1-A：回测报告仍写 max(1, ...) 旧公式")
@@ -591,10 +591,18 @@ def check() -> list[str]:
             isinstance(t, ast.Name) and t.id == "is_real" for t in node.targets
         ):
             cmp_node = node.value
-            if isinstance(cmp_node, ast.Compare) and isinstance(cmp_node.comparators[0], ast.Set):
-                _adapter_real_sources = {
-                    ast.literal_eval(elt) for elt in cmp_node.comparators[0].elts
-                }
+            if (
+                isinstance(cmp_node, ast.Compare)
+                and cmp_node.ops
+                and cmp_node.comparators
+                and isinstance(cmp_node.comparators[0], ast.Set)
+            ):
+                try:
+                    _adapter_real_sources = {
+                        ast.literal_eval(elt) for elt in cmp_node.comparators[0].elts
+                    }
+                except (ValueError, SyntaxError, TypeError):
+                    errors.append("第64轮：OpcUaSignalAdapter.read_status 的 is_real 集合含非字面量元素")
     if _adapter_real_sources != set(ACCEPTED_REAL_SOURCES):
         errors.append(
             "第64轮：app/twin/adapters.py::OpcUaSignalAdapter.read_status 的 is_real 集合"

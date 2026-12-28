@@ -134,7 +134,7 @@ def test_p0_e_f_g_i_overview_wording_aligned_with_live_source():
 
 def test_p0_g_report_header_and_json_actual_fields():
     """P0-G：报告头与 JSON 实际输出区间来源，且当前 [0.8,20] 明确为配置经验包络。"""
-    report = (ROOT / "docs" / "算法回测报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs" / "当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "effective_interval_mode=" in report
     assert "interval_source=" in report
     assert "interval_degraded=true" in report
@@ -161,4 +161,4 @@ def test_frontend_coverage_boundary_machine_readable():
     exclusions = json.loads((web / "scripts" / "options_api_sfc_exclusions.json").read_text(encoding="utf-8"))
     assert len(exclusions["files"]) == 7
     checklist = (ROOT / "docs" / "前端技术债清单.md").read_text(encoding="utf-8")
-    assert ("第 60 轮" in checklist or "第 61 轮" in checklist) and boundary in checklist
+    assert boundary in checklist

@@ -219,5 +219,5 @@ def test_s35_warehouse_allowlist_batch_migration():
 def test_s36_interval_comparison_sample_size_labeled():
     src = (ROOT / "scripts/compare_interval_modes.py").read_text(encoding="utf-8")
     assert '"sample_size"' in src and '"not_generalizable": True' in src
-    report = (ROOT / "docs/算法回测报告.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs/当前评测与证据基线.md").read_text(encoding="utf-8")
     assert "仅 3 个可评估 SKU" in report and "不可外推" in report

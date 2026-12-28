@@ -3,7 +3,7 @@
 分层边界（config/world_model_contract.yaml 为真源）：
   World Model = 状态与对账层；Agent = 受控决策层；TAMP/车队调度 = WCS/RCS 执行层。
 核心原则：Physical World ≠ Digital Record —— 感知与 WMS 记录不一致时产出阻断性差异事件，
-而不是把感知直接写成库位事实；来源未显式声明为 real 时一律 fail-closed。
+而不是把感知直接写成库位事实；来源未显式声明为已认可真实来源（ACCEPTED_REAL_SOURCES）时一律 fail-closed。
 """
 from __future__ import annotations
 
@@ -83,7 +83,10 @@ def evaluate_physical_digital_divergence(
     return {
         "divergence_detected": False,
         "divergence_type": None,
-        "reason": "在显式声明 source=real 的观测范围内，物理观测与 WMS 记录未发现冲突；仍需现场逐条验收，不构成现场精度认证",
+        "reason": (
+            f"在显式声明已认可真实来源（{'/'.join(ACCEPTED_REAL_SOURCES)}）的观测范围内，"
+            "物理观测与 WMS 记录未发现冲突；仍需现场逐条验收，不构成现场精度认证"
+        ),
         "blocking": False,
         "suggestion_center_whitelisted": False,
         "auto_approve_allowed": False,

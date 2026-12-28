@@ -77,6 +77,14 @@ def test_freshness_covers_core_runtime_entry(tmp_path: Path):
     assert [x["path"] for x in stale["stale_files"]] == ["wms-ai-agent/app/main.py"]
 
 
+def test_freshness_manifest_has_no_deleted_source_files():
+    """文档清理后关键清单不得残留已删除源文件，避免虚假 source_missing。"""
+    from scripts.check_deployment_freshness import CRITICAL_RELATIVE_PATHS
+
+    missing = [rel for rel in CRITICAL_RELATIVE_PATHS if not (REPO / rel).is_file()]
+    assert missing == []
+
+
 def test_decision_guard_no_redundant_data_quality_fallback():
     """OCR-4：suggest_reslot 的 data_quality 二次回退与首次读取等价，已删除。"""
     text = (WEB / "src" / "utils" / "decisionGuard.ts").read_text(encoding="utf-8")

@@ -465,51 +465,51 @@
   },
   "app/main.py": {
     "build_context_window": {
-      "start": 449,
-      "end": 471,
+      "start": 450,
+      "end": 472,
       "shown": [
-        449,
-        468
+        450,
+        469
       ],
       "truncated": true,
       "text": "def build_context_window(\n    history: list[dict[str, Any]],\n    token_budget: int = CHAT_CONTEXT_TOKEN_BUDGET,\n    recent_turns: int = CHAT_CONTEXT_RECENT_TURNS,\n) -> tuple[list[dict[str, Any]], str, bool]:\n    \"\"\"按 token 预算从最近一轮向前裁剪，返回 (选中轮次, 早期摘要, 是否裁剪)。\"\"\"\n    selected: list[dict[str, Any]] = []\n    used = 0\n    for turn in list(history[-recent_turns:])[::-1]:\n        q = str(turn.get(\"q\") or \"\")[:300]\n        a = str(turn.get(\"a\") or \"\")[:300]\n        cost = estimate_tokens(f\"用户：{q}\\n助手：{a}\")\n        if selected and used + cost > token_budget:\n            break\n        selected.append({\"q\": q, \"a\": a})\n        used += cost\n        if used >= token_budget:\n            break\n    selected.reverse()\n    truncated = len(selected) < min(len(history), recent_turns)"
     },
     "_blocking_suggestion_items": {
-      "start": 760,
-      "end": 777,
+      "start": 761,
+      "end": 778,
       "shown": [
-        760,
-        777
+        761,
+        778
       ],
       "truncated": false,
       "text": "def _blocking_suggestion_items(content: dict[str, Any]) -> list[int]:\n    \"\"\"P0-3：返回建议内容中因立库物理约束超限/未标定而阻断进入建议中心的波次号。\"\"\"\n    if not isinstance(content, dict):\n        return []\n    rows = content.get(\"data\")\n    if not isinstance(rows, list):\n        return []\n    blocked: list[int] = []\n    for row in rows:\n        if not isinstance(row, dict):\n            continue\n        diagnostics = row.get(\"physical_diagnostics\")\n        if isinstance(diagnostics, dict) and (\n            diagnostics.get(\"blocking\") is True\n            or diagnostics.get(\"suggestion_center_whitelisted\") is False\n        ):\n            blocked.append(int(row.get(\"wave_index\") or len(blocked) + 1))\n    return blocked"
     },
     "_sse_error_frame": {
-      "start": 1038,
-      "end": 1057,
+      "start": 1039,
+      "end": 1058,
       "shown": [
-        1038,
-        1057
+        1039,
+        1058
       ],
       "truncated": false,
       "text": "def _sse_error_frame(exc: Exception) -> dict[str, Any]:\n    \"\"\"P3-5 SSE 标准错误帧：{code, message, recoverable}，前端按帧处理而非断流。\"\"\"\n    name = type(exc).__name__\n    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or \"timeout\" in name.lower():\n        code, recoverable = \"AGENT_TIMEOUT\", True\n    elif isinstance(exc, (ValueError, KeyError, TypeError)):\n        code, recoverable = \"AGENT_BAD_REQUEST\", False\n    elif isinstance(exc, PermissionError):\n        code, recoverable = \"AGENT_FORBIDDEN\", False\n    else:\n        code, recoverable = \"AGENT_INTERNAL_ERROR\", True\n    message = f\"Agent 执行失败 [{name}]: {exc or '无错误详情'}\"\n    return {\n        \"stage\": \"error\",\n        \"code\": code,\n        \"message\": message,\n        \"recoverable\": recoverable,\n        # 兼容旧前端读取 text 字段\n        \"text\": message,\n    }"
     },
     "_stale_info": {
-      "start": 1469,
-      "end": 1483,
+      "start": 1470,
+      "end": 1484,
       "shown": [
-        1469,
-        1483
+        1470,
+        1484
       ],
       "truncated": false,
       "text": "def _stale_info(row: Mapping[str, Any] | None) -> dict[str, Any] | None:\n    \"\"\"P3-10：从 reject_reason 识别过期建议，给出标红/禁止确认/重新生成口径。\"\"\"\n    if not isinstance(row, Mapping):\n        return None\n    reason = str(row.get(\"reject_reason\") or \"\")\n    if not reason.startswith(STALE_PREFIX):\n        return None\n    return {\n        \"expired\": True,\n        \"display\": \"mark_red\",\n        \"hide_from_confirm\": True,\n        \"recalculation_required\": True,\n        \"reason\": reason,\n        \"user_guidance\": \"业务对象状态已变化，建议已失效并标红；请重新提问生成最新建议，勿直接执行旧建议。\",\n    }"
     },
     "_ocr_manual_entry_payload": {
-      "start": 2206,
-      "end": 2225,
+      "start": 2226,
+      "end": 2245,
       "shown": [
-        2206,
-        2225
+        2226,
+        2245
       ],
       "truncated": false,
       "text": "def _ocr_manual_entry_payload(error: str) -> dict[str, Any]:\n    \"\"\"P3-13：OCR 失败的人工降级入口，明确要求人工录入文本再核对，绝不自动写库。\"\"\"\n    return {\n        \"ok\": False,\n        \"degraded\": True,\n        \"manual_entry_required\": True,\n        \"code\": \"OCR_MANUAL_ENTRY_REQUIRED\",\n        \"message\": \"OCR 识别失败或未完成，已转人工录入单据文本再核对；本次不写业务库。\",\n        \"error\": error,\n        \"manual_entry_template\": {\n            \"receipt\": {\"text\": \"\"},\n            \"shipment\": {\"text\": \"\"},\n            \"invoice\": {\"text\": \"\"},\n        },\n        \"next_step\": (\n            \"人工按收货单/发货单/发票原文填写 receipt/shipment/invoice 的 text 字段后\"\n            \"重新调用 /ocr/reconcile；若存在 blocking 差异可设 create_suggestion=true 登记审计建议\"\n        ),\n        \"business_write\": False,\n    }"
