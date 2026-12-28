@@ -1,6 +1,6 @@
 # WMS AI 全能力总览
 
-> **当前态（2026-12-28 第 65 轮）**：契约 1.1.4；全量 `pytest 696 passed, 1 warning`（第 64–65 轮改动已提交至本地 HEAD，commit 后复验；上一提交 `208467b` 为 688 passed，未重打包故 M-2 BLOCKED）；`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为世界模型只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），其契约真源为 `config/world_model_contract.yaml`（`contract_version=1.0.0`）+ `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
+> **当前态（2026-12-28 第 65 轮）**：契约 1.1.4；全量 `pytest 696 passed, 1 warning`（代码基线提交 `6e5c73bfe181e4172965dad5a14e8126da07dd2c`（当前 HEAD 以 `git rev-parse HEAD` 为准），已推送至 `mygithub/master`，仓库可见性 `public`；commit 后复验一致，上一提交 `208467b` 为 688 passed，未重打包故 M-2 BLOCKED）；`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为世界模型只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），其契约真源为 `config/world_model_contract.yaml`（`contract_version=1.0.0`）+ `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
 > **对外口径**：代码侧工程收口完成，**发布未就绪**——`GET /release-gate` 默认 `release_allowed=false`，G-1~G-5 未签；机器阻断以 `/release-gate` 实时计算为准（单账号下 M-1=`NOT_APPLICABLE_SINGLE_ACCOUNT`，切换多账号即恒 BLOCKED；M-2 由 `check_deployment_freshness.py` 动态比对）。消除前不得称「工程可交付」，决策质量待客户真实数据验收。
 > **阅读约定**：每项能力标注数据来源（真实 / 软件仿真 / 样例验证 / 未连接），不冒充真实；边界与口径就地写在对应能力处，第 9 章只做主题归纳与机器校验锚点。源码片段由 `scripts/docgen/extract_code.py` 实时抽取（默认节选前 20 行，完整实现见源码与《核心算法完整源码.md》），CI 逐段校验防漂移；口径真源见 `config/algorithm_contract.yaml`、`config/api-contract.json`、`config/write_tool_contract.yaml`、`app/audit/state.py`、`config/release_gate.json`。
 
@@ -273,7 +273,7 @@ flowchart LR
 | 世界模型（只读辅助） | `GET /twin/world-model`、`POST /twin/world-model/reconcile` | `app/twin/world_model.py`、`app/main.py`；**非业务 API 契约**（不纳入 `config/api-contract.json`，真源为 `config/world_model_contract.yaml` + `check_algorithm_contract.py`，见 6.10） |
 | OCR / ROI | `/ocr/status`、`/ocr/reconcile`、`/analytics/roi*` | `app/ocr/`、`app/analytics/` |
 
-AI 服务共 50 个 AI 端点、WMS 后端 280 个端点（见《接口总览.md》，由契约真源生成）。
+AI 服务共 50 个 AI 端点、WMS 后端 280 个端点（见《接口总览.md》，由契约真源生成）。**口径澄清**：50 为 `config/api-contract.json` 内业务 API 契约端点数；上表世界模型 `GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 2 个只读辅助端点不纳入该契约、**不计入 50**，其真源为 `config/world_model_contract.yaml`（见 6.10）。
 
 ### 4.3 仿真与核查工具（3 个既有仿真 + 4 个新增只读核查，共 7 项）
 
