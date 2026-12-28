@@ -1,0 +1,44 @@
+# 仓库世界模型契约（第 64 轮）：物理-数字对账与分层边界的可机器校验真源
+# 由 scripts/check_algorithm_contract.py 校验与 app/twin/world_model.py 常量一致；
+# 所有能力状态按当前代码实际写入，不把仿真/样例/未连接冒充现场真实。
+contract_version: 1.0.0
+
+layer_boundary:
+  world_model: "状态与对账层：融合显式声明来源的 WMS 快照与设备/感知信号，回答物理世界与数字记录是否一致"
+  agent: "受控决策层：27 只读工具 + audit_only 执行器 + 前端决策护栏，仅产出建议与审计留痕"
+  execution: "WCS / RCS / TAMP 执行层：车队调度与 SLAM 导航由现场系统负责，本项目不自建 SLAM、不直接下发调度"
+  self_built_slam: false
+  direct_fleet_dispatch: false
+
+physical_digital_divergence:
+  principle: "Physical World ≠ Digital Record：感知到差异时，首要产出是阻断性差异事件，不是新增一条库位记录"
+  divergence_types: ["physical_location_conflict", "physical_pallet_conflict", "source_not_explicitly_declared"]
+  blocking: true
+  suggestion_center_whitelisted: false
+  auto_approve_allowed: false
+  fail_closed: true
+  write_to_wms_business_tables: false
+  accepted_real_sources: ["real", "real_http", "opc_ua_real", "real_opc_ua"]
+  non_real_sources: ["unknown", "simulation", "sample", "unconnected"]
+  source_truth: "app/twin/adapters.py::OpcUaSignalAdapter.read_status（未显式声明 source/data_source 返回 unknown，绝不默认 real）"
+
+prediction_feedback_loop:
+  simulation_engine: "simpy"
+  calibration_limits_truth: "app/simulation/engine.py::CALIBRATION_LIMITS"
+  calibrated: false
+  dock_capacity_truth: "app/simulation/engine.py::run_simulation(dock_capacity)"
+  simulation_purpose_truth: "app/main.py::/simulation/scenarios（内部仿真测试台：对真实快照做离散事件推演，结果不写入 WMS）"
+  history_truth: "app/simulation/history.py::SimulationHistory（进程内存储，重启清空）"
+  real_execution_feedback: not_connected
+  auto_pipeline_built: false
+  write_back_to_wms: false
+  real_data_requirement: ">=8 周真实标签回测与现场执行结果回填后方可校准与验证预测"
+
+memory_and_prediction:
+  historical_state_store: not_built
+  temporal_pattern_mining: not_built
+  current_decision_quality: "待真实数据验收，不得称已通过现场交付验收"
+
+doc_anchors:
+  - "Physical World ≠ Digital Record"
+  - "World Model 是状态与对账层，Agent 是受控决策层，TAMP / 车队调度由 WCS / RCS 执行"

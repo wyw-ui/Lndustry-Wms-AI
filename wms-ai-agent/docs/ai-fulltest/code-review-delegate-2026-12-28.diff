@@ -1,0 +1,131 @@
+diff --git a/wms-ai-agent/app/main.py b/wms-ai-agent/app/main.py
+index bc5c01f..38f9e6f 100644
+--- a/wms-ai-agent/app/main.py
++++ b/wms-ai-agent/app/main.py
+@@ -44,6 +44,7 @@ from .simulation.jobasrp import solve_jobasrp
+ from .twin.adapters import (
+     SampleVisionAdapter, OpcUaSignalAdapter, SimulatedAgvAdapter, build_agv_dispatch,
+ )
++from .twin.world_model import evaluate_physical_digital_divergence, world_model_status
+ from .simulation.engine import (
+     ROUTING_STRATEGIES,
+     PRODUCTION_WAVE_STRATEGIES,
+@@ -2183,6 +2184,25 @@ async def twin_vision(payload: TwinVisionInput) -> dict[str, Any]:
+     )
+ 
+ 
++@app.get("/twin/world-model")
++async def twin_world_model_status() -> dict[str, Any]:
++    """仓库世界模型分层边界与能力现状声明；纯只读，不接真实硬件、不写 WMS。"""
++    return world_model_status()
++
++
++class TwinWorldModelReconcileRequest(BaseModel):
++    observation: dict[str, Any] = Field(
++        ..., description="物理观测：source 必须显式声明为已认可真实来源（real/real_http/opc_ua_real/real_opc_ua）"
++    )
++    wms_record: dict[str, Any] = Field(..., description="WMS 记录：location_code / pallet_id")
++
++
++@app.post("/twin/world-model/reconcile")
++async def twin_world_model_reconcile(payload: TwinWorldModelReconcileRequest) -> dict[str, Any]:
++    """Physical World ≠ Digital Record 对账：只产出阻断性差异事件，不写库、不进建议中心。"""
++    return evaluate_physical_digital_divergence(payload.observation, payload.wms_record)
++
++
+ # ============================================================================
+ # 单据 OCR 核对（三单交叉校验 + 差异拦截审批，不自动写 WMS 业务表）
+ # ============================================================================
+diff --git a/wms-ai-agent/scripts/check_algorithm_contract.py b/wms-ai-agent/scripts/check_algorithm_contract.py
+index e05b8e0..9855aa0 100644
+--- a/wms-ai-agent/scripts/check_algorithm_contract.py
++++ b/wms-ai-agent/scripts/check_algorithm_contract.py
+@@ -549,6 +549,68 @@ def check() -> list[str]:
+             errors.append(
+                 f"第62轮：{doc_name} 出现 {len(round_headings)} 条旧轮次流水标题（禁止回潮）"
+             )
++
++    # 第 64 轮：世界模型契约与源码常量双向锁定（分层边界、fail-closed 差异策略、反馈闭环现状）
++    wm = yaml.safe_load((ROOT / "config" / "world_model_contract.yaml").read_text(encoding="utf-8"))
++    from app.twin.world_model import (  # noqa: E402
++        ACCEPTED_REAL_SOURCES, DIVERGENCE_TYPES, LAYER_BOUNDARY, NON_REAL_SOURCES,
++        world_model_status,
++    )
++
++    for key, val in LAYER_BOUNDARY.items():
++        if (wm.get("layer_boundary") or {}).get(key) != val:
++            errors.append(f"第64轮：world_model_contract.yaml::layer_boundary.{key} 与源码不一致")
++    wm_div = wm.get("physical_digital_divergence") or {}
++    expected_div = {
++        "blocking": True,
++        "suggestion_center_whitelisted": False,
++        "auto_approve_allowed": False,
++        "fail_closed": True,
++        "write_to_wms_business_tables": False,
++        "divergence_types": list(DIVERGENCE_TYPES),
++        "accepted_real_sources": list(ACCEPTED_REAL_SOURCES),
++        "non_real_sources": list(NON_REAL_SOURCES),
++        "source_truth": world_model_status()["divergence_policy"]["source_truth"],
++    }
++    for key, val in expected_div.items():
++        if wm_div.get(key) != val:
++            errors.append(f"第64轮：world_model_contract.yaml::physical_digital_divergence.{key} 与源码不一致")
++    overlap = set(ACCEPTED_REAL_SOURCES) & set(NON_REAL_SOURCES)
++    if overlap:
++        errors.append(f"第64轮：真实来源与非真实来源集合存在交集：{sorted(overlap)}")
++    import ast  # noqa: E402
++    _adapter_tree = ast.parse((ROOT / "app" / "twin" / "adapters.py").read_text(encoding="utf-8"))
++    _adapter_real_sources: set[str] = set()
++    for node in ast.walk(_adapter_tree):
++        if isinstance(node, ast.Assign) and any(
++            isinstance(t, ast.Name) and t.id == "is_real" for t in node.targets
++        ):
++            cmp_node = node.value
++            if isinstance(cmp_node, ast.Compare) and isinstance(cmp_node.comparators[0], ast.Set):
++                _adapter_real_sources = {
++                    ast.literal_eval(elt) for elt in cmp_node.comparators[0].elts
++                }
++    if _adapter_real_sources != set(ACCEPTED_REAL_SOURCES):
++        errors.append(
++            "第64轮：app/twin/adapters.py::OpcUaSignalAdapter.read_status 的 is_real 集合"
++            f"({sorted(_adapter_real_sources)}) 与 ACCEPTED_REAL_SOURCES"
++            f"({sorted(ACCEPTED_REAL_SOURCES)}) 不一致"
++        )
++    wm_pred = wm.get("prediction_feedback_loop") or {}
++    src_pred = world_model_status()["prediction_feedback_loop"]
++    for key in (
++        "simulation_engine", "calibration_limits_truth", "dock_capacity_truth",
++        "simulation_purpose_truth", "history_truth",
++        "real_execution_feedback", "auto_pipeline_built", "write_back_to_wms",
++        "real_data_requirement",
++    ):
++        if wm_pred.get(key) != src_pred.get(key):
++            errors.append(f"第64轮：world_model_contract.yaml::prediction_feedback_loop.{key} 与源码状态不一致")
++    if wm_pred.get("calibrated") is not False or src_pred.get("calibrated") is not False:
++        errors.append("第64轮：预测反馈闭环禁止声明 calibrated=true（未现场标定）")
++    for token in wm.get("doc_anchors") or []:
++        if token not in overview and token not in review:
++            errors.append(f"第64轮：world_model_contract.yaml 口径锚点未落入核心文档：{token}")
+     return errors
+ 
+ 
+diff --git a/wms-ai-agent/scripts/check_deployment_freshness.py b/wms-ai-agent/scripts/check_deployment_freshness.py
+index 59a6b02..fd11e4a 100644
+--- a/wms-ai-agent/scripts/check_deployment_freshness.py
++++ b/wms-ai-agent/scripts/check_deployment_freshness.py
+@@ -39,6 +39,7 @@ CRITICAL_RELATIVE_PATHS = [
+     "wms-ai-agent/app/simulation/engine.py",
+     "wms-ai-agent/app/simulation/mapf.py",
+     "wms-ai-agent/app/twin/adapters.py",
++    "wms-ai-agent/app/twin/world_model.py",
+     "wms-ai-agent/app/forecast/ml_forecast.py",
+     "wms-ai-agent/app/analytics/closure_feedback.py",
+     "wms-ai-agent/app/analytics/objective.py",
+@@ -48,6 +49,7 @@ CRITICAL_RELATIVE_PATHS = [
+     "wms-ai-agent/app/release_gate.py",
+     "wms-ai-agent/config/auth_scope.yaml",
+     "wms-ai-agent/config/execution.yaml",
++    "wms-ai-agent/config/world_model_contract.yaml",
+     "wms-ai-agent/config/closure_feedback_schema.yaml",
+     "wms-ai-agent/config/closure_feedback_contract_lock.json",
+     "wms-ai-agent/config/agent_quality_eval.yaml",

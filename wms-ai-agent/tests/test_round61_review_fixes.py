@@ -66,8 +66,12 @@ def test_p0_2_idempotency_inventory_and_current_config_explicit():
     assert exec_cfg["mode"] == "audit_only"
     assert idem["enabled"] is True
     assert idem["apply_contract_refs"] == ["wmsAiExecution.create"]
-    assert idem["execution_requires_backend_idempotency"] is False
+    assert exec_cfg["api"]["execution_requires_backend_idempotency"] is False
+    assert "execution_requires_backend_idempotency" not in idem  # 禁止错层写入 api.idempotency
     assert exec_cfg["api"]["execution_requires_postcheck"] is True
+    # 锁定执行器读取路径与本配置同层，避免开启 true 后门禁不生效
+    executor_src = (ROOT / "app" / "audit" / "executor.py").read_text(encoding="utf-8")
+    assert 'self.config.raw.get("api") or {}).get("execution_requires_backend_idempotency")' in executor_src
 
     api_contract = json.loads((ROOT / "config" / "api-contract.json").read_text(encoding="utf-8"))
     scope = api_contract["executionIdempotency"]["scope"]
@@ -188,7 +192,7 @@ def test_p0_2_external_risk_sentence_and_doc_bloat_gate():
         assert not [ln for ln in lines if re.match(r"^#{1,4}\s*第\s*\d+\s*轮", ln)], name
 
     assert P0_2_EXTERNAL_RISK_SENTENCE == (
-        "execution_requires_backend_idempotency=false 期间，addWave/issue/createTask "
+        "`api.execution_requires_backend_idempotency=false` 期间，addWave/issue/createTask "
         "多实例重复下发风险由客户知情签字接受，或开启 true 后由后端唯一键兜底。"
     )
     for name in ("WMS-AI全能力总览.md", "审查意见逐条核对结论.md"):

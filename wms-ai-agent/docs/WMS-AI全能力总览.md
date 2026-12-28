@@ -1,6 +1,6 @@
 # WMS AI 全能力总览
 
-> **当前态（2026-12-26 精简版）**：契约 1.1.4；全量 `pytest 688 passed, 1 warning`。
+> **当前态（2026-12-28 第 65 轮）**：契约 1.1.4；全量 `pytest 696 passed, 1 warning`（第 64–65 轮改动已提交至本地 HEAD，commit 后复验；上一提交 `208467b` 为 688 passed，未重打包故 M-2 BLOCKED）；`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为世界模型只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），其契约真源为 `config/world_model_contract.yaml`（`contract_version=1.0.0`）+ `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
 > **对外口径**：代码侧工程收口完成，**发布未就绪**——`GET /release-gate` 默认 `release_allowed=false`，G-1~G-5 未签；机器阻断以 `/release-gate` 实时计算为准（单账号下 M-1=`NOT_APPLICABLE_SINGLE_ACCOUNT`，切换多账号即恒 BLOCKED；M-2 由 `check_deployment_freshness.py` 动态比对）。消除前不得称「工程可交付」，决策质量待客户真实数据验收。
 > **阅读约定**：每项能力标注数据来源（真实 / 软件仿真 / 样例验证 / 未连接），不冒充真实；边界与口径就地写在对应能力处，第 9 章只做主题归纳与机器校验锚点。源码片段由 `scripts/docgen/extract_code.py` 实时抽取（默认节选前 20 行，完整实现见源码与《核心算法完整源码.md》），CI 逐段校验防漂移；口径真源见 `config/algorithm_contract.yaml`、`config/api-contract.json`、`config/write_tool_contract.yaml`、`app/audit/state.py`、`config/release_gate.json`。
 
@@ -59,7 +59,7 @@
 | 业务算法 | 12 个 | 第 5.1–5.3 章 |
 | 仿真算法 | 3 个 | 第 5.4 章 |
 | AI 端点 / WMS 端点 | 50 / 280 | 契约真源 |
-| 全量测试 | 688 passed（当前批次） | 实测；历史批次 388 |
+| 全量测试 | 696 passed（当前 HEAD） | 实测；上一提交 `208467b` 为 688 passed，第 64–65 轮新增已提交至本地 HEAD；历史批次 388 |
 | 测试覆盖度量化 | `scripts/test_coverage_report.py --write` | 《测试覆盖度量化报告.md》（分类/四层/混沌用例数） |
 | 算法实测 / 全菜单问答 | 14/14 PASS / 29/29 PASS | 历史批次实测 |
 | 模型 | qwen2.5:14b（Ollama/vLLM） | 部署配置 |
@@ -188,7 +188,7 @@ flowchart LR
 | asyncua | OPC UA 只读通道（复用后台） |
 | PyYAML | 18 份配置热加载（算法参数/意图/表单/字段/审计/契约等） |
 | httpx | 调用 WMS 后端 API（后台融合推荐、ApiExecutor） |
-| pytest | 全量测试（688 passed，当前批次） |
+| pytest | 全量测试（696 passed，当前批次） |
 | ruff | lint（CI 语法门槛必过，完整规则报告不阻断） |
 
 ### 3.3 健壮性与回归用环境变量
@@ -270,6 +270,7 @@ flowchart LR
 | 建议审批 | `GET/POST /suggestions`、`GET /suggestions/{id}`、`/{id}/approve|reject|rollback|cancel|retry`、`/execution-traces` | `app/main.py`、`app/audit/` |
 | 巡检 | `POST /suggestions/sweep` | `app/audit/staleness.py` |
 | 仿真孪生 | `/simulation/*`、`/twin/mapf`、`/twin/jobasrp`、`/twin/agv`、`/twin/agv/config`、`/twin/device-signals`、`/twin/vision` | `app/simulation/`、`app/twin/adapters.py`、`app/main.py` |
+| 世界模型（只读辅助） | `GET /twin/world-model`、`POST /twin/world-model/reconcile` | `app/twin/world_model.py`、`app/main.py`；**非业务 API 契约**（不纳入 `config/api-contract.json`，真源为 `config/world_model_contract.yaml` + `check_algorithm_contract.py`，见 6.10） |
 | OCR / ROI | `/ocr/status`、`/ocr/reconcile`、`/analytics/roi*` | `app/ocr/`、`app/analytics/` |
 
 AI 服务共 50 个 AI 端点、WMS 后端 280 个端点（见《接口总览.md》，由契约真源生成）。
@@ -1238,7 +1239,7 @@ class ApiExecutor(BaseExecutor):
 
 > **P0-C 写去重覆盖范围与真实边界（第 39 轮闭环）**：`ApiExecutor` 的 `suggestion_id + endpoint + 参数哈希` 去重不再只是内存字典——写前查、写后记同步落审计库 `ai_executor_dedup(suggestion_id, digest, status, created_at, updated_at)`，因此**单实例同进程重试、单实例重启后重试、多实例并发审批**三类场景均有留痕保护；内存层另加 `MAX_LOCAL_DEDUP_ENTRIES=5000` 与 `LOCAL_DEDUP_TTL_SECONDS=7天` 防泄漏。api 模式查库/写库异常一律 `IdempotencyUnavailable` fail-closed。`failed_business` 仅在 HTTP 响应成功解析且 `body_code != "200"`（后端明确业务拒绝、未写库）时登记，允许修正后重试；网络超时/5xx 保持 `uncertain`，禁止重试。若现场要求后端唯一键兜底，可设 `api.execution_requires_backend_idempotency=true`：未登记 `Idempotency-Key` 的端点（addWave/issue/createTask）直接 fail-closed 拒绝写库，直到 WMS 后端补齐唯一键。
 
-**P0-2 端点幂等清单与当前配置（第 61 轮明示，仅部分闭环）**：机器真源 `config/execution.yaml`、`config/api-contract.json::executionIdempotency`、`config/write_tool_contract.yaml`、`config/release_gate.json::G-2`。当前 `mode=audit_only`（默认不写业务库）；`api.idempotency.enabled=true`、`apply_contract_refs=["wmsAiExecution.create"]`、`execution_requires_backend_idempotency=false`（未启用后端唯一键强门禁）、`execution_requires_postcheck=true`。
+**P0-2 端点幂等清单与当前配置（第 61 轮明示，仅部分闭环）**：机器真源 `config/execution.yaml`、`config/api-contract.json::executionIdempotency`、`config/write_tool_contract.yaml`、`config/release_gate.json::G-2`。当前 `mode=audit_only`（默认不写业务库）；`api.idempotency.enabled=true`、`apply_contract_refs=["wmsAiExecution.create"]`、`api.execution_requires_backend_idempotency=false`（位于 `api` 层，与 `app/audit/executor.py:981` 读取路径一致；未启用后端唯一键强门禁）、`execution_requires_postcheck=true`。
 
 | 端点 | 幂等机制 | 当前状态 |
 |---|---|---|
@@ -1249,7 +1250,7 @@ class ApiExecutor(BaseExecutor):
 
 `release_gate` 以 **G-2 BLOCKED** 阻断发布，即「未补唯一键则不得上线」；若客户书面签字接受保持 `false` 的多实例重复下发风险，G-2 签收后方可放行，P0-2 仍仅标「部分闭环」。现场联调证据（双实例并发/重启重放报告）**尚未取得**。
 
-> **对外固定风险口径（第 62 轮）**：execution_requires_backend_idempotency=false 期间，addWave/issue/createTask 多实例重复下发风险由客户知情签字接受，或开启 true 后由后端唯一键兜底。不得仅凭 `api.idempotency.enabled=true` 宣称全部写端点已跨实例幂等。
+> **对外固定风险口径（第 62 轮）**：`api.execution_requires_backend_idempotency=false` 期间，addWave/issue/createTask 多实例重复下发风险由客户知情签字接受，或开启 true 后由后端唯一键兜底。不得仅凭 `api.idempotency.enabled=true` 宣称全部写端点已跨实例幂等。
 > **C-4 现场部署顺序警示**：门禁开启后若后端尚未给 `addWave`/`issue`/`createTask` 加唯一键，会出现「审批已通过但执行被门禁拒绝」——这是设计而非 bug。必须先确认后端唯一键就绪再开启；否则显式保持 `false` 并由客户签字接受多实例重复下发风险。6 个新增端点契约/ACL 逐条断言见 `tests/test_security_auth.py::test_new_endpoints_acl_classification_verified` 与《接口总览.md》第 70–75 行。
 > **P1-6 claim 原子性**：`AuditStore.claim_execution()` 调用 `_transition_status("claim")`，在 `autocommit=False` 事务内先 `SELECT ... FOR UPDATE` 拿行锁，再按 `previous` 条件 `UPDATE ... WHERE id=%s AND status=%s` 并校验 `cursor.rowcount==1`，否则 `AuditConflict`；`tests/test_round39_review_fixes.py::test_p1_d_claim_concurrent_only_one_succeeds` 验证两线程并发仅一个成功。
 > **P3-12 重试退避完整序列**：`config/execution.yaml` `max_retries=3`，公式 `min(30 × 2^retry_count, 600)`，即第 1/2/3 次重试分别等待 **30s / 60s / 120s**（上限 600s），超限或退避期内抛 `RetryExhausted` → 409 `RETRY_EXHAUSTED` 转人工，计数 `retry_exhausted`。
@@ -1517,6 +1518,16 @@ def collect_warnings(executed: list[dict[str, Any]], max_depth: int = 10) -> lis
 
 跨工具告警经此汇总，由 `orchestrator._answer_result` 附到顶层 `warnings`，`/chat` 与 `/chat/stream` 透传，前端 AI Copilot 以"数据提示"集中展示。
 
+### 6.10 世界模型分层与物理-数字对账（第 64 轮）
+
+**契约真源**：`config/world_model_contract.yaml`（`contract_version: 1.0.0`，第 64 轮首版，变更需 bump 版本号并同步源码）；实现 `app/twin/world_model.py`；机器校验 `scripts/check_algorithm_contract.py` 第 64 轮专属校验，输出 `[world-model-contract] PASS`（与 `[algorithm-contract] PASS` 的 40 个 python 块逐字校验相互独立）。与 2.3「数字孪生数据分层」的关系：2.3 定义真实/仿真/样例/未连接四类数据来源，6.10 只让**显式声明为已认可真实来源**的观测参与物理-数字对账，绝不默认 `real`。
+
+- **分层边界**：`world_model` 是状态与对账层，融合显式声明来源的 WMS 快照与设备/感知信号，回答「物理世界与数字记录是否一致」；`agent` 是受控决策层（27 只读工具 + `audit_only` 执行器 + 前端决策护栏）；`execution` 由现场 WCS / RCS / TAMP 负责。**`self_built_slam=false`、`direct_fleet_dispatch=false`**，不自建 SLAM、不抢车队调度。
+- **差异策略**：`Physical World ≠ Digital Record`。感知到差异时首要产出阻断性差异事件（`physical_location_conflict`、`physical_pallet_conflict`、`source_not_explicitly_declared`），不是新增库位记录；固定 `blocking=true`、`suggestion_center_whitelisted=false`、`auto_approve_allowed=false`、`fail_closed=true`、`write_to_wms_business_tables=false`，且 `_blocking_event` 的 `**details` 置于固定字段之前，阻断语义不可被覆盖。
+- **来源真源**：`accepted_real_sources=["real","real_http","opc_ua_real","real_opc_ua"]` 由 `check_algorithm_contract.py` 从 `app/twin/adapters.py::OpcUaSignalAdapter.read_status` 的 `is_real` 集合 AST 双向比对锁定，且与 `non_real_sources` 互斥；未显式声明或冲突一律 fail-closed。
+- **只读端点**：`GET /twin/world-model`、`POST /twin/world-model/reconcile`，纯只读、不写 WMS 业务库、不进建议中心、不可自动审批；属只读状态/对账辅助接口，**不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump）**，契约真源为 `config/world_model_contract.yaml` + `check_algorithm_contract.py`。
+- **预测反馈闭环现状**：`calibrated=false`、`real_execution_feedback=not_connected`、`auto_pipeline_built=false`、`write_back_to_wms=false`；需 `>=8 周真实标签回测与现场执行结果回填后方可校准与验证预测`。历史状态存储与时序模式挖掘 `not_built`，不得称决策质量已通过现场交付验收。
+
 ---
 
 ## 7. 前端与数字孪生接入
@@ -1602,7 +1613,7 @@ AI 服务 50 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contrac
 - 算法业务前提（预测区间、权重、阈值、路径距离、仿真/MAPF/JOBASRP 口径等）逐条列在《算法假设与业务确认清单.md》，必须由客户/业务专家确认后才能作为决策依据。
 
 ### 9.5 验证结果（当前态）
-- 全量 pytest `688 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
+- 全量 pytest `696 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
 - 算法回测（可复跑 `scripts/algorithm_backtest.py`，详见《算法回测报告.md》）：本地样例留出期 `forecast_demand` WMAPE 18.7%（302.41/1620.00）、MAPE 21.5%，仅 3 SKU / 11 标签 < 30、`insufficient_power`、全局 `decision_usable=false`；区间 `[0.8, 20]` 宽度 3.07×点预测、覆盖率 100% 但 pinball 1.572>1（劣于零宽参照），**仅作经验包络，不得用于决策**。
 - LLM 评测与测试覆盖度见《llm评测报告.md》《测试覆盖度量化报告.md》；现场验收前须用客户 50–100 条真实问法重跑 `--live`，合成与历史批次数字均不构成现场精度承诺。
 
@@ -1633,6 +1644,7 @@ AI 服务 50 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contrac
 - 标定上限/站台排队/MAPF：`app/simulation/engine.py::CALIBRATION_LIMITS`（`meters_per_grid=10`、`walk_speed_m_per_min=180`、`pick_minutes_per_stop=15` 唯一真源）、`app/simulation/mapf.py`、`app/tools/simulation_tools.py`
 - SAVINGS 恢复：`config/savings_demotion_review.yaml` + `scripts/review_savings_demotion.py`
 - 源码片段实时化与 UTF-8 归档：`scripts/docgen/` + `release/WMS-AI-AllInOne/scripts/make_zip.py`
+- 世界模型：`config/world_model_contract.yaml`（`contract_version=1.0.0`）+ `app/twin/world_model.py` + `scripts/check_algorithm_contract.py`（`[world-model-contract] PASS`，含 `OpcUaSignalAdapter.read_status::is_real` AST 双向校验）
 - 前端覆盖边界：`options_api_7_excluded_from_tsc;ts7_not_rerun;human_signoff_pending;lint_and_tsc_only`（机器可读，不得宣称全量类型安全）
 
 ---

@@ -20,13 +20,14 @@ api:
     enabled: true
     header: "Idempotency-Key"
     apply_contract_refs: ["wmsAiExecution.create"]
-    # P0-C：api 模式下设为 true 时，未登记后端 Idempotency-Key 的端点（addWave/issue/createTask）
-    # 一律 fail-closed 拒绝写库；多实例立库现场应显式开启，直至后端补齐唯一键。
-    execution_requires_backend_idempotency: false
     lookup:
       contract_ref: wmsAiExecution.bySuggestion
       query_params:
         suggestionId: "${id}"
+  # P0-C（路径真源 app/audit/executor.py:981，位于 api 层而非 api.idempotency）：
+  # api 模式下设为 true 时，未登记后端 Idempotency-Key 的端点（addWave/issue/createTask）
+  # 一律 fail-closed 拒绝写库；多实例立库现场应显式开启，直至后端补齐唯一键。
+  execution_requires_backend_idempotency: false
   # 第 49 轮 fail-closed：api 模式所有写映射必须有 postcheck 读回端点，
   # 未配置则启动校验拒绝、执行器写前拒绝；不得把「写请求 200」当业务结果已验证。
   execution_requires_postcheck: true

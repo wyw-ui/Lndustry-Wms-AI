@@ -526,7 +526,7 @@ AGV 真实接入由 `AGV_DISPATCH_MODE=real_http` + `AGV_BASE_URL` 启用，默�
 
 > **P0-C 写去重覆盖范围与真实边界（第 39 轮闭环）**：`ApiExecutor` 的 `suggestion_id + endpoint + 参数哈希` 去重不再只是内存字典——写前查、写后记同步落审计库 `ai_executor_dedup(suggestion_id, digest, status, created_at, updated_at)`，因此**单实例同进程重试、单实例重启后重试、多实例并发审批**三类场景均有留痕保护；内存层另加 `MAX_LOCAL_DEDUP_ENTRIES=5000` 与 `LOCAL_DEDUP_TTL_SECONDS=7天` 防泄漏。api 模式查库/写库异常一律 `IdempotencyUnavailable` fail-closed。`failed_business` 仅在 HTTP 响应成功解析且 `body_code != "200"`（后端明确业务拒绝、未写库）时登记，允许修正后重试；网络超时/5xx 保持 `uncertain`，禁止重试。若现场要求后端唯一键兜底，可设 `api.execution_requires_backend_idempotency=true`：未登记 `Idempotency-Key` 的端点（addWave/issue/createTask）直接 fail-closed 拒绝写库，直到 WMS 后端补齐唯一键。
 
-**P0-2 端点幂等清单与当前配置（第 61 轮明示，仅部分闭环）**：机器真源 `config/execution.yaml`、`config/api-contract.json::executionIdempotency`、`config/write_tool_contract.yaml`、`config/release_gate.json::G-2`。当前 `mode=audit_only`（默认不写业务库）；`api.idempotency.enabled=true`、`apply_contract_refs=["wmsAiExecution.create"]`、`execution_requires_backend_idempotency=false`（未启用后端唯一键强门禁）、`execution_requires_postcheck=true`。
+**P0-2 端点幂等清单与当前配置（第 61 轮明示，仅部分闭环）**：机器真源 `config/execution.yaml`、`config/api-contract.json::executionIdempotency`、`config/write_tool_contract.yaml`、`config/release_gate.json::G-2`。当前 `mode=audit_only`（默认不写业务库）；`api.idempotency.enabled=true`、`apply_contract_refs=["wmsAiExecution.create"]`、`api.execution_requires_backend_idempotency=false`（位于 `api` 层，与 `app/audit/executor.py:981` 读取路径一致；未启用后端唯一键强门禁）、`execution_requires_postcheck=true`。
 
 | 端点 | 幂等机制 | 当前状态 |
 |---|---|---|
@@ -537,7 +537,7 @@ AGV 真实接入由 `AGV_DISPATCH_MODE=real_http` + `AGV_BASE_URL` 启用，默�
 
 `release_gate` 以 **G-2 BLOCKED** 阻断发布，即「未补唯一键则不得上线」；若客户书面签字接受保持 `false` 的多实例重复下发风险，G-2 签收后方可放行，P0-2 仍仅标「部分闭环」。现场联调证据（双实例并发/重启重放报告）**尚未取得**。
 
-> **对外固定风险口径（第 62 轮）**：execution_requires_backend_idempotency=false 期间，addWave/issue/createTask 多实例重复下发风险由客户知情签字接受，或开启 true 后由后端唯一键兜底。不得仅凭 `api.idempotency.enabled=true` 宣称全部写端点已跨实例幂等。
+> **对外固定风险口径（第 62 轮）**：`api.execution_requires_backend_idempotency=false` 期间，addWave/issue/createTask 多实例重复下发风险由客户知情签字接受，或开启 true 后由后端唯一键兜底。不得仅凭 `api.idempotency.enabled=true` 宣称全部写端点已跨实例幂等。
 > **C-4 现场部署顺序警示**：门禁开启后若后端尚未给 `addWave`/`issue`/`createTask` 加唯一键，会出现「审批已通过但执行被门禁拒绝」——这是设计而非 bug。必须先确认后端唯一键就绪再开启；否则显式保持 `false` 并由客户签字接受多实例重复下发风险。6 个新增端点契约/ACL 逐条断言见 `tests/test_security_auth.py::test_new_endpoints_acl_classification_verified` 与《接口总览.md》第 70–75 行。
 > **P1-6 claim 原子性**：`AuditStore.claim_execution()` 调用 `_transition_status("claim")`，在 `autocommit=False` 事务内先 `SELECT ... FOR UPDATE` 拿行锁，再按 `previous` 条件 `UPDATE ... WHERE id=%s AND status=%s` 并校验 `cursor.rowcount==1`，否则 `AuditConflict`；`tests/test_round39_review_fixes.py::test_p1_d_claim_concurrent_only_one_succeeds` 验证两线程并发仅一个成功。
 > **P3-12 重试退避完整序列**：`config/execution.yaml` `max_retries=3`，公式 `min(30 × 2^retry_count, 600)`，即第 1/2/3 次重试分别等待 **30s / 60s / 120s**（上限 600s），超限或退避期内抛 `RetryExhausted` → 409 `RETRY_EXHAUSTED` 转人工，计数 `retry_exhausted`。

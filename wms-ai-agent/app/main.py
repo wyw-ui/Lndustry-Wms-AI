@@ -44,6 +44,7 @@ from .simulation.jobasrp import solve_jobasrp
 from .twin.adapters import (
     SampleVisionAdapter, OpcUaSignalAdapter, SimulatedAgvAdapter, build_agv_dispatch,
 )
+from .twin.world_model import evaluate_physical_digital_divergence, world_model_status
 from .simulation.engine import (
     ROUTING_STRATEGIES,
     PRODUCTION_WAVE_STRATEGIES,
@@ -2181,6 +2182,25 @@ async def twin_vision(payload: TwinVisionInput) -> dict[str, Any]:
     return await asyncio.to_thread(
         SampleVisionAdapter().recognize, payload.image_path, payload.scene
     )
+
+
+@app.get("/twin/world-model")
+async def twin_world_model_status() -> dict[str, Any]:
+    """仓库世界模型分层边界与能力现状声明；纯只读，不接真实硬件、不写 WMS。"""
+    return world_model_status()
+
+
+class TwinWorldModelReconcileRequest(BaseModel):
+    observation: dict[str, Any] = Field(
+        ..., description="物理观测：source 必须显式声明为已认可真实来源（real/real_http/opc_ua_real/real_opc_ua）"
+    )
+    wms_record: dict[str, Any] = Field(..., description="WMS 记录：location_code / pallet_id")
+
+
+@app.post("/twin/world-model/reconcile")
+async def twin_world_model_reconcile(payload: TwinWorldModelReconcileRequest) -> dict[str, Any]:
+    """Physical World ≠ Digital Record 对账：只产出阻断性差异事件，不写库、不进建议中心。"""
+    return evaluate_physical_digital_divergence(payload.observation, payload.wms_record)
 
 
 # ============================================================================

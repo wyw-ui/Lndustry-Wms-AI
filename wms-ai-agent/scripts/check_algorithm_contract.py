@@ -34,7 +34,7 @@ DOC_LINE_LIMITS = {
     "前端技术债清单.md": 80,
 }
 P0_2_EXTERNAL_RISK_SENTENCE = (
-    "execution_requires_backend_idempotency=false 期间，addWave/issue/createTask "
+    "`api.execution_requires_backend_idempotency=false` 期间，addWave/issue/createTask "
     "多实例重复下发风险由客户知情签字接受，或开启 true 后由后端唯一键兜底。"
 )
 
@@ -549,6 +549,73 @@ def check() -> list[str]:
             errors.append(
                 f"第62轮：{doc_name} 出现 {len(round_headings)} 条旧轮次流水标题（禁止回潮）"
             )
+
+    # 第 64 轮：世界模型契约与源码常量双向锁定（分层边界、fail-closed 差异策略、反馈闭环现状）
+    wm = yaml.safe_load((ROOT / "config" / "world_model_contract.yaml").read_text(encoding="utf-8"))
+    if wm.get("contract_version") != "1.0.0":
+        errors.append(
+            "第64轮：world_model_contract.yaml::contract_version 须为 1.0.0"
+            "（版本演进须显式 bump 并同步源码与总览 6.10）"
+        )
+    from app.twin.world_model import (  # noqa: E402
+        ACCEPTED_REAL_SOURCES, DIVERGENCE_TYPES, LAYER_BOUNDARY, NON_REAL_SOURCES,
+        world_model_status,
+    )
+
+    for key, val in LAYER_BOUNDARY.items():
+        if (wm.get("layer_boundary") or {}).get(key) != val:
+            errors.append(f"第64轮：world_model_contract.yaml::layer_boundary.{key} 与源码不一致")
+    wm_div = wm.get("physical_digital_divergence") or {}
+    expected_div = {
+        "blocking": True,
+        "suggestion_center_whitelisted": False,
+        "auto_approve_allowed": False,
+        "fail_closed": True,
+        "write_to_wms_business_tables": False,
+        "divergence_types": list(DIVERGENCE_TYPES),
+        "accepted_real_sources": list(ACCEPTED_REAL_SOURCES),
+        "non_real_sources": list(NON_REAL_SOURCES),
+        "source_truth": world_model_status()["divergence_policy"]["source_truth"],
+    }
+    for key, val in expected_div.items():
+        if wm_div.get(key) != val:
+            errors.append(f"第64轮：world_model_contract.yaml::physical_digital_divergence.{key} 与源码不一致")
+    overlap = set(ACCEPTED_REAL_SOURCES) & set(NON_REAL_SOURCES)
+    if overlap:
+        errors.append(f"第64轮：真实来源与非真实来源集合存在交集：{sorted(overlap)}")
+    import ast  # noqa: E402
+    _adapter_tree = ast.parse((ROOT / "app" / "twin" / "adapters.py").read_text(encoding="utf-8"))
+    _adapter_real_sources: set[str] = set()
+    for node in ast.walk(_adapter_tree):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "is_real" for t in node.targets
+        ):
+            cmp_node = node.value
+            if isinstance(cmp_node, ast.Compare) and isinstance(cmp_node.comparators[0], ast.Set):
+                _adapter_real_sources = {
+                    ast.literal_eval(elt) for elt in cmp_node.comparators[0].elts
+                }
+    if _adapter_real_sources != set(ACCEPTED_REAL_SOURCES):
+        errors.append(
+            "第64轮：app/twin/adapters.py::OpcUaSignalAdapter.read_status 的 is_real 集合"
+            f"({sorted(_adapter_real_sources)}) 与 ACCEPTED_REAL_SOURCES"
+            f"({sorted(ACCEPTED_REAL_SOURCES)}) 不一致"
+        )
+    wm_pred = wm.get("prediction_feedback_loop") or {}
+    src_pred = world_model_status()["prediction_feedback_loop"]
+    for key in (
+        "simulation_engine", "calibration_limits_truth", "dock_capacity_truth",
+        "simulation_purpose_truth", "history_truth",
+        "real_execution_feedback", "auto_pipeline_built", "write_back_to_wms",
+        "real_data_requirement",
+    ):
+        if wm_pred.get(key) != src_pred.get(key):
+            errors.append(f"第64轮：world_model_contract.yaml::prediction_feedback_loop.{key} 与源码状态不一致")
+    if wm_pred.get("calibrated") is not False or src_pred.get("calibrated") is not False:
+        errors.append("第64轮：预测反馈闭环禁止声明 calibrated=true（未现场标定）")
+    for token in wm.get("doc_anchors") or []:
+        if token not in overview and token not in review:
+            errors.append(f"第64轮：world_model_contract.yaml 口径锚点未落入核心文档：{token}")
     return errors
 
 
@@ -564,6 +631,11 @@ def main() -> int:
             print(f"  - {err}")
         return 1
     print(f"[algorithm-contract] PASS: {CONTRACT.name} 与参数、源码常量、总览口径锚点一致")
+    wm_ver = yaml.safe_load((ROOT / "config" / "world_model_contract.yaml").read_text(encoding="utf-8")).get("contract_version")
+    print(
+        f"[world-model-contract] PASS: world_model_contract.yaml({wm_ver}) 与 app/twin/world_model.py、"
+        "OpcUaSignalAdapter.read_status::is_real(AST) 双向校验一致"
+    )
     return 0
 
 

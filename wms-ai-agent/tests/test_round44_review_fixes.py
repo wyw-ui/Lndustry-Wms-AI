@@ -165,7 +165,7 @@ def test_c3_g5_documents_and_release_gate_config_consistent():
     assert (ROOT / "config/g5_sampling_log.template.json").is_file()
     assert (ROOT / "scripts/verify_g5_sampling.py").is_file()
     checklist = (ROOT / "docs/现场验收checklist.md").read_text(encoding="utf-8")
-    assert "SHA-256(salt + \"|\" + log_id)" in checklist and "verify_g5_sampling.py" in checklist
+    assert "SHA-256(salt + \"\\|\" + log_id)" in checklist and "verify_g5_sampling.py" in checklist
     assumptions = (ROOT / "docs/算法假设与业务确认清单.md").read_text(encoding="utf-8")
     assert "| 55 | G-5 抽样 salt 生成规则与复算校验" in assumptions
     patterns = (ROOT / "docs/注入模式清单.md").read_text(encoding="utf-8")
