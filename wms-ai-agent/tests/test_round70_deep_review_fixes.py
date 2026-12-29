@@ -88,9 +88,39 @@ def test_decision_usable_attestation_requires_real_g3_g4_hashes(tmp_path: Path):
     monkeypatch_target = contract_gate.RELEASE_GATE
     contract_gate.RELEASE_GATE = gate_file
     try:
+        # 新发现 P1：哈希一致但报告空洞（缺统计功效字段）必须拒绝翻转 decision_usable
+        hollow_errors = contract_gate._deep_review_checks(c, params)
+        assert any("回放报告统计功效不足" in e for e in hollow_errors)
+
+        valid_report = {
+            "real_tasks": 20, "wmape_pct": 18.7, "mape_pct": 21.5,
+            "sample_size": 30, "skus_covered": ["SKU-1", "SKU-2"],
+            "holdout_labels": ["L1", "L2"], "min_samples_per_metric_met": True,
+        }
+        evidence.write_text(json.dumps(valid_report, ensure_ascii=False), encoding="utf-8")
+        valid_sha = hashlib.sha256(evidence.read_bytes()).hexdigest()
+        att.write_text(json.dumps({
+            "signed_by": "现场工程师", "signed_at": "2026-12-29",
+            "replay_report": str(evidence),
+            "replay_report_sha256": valid_sha,
+            "gates": {"G-3": {"evidence_sha256": valid_sha}, "G-4": {"evidence_sha256": valid_sha}},
+        }, ensure_ascii=False), encoding="utf-8")
         assert contract_gate._deep_review_checks(c, params) == []
-        evidence.write_text(json.dumps({"real_tasks": 21}), encoding="utf-8")
-        assert any("证据哈希与现场文件不一致" in e for e in contract_gate._deep_review_checks(c, params))
+
+        evidence.write_text(json.dumps({**valid_report, "sample_size": 11}, ensure_ascii=False), encoding="utf-8")
+        weak_sha = hashlib.sha256(evidence.read_bytes()).hexdigest()
+        att.write_text(json.dumps({
+            "signed_by": "现场工程师", "signed_at": "2026-12-29",
+            "replay_report": str(evidence),
+            "replay_report_sha256": weak_sha,
+            "gates": {"G-3": {"evidence_sha256": weak_sha}, "G-4": {"evidence_sha256": weak_sha}},
+        }, ensure_ascii=False), encoding="utf-8")
+        assert any("sample_size=11 < min_samples_per_metric=30" in e
+                   for e in contract_gate._deep_review_checks(c, params))
+        assert contract_gate.validate_replay_report_schema(
+            {"real_tasks": 20},
+            c["forecast"]["decision_usable_attestation"]["replay_report_schema"], 30,
+        )
     finally:
         contract_gate.RELEASE_GATE = monkeypatch_target
 

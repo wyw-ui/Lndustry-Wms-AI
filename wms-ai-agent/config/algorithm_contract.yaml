@@ -1,7 +1,7 @@
 # 算法口径契约（第 50 轮）：关键口径的可机器校验真源
 # 由 scripts/check_algorithm_contract.py 在 CI 中校验与 algorithm_params.yaml、
 # 源码常量及《WMS-AI全能力总览.md》一致性；改口径必须同步三方，漂移即 CI 失败。
-contract_version: 1.1.0
+contract_version: 1.2.0
 
 # 算法参数唯一真源 config/algorithm_params.yaml 的规范化 SHA-256
 # （yaml.safe_load → json.dumps(sort_keys=True, ensure_ascii=False, separators=(",", ":")) → UTF-8）。
@@ -34,6 +34,13 @@ forecast:
     bound_gates: ["G-3", "G-4"]
     required_fields: ["signed_by", "signed_at", "gates", "replay_report", "replay_report_sha256"]
     rule: "G-3/G-4 在 release_gate.json 均为 SIGNED，且 attestation 中每个 gate 的 evidence_sha256 与本地可读证据文件 SHA-256 一致、replay_report_sha256 与回放报告一致；任一缺失或漂移即拒绝 decision_usable=true"
+    # 哈希只防篡改，不防「空洞报告通过」：翻转前必须机器校验回放报告的统计功效字段。
+    replay_report_schema:
+      required_fields: ["wmape_pct", "mape_pct", "sample_size", "skus_covered", "holdout_labels", "min_samples_per_metric_met"]
+      min_samples_per_metric_ref: statistical_thresholds.min_samples_per_metric
+      must_be_true: ["min_samples_per_metric_met"]
+      non_empty_fields: ["skus_covered", "holdout_labels"]
+      rule: "回放报告须含上述字段，sample_size >= min_samples_per_metric(30)，min_samples_per_metric_met=true 且 skus_covered/holdout_labels 非空；仅哈希一致但报告空洞时拒绝 decision_usable=true"
   # 季节因子「有记录零日保留 0」的下游语义锁定，避免把季节性低谷误判为需求消失/库存充足。
   zero_seasonal_semantics:
     zero_day_meaning: "相位性无需求（季节性低谷），不是当前库存充足，也不是需求预测失效"

@@ -91,8 +91,16 @@ def form_candidates(question: str, forms: Mapping[str, Any]) -> list[tuple[str, 
 
 
 def disambiguate_form(question: str, forms: Mapping[str, Any]) -> str | None:
-    """正则与 LLM 路径共享的确定性消歧，保证同一意图只落到同一表单。"""
-    text = str(question or "")
+    """正则与 LLM 路径共享的确定性消歧，保证同一意图只落到同一表单。
+
+    复用 intent_router 的语义不变性归一化与注入检测；命中注入即返回 None（需人工澄清），
+    禁止闭集消歧「消化」注入文本并强行选表。
+    """
+    from .intent_router import normalize_for_injection_check, suspects_injection
+
+    text = normalize_for_injection_check(question)
+    if suspects_injection(text):
+        return None
     if _MAINTENANCE_INTENT_RE.search(text) and not re.search(
         r"(设备档案|保养周期|设备IP|协议类型)", text, re.IGNORECASE
     ):
@@ -113,7 +121,12 @@ async def detect_form(question: str, client: Any) -> str | None:
     forms = cfg.get("forms") or {}
     if not forms:
         return None
-    text = str(question or "")
+    from .intent_router import normalize_for_injection_check, suspects_injection
+
+    text = normalize_for_injection_check(question)
+    # 注入文本不得进入正则消歧、候选打分或 LLM 选表，一律交人工澄清。
+    if suspects_injection(text):
+        return None
     deterministic = disambiguate_form(text, forms)
     if deterministic:
         return deterministic

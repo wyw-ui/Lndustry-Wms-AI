@@ -73,22 +73,41 @@ def record_observation(observation: Mapping[str, Any], path: Path | None = None)
     return row
 
 
+def _baseline_key(row: Mapping[str, Any]) -> str:
+    """观测的基线版本/哈希；两者都缺失时归入 unspecified，与显式基线不混算。"""
+    version = row.get("baseline_version")
+    digest = row.get("baseline_hash")
+    if version is None and digest is None:
+        return "unspecified"
+    if digest is None:
+        return str(version)
+    return f"{version or ''}@{digest}"
+
+
 def evaluate_consecutive_demotion(
     observations: list[dict[str, Any]],
     strategy: str,
     *,
     threshold_pct: float = 10.0,
     min_consecutive: int = 2,
+    baseline_version: str | None = None,
 ) -> dict[str, Any]:
-    """判定某策略最近连续 ≥min_consecutive 批是否各自动态劣化 >threshold_pct。"""
+    """判定某策略最近连续 ≥min_consecutive 批是否各自动态劣化 >threshold_pct。
+
+    基线切换后旧观测与新观测的 degradation_pct 不可比：只统计与最新基线
+    （或显式指定 baseline_version）一致的记录，连续计数从新基线重置。
+    """
     rows = [
         row for row in observations
         if str(row.get("strategy") or "").upper() == str(strategy or "").upper()
         and row.get("degradation_pct") is not None
     ]
-    recent = rows[-min_consecutive:] if len(rows) >= min_consecutive else []
+    active_baseline = baseline_version or (_baseline_key(rows[-1]) if rows else "unspecified")
+    comparable = [row for row in rows if _baseline_key(row) == active_baseline]
+    ignored = len(rows) - len(comparable)
+    recent = comparable[-min_consecutive:] if len(comparable) >= min_consecutive else []
     consecutive_over = 0
-    for row in reversed(rows):
+    for row in reversed(comparable):
         try:
             value = float(row.get("degradation_pct"))
         except (TypeError, ValueError):
@@ -100,8 +119,12 @@ def evaluate_consecutive_demotion(
     demoted = consecutive_over >= min_consecutive
     return {
         "strategy": str(strategy or "").upper(),
-        "observed_batches": len(rows),
+        "observed_batches": len(comparable),
+        "total_observed_batches": len(rows),
         "recent_batches": len(recent),
+        "baseline_version": active_baseline,
+        "ignored_other_baseline_batches": ignored,
+        "baseline_switched": ignored > 0,
         "consecutive_batches_over_threshold": consecutive_over,
         "threshold_pct": threshold_pct,
         "min_consecutive_batches": min_consecutive,

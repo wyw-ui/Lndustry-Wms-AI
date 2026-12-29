@@ -392,6 +392,25 @@ def sync_contract_state_machine(data: dict[str, Any]) -> dict[str, Any]:
     return expected
 
 
+def _duplicate_json_keys(raw: str) -> list[str]:
+    """解析 JSON 文本并收集任意层级重复键（生成器重复插入防回潮）。"""
+    duplicates: list[str] = []
+
+    def hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        counts: dict[str, int] = {}
+        for key, _ in pairs:
+            counts[key] = counts.get(key, 0) + 1
+            if counts[key] == 2:
+                duplicates.append(key)
+        return dict(pairs)
+
+    try:
+        json.loads(raw, object_pairs_hook=hook)
+    except ValueError:
+        return []
+    return duplicates
+
+
 def check_drift(data: dict[str, Any]) -> int:
     """CI 门禁：契约 JSON 与生成产物必须逐字节一致，且状态机真源与非法迁移全量断言通过。"""
     import re
@@ -402,6 +421,12 @@ def check_drift(data: dict[str, Any]) -> int:
     if sm_blocks != 1:
         failures.append(
             f"api-contract.json 顶层 auditStateMachine 出现 {sm_blocks} 次（须唯一 1 次），"
+            "请执行 python wms-ai-agent/scripts/generate_contract_clients.py 去重"
+        )
+    dupes = _duplicate_json_keys(raw_contract)
+    if dupes:
+        failures.append(
+            f"api-contract.json 存在重复 JSON 键（任意层级均须唯一）：{dupes}，"
             "请执行 python wms-ai-agent/scripts/generate_contract_clients.py 去重"
         )
     expected_sm = build_audit_state_machine_contract()

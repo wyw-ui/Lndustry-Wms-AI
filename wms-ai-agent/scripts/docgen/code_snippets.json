@@ -73,11 +73,11 @@
   },
   "app/adapters/sql_adapter.py": {
     "SqlAdapter": {
-      "start": 174,
-      "end": 849,
+      "start": 229,
+      "end": 904,
       "shown": [
-        174,
-        193
+        229,
+        248
       ],
       "truncated": true,
       "text": "class SqlAdapter(WmsAdapter):\n\n    def __init__(self, config: AdapterConfig, connection_kwargs: Mapping[str, Any] | None = None):\n        self.config = config\n        self.connection_kwargs: dict[str, Any] = dict(\n            connection_kwargs if connection_kwargs is not None else config.connection_kwargs(os.environ)\n        )\n\n\n    def _alias(self, entity: str) -> str:\n        return f\"t_{entity}\"\n\n    def _qualified_table(self, entity: str) -> str:\n        table = self.config.tables.get(entity)\n        if not table:\n            raise AdapterError(f\"适配器 {self.config.name} 未映射实体 {entity!r}\")\n        return f\"{_ident(self.config.database)}.{_ident(table)}\"\n\n    def _column(self, entity: str, field: str) -> str:\n        columns = self.config.columns.get(entity, {})"

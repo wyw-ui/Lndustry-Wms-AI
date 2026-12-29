@@ -110,14 +110,28 @@ def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dic
             loaded = json.loads(expected)
             if isinstance(loaded, dict):
                 expected_map = {str(k): str(v).lower() for k, v in loaded.items()}
+            else:
+                return {
+                    "evidence_hash_verified": False,
+                    "evidence_hash_status": "EVIDENCE_SHA256_MALFORMED",
+                }
         except ValueError:
-            expected_map = {}
+            return {
+                "evidence_hash_verified": False,
+                "evidence_hash_status": "EVIDENCE_SHA256_MALFORMED",
+            }
     mismatches: list[str] = []
+    uncovered: list[str] = []
     for path in paths:
         want = expected_map.get(path.name) or (expected if len(paths) == 1 and not expected_map else "")
         if not want:
+            uncovered.append(path.name)
             continue
-        actual = _sha256_file(path)
+        try:
+            actual = _sha256_file(path)
+        except OSError:
+            uncovered.append(path.name)
+            continue
         if actual != want:
             mismatches.append(path.name)
     if mismatches:
@@ -125,6 +139,14 @@ def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dic
             "evidence_hash_verified": False,
             "evidence_hash_status": "EVIDENCE_TAMPERED",
             "tampered_files": mismatches,
+            "uncovered_files": uncovered,
+        }
+    if uncovered:
+        # 多证据文件但签字哈希只覆盖部分文件时 fail-closed，禁止替换未覆盖文件
+        return {
+            "evidence_hash_verified": False,
+            "evidence_hash_status": "EVIDENCE_HASH_SCOPE_INCOMPLETE",
+            "uncovered_files": uncovered,
         }
     return {
         "evidence_hash_verified": True,
@@ -239,9 +261,15 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         )
         hash_status = _evidence_hash_status(gate, config_path)
         evidence_hash_checks[gid] = hash_status
-        local_ok = hash_status["evidence_hash_status"] != "EVIDENCE_TAMPERED"
+        # 已绑定哈希的本地可读证据：篡改、覆盖不全或哈希格式错误即阻断；
+        # 未绑定 evidence_sha256 时维持既有受控归档披露口径（evidence_hash_unverified_gates）。
+        hash_blocking = hash_status["evidence_hash_status"] in {
+            "EVIDENCE_TAMPERED", "EVIDENCE_HASH_SCOPE_INCOMPLETE", "EVIDENCE_SHA256_MALFORMED"
+        }
+        local_ok = not hash_blocking
         if gid == "G-5":
-            local_ok, report = _g5_local_report(gate, config_path)
+            g5_report_ok, report = _g5_local_report(gate, config_path)
+            local_ok = local_ok and g5_report_ok
             if report is not None:
                 g5_recheck_advised = report.get("recheck_advised") is True
                 g5_short_interval_warning = report.get("short_interval_warning")

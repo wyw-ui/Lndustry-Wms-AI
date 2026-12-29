@@ -68,14 +68,15 @@ python acceptance/run_preflight.py
 
 ## 6. 签字与放行核对
 
-1. 五道门禁的 `evidence_ref` 统一指向受控归档路径，纸质/电子签字栏与 `config/release_gate.json` 引用同一路径（见 `docs/现场验收checklist.md` 第 15 节与签字栏）。若证据文件本机可读，须同时填写 `evidence_sha256`（SHA-256），`GET /release-gate` 每次重算比对，不一致即自动降回 BLOCKED；受控归档路径本机不可读时标注 `CONTROLLED_ARCHIVE_UNREADABLE`，不得伪称已校验哈希。
-2. 现场证据哈希若要驱动 `forecast.global_decision_usable` 从 `false` 翻转为 `true`，须另填 `config/decision_usable_attestation.json`（绑定 G-3/G-4 签字证据哈希与回放报告哈希），否则 CI `check_algorithm_contract.py` 直接拒绝。
-3. 完成后运行：
+1. 五道门禁的 `evidence_ref` 统一指向受控归档路径，纸质/电子签字栏与 `config/release_gate.json` 引用同一路径（见 `docs/现场验收checklist.md` 第 15 节与签字栏）。若证据文件本机可读，建议填写 `evidence_sha256`（SHA-256；多文件用 `{"文件名":"SHA-256"}` 逐份覆盖）：一旦绑定，`GET /release-gate` 每次重算全部路径比对，篡改、覆盖不全或哈希格式错误即自动降回 BLOCKED（`EVIDENCE_TAMPERED` / `EVIDENCE_HASH_SCOPE_INCOMPLETE` / `EVIDENCE_SHA256_MALFORMED`）；未绑定哈希或受控归档路径本机不可读时列入 `evidence_hash_unverified_gates` 并标注 `CONTROLLED_ARCHIVE_UNREADABLE`，由现场核对受控原件，不得伪称已校验哈希。
+2. 现场证据哈希若要驱动 `forecast.global_decision_usable` 从 `false` 翻转为 `true`，须另填 `config/decision_usable_attestation.json`（绑定 G-3/G-4 签字证据哈希与回放报告哈希），且回放报告须含 `wmape_pct`/`mape_pct`/`sample_size`/`skus_covered`/`holdout_labels`/`min_samples_per_metric_met` 并满足 `sample_size >= 30`，否则 CI `check_algorithm_contract.py` 直接拒绝（哈希防篡改，不防空洞报告）。
+3. 在线策略健康观测（`WMS_STRATEGY_HEALTH_LOG`）若为不同基线版本/哈希的批次，须带 `baseline_version` 或 `baseline_hash`；切换基线后连续劣化计数从新基线重置，防止跨基线误判。
+4. 完成后运行：
    ```bash
    python -c "from app.release_gate import load_release_gate; import json; print(json.dumps(load_release_gate(), ensure_ascii=False, indent=2))"
    ```
    确认 `release_allowed=true` 且 `blockers=[]`。
-4. 其余非 G 门禁项（55 项假设逐项确认、FE-DEBT-1 人工签收、TS7 复跑等）按各自清单独立完成，不得混入 G-1~G-5 机器判定。
+5. 其余非 G 门禁项（55 项假设逐项确认、FE-DEBT-1 人工签收、TS7 复跑等）按各自清单独立完成，不得混入 G-1~G-5 机器判定。
 
 ## 7. 在线运行期信号（G-5 周度复核输入）
 

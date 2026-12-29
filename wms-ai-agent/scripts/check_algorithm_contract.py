@@ -634,6 +634,33 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def validate_replay_report_schema(
+    report: Any, schema: dict[str, Any], min_samples: int
+) -> list[str]:
+    """翻转 decision_usable 前的回放报告统计功效门禁：哈希防篡改，schema 防空洞报告。"""
+    errors: list[str] = []
+    if not isinstance(report, dict):
+        return ["回放报告不是合法 JSON 对象"]
+    for field in schema.get("required_fields") or []:
+        if report.get(field) is None:
+            errors.append(f"回放报告缺少必要统计字段：{field}")
+    for field in schema.get("must_be_true") or []:
+        if report.get(field) is not True:
+            errors.append(f"回放报告 {field} 必须为 true")
+    for field in schema.get("non_empty_fields") or []:
+        value = report.get(field)
+        if isinstance(value, (list, dict, str)) and not value:
+            errors.append(f"回放报告 {field} 不得为空")
+    try:
+        sample_size = int(report.get("sample_size"))
+    except (TypeError, ValueError):
+        errors.append("回放报告 sample_size 不是合法整数")
+    else:
+        if sample_size < int(min_samples):
+            errors.append(f"回放报告 sample_size={sample_size} < min_samples_per_metric={min_samples}")
+    return errors
+
+
 def _deep_review_checks(c: dict[str, Any], p: dict[str, Any]) -> list[str]:
     """深度审查闭环：输入契约快照、decision_usable 现场证据 attestation、零日语义、逐字段 fail-closed。"""
     errors: list[str] = []
@@ -650,6 +677,9 @@ def _deep_review_checks(c: dict[str, Any], p: dict[str, Any]) -> list[str]:
     # 1.1 decision_usable 从 false 翻转为 true 必须绑定 G-3/G-4 现场证据哈希与签字
     fc = c.get("forecast") or {}
     att = fc.get("decision_usable_attestation") or {}
+    report_schema = att.get("replay_report_schema") or {}
+    if not report_schema.get("required_fields") or not report_schema.get("min_samples_per_metric_ref"):
+        errors.append("decision_usable_attestation 缺少 replay_report_schema 统计功效门禁定义")
     if bool(fc.get("global_decision_usable")):
         if not att.get("required_for_true"):
             errors.append("decision_usable=true 但缺少 decision_usable_attestation.required_for_true=true")
@@ -690,6 +720,15 @@ def _deep_review_checks(c: dict[str, Any], p: dict[str, Any]) -> list[str]:
             expected_report_sha = str(doc.get("replay_report_sha256") or "")
             if not expected_report_sha or not p_report.is_file() or _sha256_file(p_report) != expected_report_sha:
                 errors.append("decision_usable=true 但回放报告哈希缺失或不匹配")
+            elif report_schema:
+                try:
+                    replay = json.loads(p_report.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    errors.append("decision_usable=true 但回放报告不是合法 JSON")
+                else:
+                    min_samples = int((c.get("statistical_thresholds") or {}).get("min_samples_per_metric", 30))
+                    for msg in validate_replay_report_schema(replay, report_schema, min_samples):
+                        errors.append(f"decision_usable=true 但回放报告统计功效不足：{msg}")
 
     # 1.4 零日季节语义与下游补货解释
     zero = fc.get("zero_seasonal_semantics") or {}

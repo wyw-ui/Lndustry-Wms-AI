@@ -728,7 +728,7 @@ content = content.replace(
 ).replace(
     # 实测数字由环境变量注入（PYTEST_COUNT=422 python build_doc.py），
     # 避免生成器硬编码与真实 pytest 结果漂移。
-    '__PYTEST_COUNT__', os.environ.get('PYTEST_COUNT', '714')
+    '__PYTEST_COUNT__', os.environ.get('PYTEST_COUNT', '721')
 )
 out = Path('docs/WMS-AI全能力总览.md')
 out.write_text(content, encoding='utf-8')

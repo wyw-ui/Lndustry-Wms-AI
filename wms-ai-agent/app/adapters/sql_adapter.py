@@ -57,8 +57,52 @@ _connection_semaphore = threading.BoundedSemaphore(_SQL_MAX_CONNECTIONS)
 # 3.3 SQL 指纹审计与驱动层只读白名单（不依赖调用方约定）。
 _SQL_FINGERPRINT_LOG: deque[dict[str, Any]] = deque(maxlen=500)
 _SQL_FINGERPRINT_LOCK = threading.Lock()
-_SQL_FIRST_KEYWORD_RE = re.compile(r"^\s*(?:--[^\n]*\n|/\*.*?\*/\s*)*([A-Za-z]+)\b", re.DOTALL)
+_SQL_FIRST_KEYWORD_RE = re.compile(r"^\s*([A-Za-z]+)\b")
 _SQL_LITERAL_RE = re.compile(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|\b\d+(?:\.\d+)?\b")
+_SQL_INTO_FILE_RE = re.compile(r"\bINTO\s+(?:OUTFILE|DUMPFILE)\b", re.IGNORECASE)
+
+
+def _strip_sql_comments_and_literals(sql: str) -> str:
+    """剥离字符串字面量、反引号标识符与注释，保留 SQL 结构供首关键字与分号扫描。"""
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            j = sql.find("\n", i + 2)
+            i = n if j < 0 else j + 1
+            out.append(" ")
+            continue
+        if ch == "#":
+            j = sql.find("\n", i + 1)
+            i = n if j < 0 else j + 1
+            out.append(" ")
+            continue
+        if ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            j = sql.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            out.append(" ")
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            while i < n:
+                if sql[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if sql[i] == quote:
+                    if i + 1 < n and sql[i + 1] == quote:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def sql_fingerprint(sql: str) -> dict[str, str]:
@@ -72,17 +116,20 @@ def sql_fingerprint(sql: str) -> dict[str, str]:
 
 
 def _assert_read_only_sql(sql: str, query_name: str) -> dict[str, str]:
-    """驱动层只读强制：仅允许单条 SELECT，拒绝任何非 SELECT 或堆叠语句。"""
+    """驱动层只读强制：仅允许单条 SELECT，词法扫描拒绝多语句与文件写入子句。"""
     text = str(sql or "")
-    match = _SQL_FIRST_KEYWORD_RE.match(text)
+    structural = _strip_sql_comments_and_literals(text).strip()
+    match = _SQL_FIRST_KEYWORD_RE.match(structural)
     keyword = (match.group(1) if match else "").upper()
     if keyword != "SELECT":
-        # 去掉首尾注释后再次判定，避免注释遮挡第一关键字
         logger.warning("SQL 只读白名单拒绝: query=%s keyword=%s", query_name, keyword or "EMPTY")
         raise AdapterError(f"SQL 只读白名单拒绝执行（query={query_name}，仅允许 SELECT）")
-    body = _SQL_FIRST_KEYWORD_RE.sub("", text, count=1)
-    if ";" in body and body.split(";", 1)[1].strip():
-        logger.warning("SQL 多语句拒绝: query=%s", query_name)
+    if _SQL_INTO_FILE_RE.search(structural):
+        logger.warning("SQL 文件写入子句拒绝: query=%s", query_name)
+        raise AdapterError(f"SQL 只读白名单拒绝执行（query={query_name}，禁止 INTO OUTFILE/DUMPFILE）")
+    statements = [part.strip() for part in structural.split(";") if part.strip()]
+    if len(statements) > 1:
+        logger.warning("SQL 多语句拒绝: query=%s statements=%s", query_name, len(statements))
         raise AdapterError(f"SQL 多语句拒绝执行（query={query_name}）")
     return sql_fingerprint(text)
 
@@ -98,13 +145,21 @@ def last_sql_fingerprint() -> dict[str, Any] | None:
 
 
 def _connection_kwargs(base: Mapping[str, Any]) -> dict[str, Any]:
-    """复制连接参数并注入超时；调用方显式给出的超时值优先。"""
+    """复制连接参数、注入超时并强制关闭 CLIENT.MULTI_STATEMENTS（驱动层只读加固）。"""
     kwargs = dict(base)
     kwargs.setdefault("charset", "utf8mb4")
     kwargs.setdefault("cursorclass", DictCursor)
     kwargs.setdefault("connect_timeout", _SQL_CONNECT_TIMEOUT)
     kwargs.setdefault("read_timeout", _SQL_READ_TIMEOUT)
     kwargs.setdefault("write_timeout", _SQL_READ_TIMEOUT)
+    multi_mask = int(pymysql.constants.CLIENT.MULTI_STATEMENTS)
+    try:
+        client_flag = int(kwargs.get("client_flag") or 0)
+    except (TypeError, ValueError) as exc:
+        raise AdapterError("非法 client_flag，拒绝可能启用多语句的连接") from exc
+    if client_flag & multi_mask:
+        raise AdapterError("连接参数禁止启用 CLIENT.MULTI_STATEMENTS（只读白名单）")
+    kwargs["client_flag"] = client_flag & ~multi_mask
     return kwargs
 
 
