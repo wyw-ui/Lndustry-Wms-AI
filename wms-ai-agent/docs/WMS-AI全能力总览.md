@@ -1,6 +1,6 @@
 # WMS AI 全能力总览
 
-> **当前态**：契约 1.1.4；全量 `pytest 464 passed, 1 warning`；世界模型契约 `world_model_contract.yaml(1.0.0)`。`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），真源为 `config/world_model_contract.yaml` + `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
+> **当前态**：契约 1.1.4；全量 `pytest 703 passed, 1 warning`；世界模型契约 `world_model_contract.yaml(1.0.0)`。`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），真源为 `config/world_model_contract.yaml` + `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
 > **对外口径**：代码侧工程收口完成，**发布未就绪**——`GET /release-gate` 默认 `release_allowed=false`，G-1~G-5 未签；机器阻断以 `/release-gate` 实时计算为准（单账号下 M-1=`NOT_APPLICABLE_SINGLE_ACCOUNT`，切换多账号即恒 BLOCKED；M-2 由 `check_deployment_freshness.py` 动态比对）。消除前不得称「工程可交付」，决策质量待客户真实数据验收。
 > **阅读约定**：每项能力标注数据来源（真实 / 软件仿真 / 样例验证 / 未连接），不冒充真实；边界与口径就地写在对应能力处，第 9 章只做主题归纳与机器校验锚点。源码片段由 `scripts/docgen/extract_code.py` 实时抽取（默认节选前 20 行，完整源码以仓库代码为准），CI 逐段校验防漂移；口径真源见 `config/algorithm_contract.yaml`、`config/api-contract.json`、`config/world_model_contract.yaml`、`config/write_tool_contract.yaml`、`app/audit/state.py`、`config/release_gate.json`。
 
@@ -59,8 +59,8 @@
 | 业务算法 | 12 个 | 第 5.1–5.3 章 |
 | 仿真算法 | 3 个 | 第 5.4 章 |
 | AI 端点 / WMS 端点 | 50 / 280 | 契约真源 |
-| 全量测试 | 464 passed（当前批次） | 实测；历史批次 388 |
-| 评测与证据基线 | `scripts/test_coverage_report.py` / `scripts/agent_quality_eval.py` | 《当前评测与证据基线.md》（分类/四层/混沌用例数与离线评测） |
+| 全量测试 | 703 passed（当前批次） | 实测；历史批次 388 / 464 |
+| 评测与证据基线 | `scripts/test_coverage_report.py`（pytest 用例分类/四层/混沌统计，非行覆盖率）+ `scripts/core_algorithm_coverage.py`（核心算法行覆盖率 87.28%）+ `scripts/agent_quality_eval.py` | 《当前评测与证据基线.md》（两脚本并存、职责不同，均为离线证据） |
 | 算法实测 / 全菜单问答 | 14/14 PASS / 29/29 PASS | 历史批次实测 |
 | 模型 | qwen2.5:14b（Ollama/vLLM） | 部署配置 |
 
@@ -188,7 +188,7 @@ flowchart LR
 | asyncua | OPC UA 只读通道（复用后台） |
 | PyYAML | 18 份配置热加载（算法参数/意图/表单/字段/审计/契约等） |
 | httpx | 调用 WMS 后端 API（后台融合推荐、ApiExecutor） |
-| pytest | 全量测试（464 passed，当前批次） |
+| pytest | 全量测试（703 passed，当前批次） |
 | ruff | lint（CI 语法门槛必过，完整规则报告不阻断） |
 
 ### 3.3 健壮性与回归用环境变量
@@ -305,7 +305,7 @@ AGV 真实接入由 `AGV_DISPATCH_MODE=real_http` + `AGV_BASE_URL` 启用，默�
 
 #### 5.1.1 波次组合 `suggest_waves`
 功能：待成波出库订单按同仓/SKU 重合/同类目/优先级/就近库位/容量硬约束组合成波。**生产策略收敛为 AUTO/SKU/CATEGORY/PRIORITY 四种（推荐 AUTO）**；SAVINGS 与 SEED 已退出生产下拉。
-**策略口径**：SEED 已废弃——其 seed 排序键与 AUTO 完全一致，生产工具 `suggest_waves_tool` 直接拒绝 SEED，仅算法层保留等价性/LS 诊断入口。SAVINGS 仅优化 Clarke-Wright 物理距离、不进入综合收益目标；合成压力测试显示 150/300 单下其未聚合波次（2→6/2→10）与停留点显著劣于 AUTO、整体 score 高 6%-18%，因此仅在显式「距离优先」诊断请求时启用，并强制返回 `score_comparison` 对照 AUTO、禁止自动审批。仿真候选默认亦改为 AUTO。
+**策略口径**：SEED 已废弃——其 seed 排序键与 AUTO 完全一致，生产工具 `suggest_waves_tool` 直接拒绝 SEED，仅算法层保留等价性/LS 诊断入口。SAVINGS 仅优化 Clarke-Wright 物理距离、不进入综合收益目标；合成压力测试显示 150/300 单下其未聚合波次（2→6/2→10）与停留点显著劣于 AUTO、整体 score 高 6%-18%（其中**连续 ≥2 个批次各自严格 >10%** 才触发自动降级 `diagnostic_only`，非累计、6% 批次不触发，真源 `app/algorithms/wave.py::evaluate_savings_demotion`），因此仅在显式「距离优先」诊断请求时启用，并强制返回 `score_comparison` 对照 AUTO、禁止自动审批。仿真候选默认亦改为 AUTO。
 **源码**：`wms-ai-agent/app/algorithms/wave.py:740-905`　·　生产分批策略的调度入口，含容量硬约束与锚点
 
 ```python
@@ -1146,7 +1146,7 @@ def has_hallucinated_binding(
 
 > **四层同构**：第一层 `has_hallucinated_number` 增 `allowed_text` 参数，与二/三/四层一致放行用户原始问题中的数字（如"目标 100 件"），避免非查询类归纳被硬降级；实体错配仍由第四层绑定校验兜底。
 > 第二层只校验带分隔符的业务编码（SKU-A1 / K01-02-03 / RK-2024-001），须来自工具结果或用户问题；纯中文状态、PALLET 类展示值、纯数字不匹配，避免误伤。**已知不覆盖边界**：中文专名替换（上海仓→北京仓）本层不校验，由第四层仓名-数值绑定 `has_hallucinated_warehouse_binding` 与客户复核兜底。第三层覆盖 risk_level/severity 与订单/任务状态枚举（9=已出库终态、3=已完成），排除"降低风险"等动词前缀。第四层对单句唯一 SKU/仓名的数量做归属校验，拦截 label swap。
-> **对抗集覆盖**：第一层 11 条、第二层 11 条、第三层 11 条、第四层 13 条，共 46 条（正反成对 + 已知边界显式化），纳入 `scripts/llm_eval.py` 回归基线，实跑 46/46 PASS。参数软边界 `coercion_warnings` 由 `collect_warnings()` 统一汇总到顶层 `warnings`（P1-F）。
+> **对抗集覆盖（真源 `config/llm_eval_matrix.yaml::adversarial_cases`）**：四层白名单对抗集第一层 11 条、第二层 11 条、第三层 11 条、第四层 13 条，共 **46 条**（正反成对 + 已知边界显式化，实跑 46/46 PASS）；另含中文专名替换对抗集 **20 条**（10 条应检出 / 10 条应放行，复用第四层 `has_hallucinated_warehouse_binding` 守卫，属可选增强、不构成自动校验承诺），合计 **66 条**，纳入 `scripts/llm_eval.py` 回归基线，实跑 **66/66 PASS**（即 46 + 20 = 66）。参数软边界 `coercion_warnings` 由 `collect_warnings()` 统一汇总到顶层 `warnings`（P1-F）。
 > **P2-F 声明式渲染范围披露**：`QUERY_RENDERERS` 已注册 4 个确定性查询渲染器（`query_inventory`/`inventory_summary`/`stock_movements`/`list_records`），并提供 `register_query_renderer()` 扩展入口；其余工具走 `FINAL_RESULT_TOOLS` 的 `meta.final_answer` 或通用 `render_tool_readable`，并非"27 个工具全部迁移"，新增工具无需改渲染代码即可复用通用路径。
 
 ### 6.4 审批状态机与执行器
@@ -1613,7 +1613,7 @@ AI 服务 50 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contrac
 - 算法业务前提（预测区间、权重、阈值、路径距离、仿真/MAPF/JOBASRP 口径等）逐条列在《算法假设与业务确认清单.md》，必须由客户/业务专家确认后才能作为决策依据。
 
 ### 9.5 验证结果（当前态）
-- 全量 pytest `464 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
+- 全量 pytest `703 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
 - 算法回测（可复跑 `scripts/algorithm_backtest.py`，详见《当前评测与证据基线.md》）：本地样例留出期 `forecast_demand` WMAPE 18.7%（302.41/1620.00）、MAPE 21.5%，仅 3 SKU / 11 标签 < 30、`insufficient_power`、全局 `decision_usable=false`；区间 `[0.8, 20]` 宽度 3.07×点预测、覆盖率 100% 但 pinball 1.572>1（劣于零宽参照），**仅作经验包络，不得用于决策**。
 - LLM 评测与测试覆盖度见《当前评测与证据基线.md》；现场验收前须用客户 50–100 条真实问法重跑 `--live`，合成与历史批次数字均不构成现场精度承诺。
 

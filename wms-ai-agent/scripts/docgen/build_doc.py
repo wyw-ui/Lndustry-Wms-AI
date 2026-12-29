@@ -128,8 +128,8 @@ add("""# WMS AI 全能力总览
 | 业务算法 | 12 个 | 第 5.1–5.3 章 |
 | 仿真算法 | 3 个 | 第 5.4 章 |
 | AI 端点 / WMS 端点 | __AI_ENDPOINT_COUNT__ / __WMS_ENDPOINT_COUNT__ | 契约真源 |
-| 全量测试 | __PYTEST_COUNT__ passed（当前批次） | 实测；历史批次 388 |
-| 评测与证据基线 | `scripts/test_coverage_report.py` / `scripts/agent_quality_eval.py` | 《当前评测与证据基线.md》（分类/四层/混沌用例数与离线评测） |
+| 全量测试 | __PYTEST_COUNT__ passed（当前批次） | 实测；历史批次 388 / 464 |
+| 评测与证据基线 | `scripts/test_coverage_report.py`（pytest 用例分类/四层/混沌统计，非行覆盖率）+ `scripts/core_algorithm_coverage.py`（核心算法行覆盖率 87.28%）+ `scripts/agent_quality_eval.py` | 《当前评测与证据基线.md》（两脚本并存、职责不同，均为离线证据） |
 | 算法实测 / 全菜单问答 | 14/14 PASS / 29/29 PASS | 历史批次实测 |
 | 模型 | qwen2.5:14b（Ollama/vLLM） | 部署配置 |
 
@@ -374,7 +374,7 @@ AGV 真实接入由 `AGV_DISPATCH_MODE=real_http` + `AGV_BASE_URL` 启用，默�
 
 #### 5.1.1 波次组合 `suggest_waves`
 功能：待成波出库订单按同仓/SKU 重合/同类目/优先级/就近库位/容量硬约束组合成波。**生产策略收敛为 AUTO/SKU/CATEGORY/PRIORITY 四种（推荐 AUTO）**；SAVINGS 与 SEED 已退出生产下拉。
-**策略口径**：SEED 已废弃——其 seed 排序键与 AUTO 完全一致，生产工具 `suggest_waves_tool` 直接拒绝 SEED，仅算法层保留等价性/LS 诊断入口。SAVINGS 仅优化 Clarke-Wright 物理距离、不进入综合收益目标；合成压力测试显示 150/300 单下其未聚合波次（2→6/2→10）与停留点显著劣于 AUTO、整体 score 高 6%-18%，因此仅在显式「距离优先」诊断请求时启用，并强制返回 `score_comparison` 对照 AUTO、禁止自动审批。仿真候选默认亦改为 AUTO。
+**策略口径**：SEED 已废弃——其 seed 排序键与 AUTO 完全一致，生产工具 `suggest_waves_tool` 直接拒绝 SEED，仅算法层保留等价性/LS 诊断入口。SAVINGS 仅优化 Clarke-Wright 物理距离、不进入综合收益目标；合成压力测试显示 150/300 单下其未聚合波次（2→6/2→10）与停留点显著劣于 AUTO、整体 score 高 6%-18%（其中**连续 ≥2 个批次各自严格 >10%** 才触发自动降级 `diagnostic_only`，非累计、6% 批次不触发，真源 `app/algorithms/wave.py::evaluate_savings_demotion`），因此仅在显式「距离优先」诊断请求时启用，并强制返回 `score_comparison` 对照 AUTO、禁止自动审批。仿真候选默认亦改为 AUTO。
 """ + code('app/algorithms/wave.py', 'suggest_waves', '生产分批策略的调度入口，含容量硬约束与锚点') + """
 > 分批核心：`_greedy_batches`（177）/ `_savings_batches`（243）/ `_seed_batches`（309），容量校验 `_capacity_ok`（115）。
 > **立库物理约束诊断**：适配器声明 `warehouse_type=asrs|asrs_3d|multilayer|multi_layer` 时默认启用 `physical` 诊断（非立库场景仍保持关闭以不扰动既有基线）；用真实库位坐标估算单波巷道数/拣货点数/堆垛机节拍占用（`physical_diagnostics`），**不擅改 score 与分波结果**。
@@ -508,7 +508,7 @@ AGV 真实接入由 `AGV_DISPATCH_MODE=real_http` + `AGV_BASE_URL` 启用，默�
 """ + code('app/agent/render.py', 'has_hallucinated_binding', '第四层：实体-数值绑定（拦 label swap）') + """
 > **四层同构**：第一层 `has_hallucinated_number` 增 `allowed_text` 参数，与二/三/四层一致放行用户原始问题中的数字（如"目标 100 件"），避免非查询类归纳被硬降级；实体错配仍由第四层绑定校验兜底。
 > 第二层只校验带分隔符的业务编码（SKU-A1 / K01-02-03 / RK-2024-001），须来自工具结果或用户问题；纯中文状态、PALLET 类展示值、纯数字不匹配，避免误伤。**已知不覆盖边界**：中文专名替换（上海仓→北京仓）本层不校验，由第四层仓名-数值绑定 `has_hallucinated_warehouse_binding` 与客户复核兜底。第三层覆盖 risk_level/severity 与订单/任务状态枚举（9=已出库终态、3=已完成），排除"降低风险"等动词前缀。第四层对单句唯一 SKU/仓名的数量做归属校验，拦截 label swap。
-> **对抗集覆盖**：第一层 11 条、第二层 11 条、第三层 11 条、第四层 13 条，共 46 条（正反成对 + 已知边界显式化），纳入 `scripts/llm_eval.py` 回归基线，实跑 46/46 PASS。参数软边界 `coercion_warnings` 由 `collect_warnings()` 统一汇总到顶层 `warnings`（P1-F）。
+> **对抗集覆盖（真源 `config/llm_eval_matrix.yaml::adversarial_cases`）**：四层白名单对抗集第一层 11 条、第二层 11 条、第三层 11 条、第四层 13 条，共 **46 条**（正反成对 + 已知边界显式化，实跑 46/46 PASS）；另含中文专名替换对抗集 **20 条**（10 条应检出 / 10 条应放行，复用第四层 `has_hallucinated_warehouse_binding` 守卫，属可选增强、不构成自动校验承诺），合计 **66 条**，纳入 `scripts/llm_eval.py` 回归基线，实跑 **66/66 PASS**（即 46 + 20 = 66）。参数软边界 `coercion_warnings` 由 `collect_warnings()` 统一汇总到顶层 `warnings`（P1-F）。
 > **P2-F 声明式渲染范围披露**：`QUERY_RENDERERS` 已注册 4 个确定性查询渲染器（`query_inventory`/`inventory_summary`/`stock_movements`/`list_records`），并提供 `register_query_renderer()` 扩展入口；其余工具走 `FINAL_RESULT_TOOLS` 的 `meta.final_answer` 或通用 `render_tool_readable`，并非"27 个工具全部迁移"，新增工具无需改渲染代码即可复用通用路径。
 
 ### 6.4 审批状态机与执行器
@@ -728,7 +728,7 @@ content = content.replace(
 ).replace(
     # 实测数字由环境变量注入（PYTEST_COUNT=422 python build_doc.py），
     # 避免生成器硬编码与真实 pytest 结果漂移。
-    '__PYTEST_COUNT__', os.environ.get('PYTEST_COUNT', '464')
+    '__PYTEST_COUNT__', os.environ.get('PYTEST_COUNT', '703')
 )
 out = Path('docs/WMS-AI全能力总览.md')
 out.write_text(content, encoding='utf-8')

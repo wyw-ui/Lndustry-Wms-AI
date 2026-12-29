@@ -205,7 +205,27 @@ def generate_markdown(data: dict[str, Any]) -> str:
             f"`{target}` | {mapping.get('idempotency', '-')} |"
         )
 
-    lines.extend(["", "## 五、注意事项", ""])
+    lines.extend(
+        [
+            "",
+            "## 五、执行幂等口径与注意事项",
+            "",
+            "> 本节由 `scripts/generate_contract_clients.py` 直接从 `config/api-contract.json::executionIdempotency` 派生，禁止手改。",
+            "",
+            "### 5.1 执行幂等口径",
+            "",
+        ]
+    )
+    idemp = data.get("executionIdempotency") or {}
+    lines.append(f"- `supported`: `{str(bool(idemp.get('supported'))).lower()}`")
+    lines.append(f"- `scope`: {json.dumps(idemp.get('scope') or [], ensure_ascii=False)}（**仅覆盖该端点，不代表全端点统一幂等**）")
+    if idemp.get("strategy"):
+        lines.append(f"- 策略：{idemp['strategy']}")
+    if idemp.get("aiSideGuard"):
+        lines.append(f"- AI 侧护栏：{idemp['aiSideGuard']}")
+    for item in idemp.get("unsupportedScopes") or []:
+        lines.append(f"- 不覆盖 `{item.get('scope', '-')}`：{item.get('reason', '-')}")
+    lines.extend(["", "### 5.2 注意事项", ""])
     for note in data.get("notes") or []:
         lines.append(f"- {note}")
     lines.extend(

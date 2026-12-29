@@ -39,6 +39,10 @@ def test_suggest_reslot_keeps_samples_for_any_warehouse_argument(monkeypatch) ->
             if section == "reslot" else orig(section)
         ),
     )
+    # 离线样例库为静态快照（max_day=2026-12-23）：8 周窗口若跟随 datetime.now()
+    # 会随日期推进逐条滑出历史样本，导致 >=100 的时间相关假失败。
+    # 用 decision_time()（算法历史回放唯一时间入口）固定到样例快照时点，保持断言强度。
+    monkeypatch.setattr(at, "decision_time", lambda: datetime(2026, 12, 23, 12, 0, 0))
     adapter = _adapter()
     registry = register_algorithm_tools(build_inventory_tools(adapter), adapter)
     for warehouse_code in (None, "ck1", "ck2", "WRONG"):

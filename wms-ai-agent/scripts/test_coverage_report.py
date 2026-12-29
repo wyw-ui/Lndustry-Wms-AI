@@ -132,7 +132,7 @@ def hallucination_layer_counts() -> dict[str, Any]:
 def build_report() -> dict[str, Any]:
     nodes = collect_node_ids()
     return {
-        "batch": "当前批次（第 42 轮逐条复核闭环后）",
+        "batch": "当前批次（与 docs/当前评测与证据基线.md 同步）",
         "metric_definition": "pytest --collect-only 用例数分类统计 + 防幻觉守卫源码引用与对抗集分布；非代码行覆盖率",
         "collection": classify(nodes),
         "hallucination_layers": hallucination_layer_counts(),
