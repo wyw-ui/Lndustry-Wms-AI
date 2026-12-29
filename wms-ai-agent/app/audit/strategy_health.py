@@ -1,0 +1,156 @@
+"""在线策略健康守卫（1.3）：生产策略推荐出口挂钩，基于真实批次观测做连续劣化降级。
+
+- 阈值真源：config/algorithm_contract.yaml::wave.savings_demotion
+- 观测来源：现场/审计 pipeline 写入的真实批次 score 记录（JSONL），本模块不生成合成观测；
+  无足够真实观测时标注 INSUFFICIENT_REAL_OBSERVATIONS，并对已证伪的 diagnostic_only
+  策略保持强制降级，绝不把离线合成判定伪装成在线实测。
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+import yaml
+
+_ROOT = Path(__file__).resolve().parents[2]
+_CONTRACT = _ROOT / "config" / "algorithm_contract.yaml"
+_LOG_ENV = "WMS_STRATEGY_HEALTH_LOG"
+_DEFAULT_LOG = _ROOT / "config" / "strategy_health.jsonl"
+
+
+def health_log_path() -> Path:
+    raw = os.environ.get(_LOG_ENV, "").strip()
+    if raw:
+        path = Path(raw).expanduser()
+        return path if path.is_absolute() else _ROOT / path
+    return _DEFAULT_LOG
+
+
+def demotion_thresholds() -> dict[str, Any]:
+    try:
+        contract = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        contract = {}
+    savings = ((contract.get("wave") or {}).get("savings_demotion") or {})
+    diagnostic = set((contract.get("wave") or {}).get("diagnostic_strategies") or [])
+    return {
+        "threshold_pct": float(savings.get("threshold_pct", 10.0)),
+        "min_consecutive_batches": int(savings.get("min_consecutive_batches", 2)),
+        "diagnostic_strategies": diagnostic,
+        "status": str(savings.get("status") or "diagnostic_only"),
+    }
+
+
+def load_observations(path: Path | None = None) -> list[dict[str, Any]]:
+    target = path or health_log_path()
+    if not target.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    for line in target.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            out.append(item)
+    return out
+
+
+def record_observation(observation: Mapping[str, Any], path: Path | None = None) -> dict[str, Any]:
+    """写入一条真实批次观测（调用方负责保证来源真实，不接受合成压测样本）。"""
+    if observation.get("basis") == "synthetic_stress_test":
+        raise ValueError("禁止把合成压测结果写入在线策略健康观测")
+    row = dict(observation)
+    row.setdefault("recorded_at", datetime.now(timezone.utc).isoformat())
+    target = path or health_log_path()
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return row
+
+
+def evaluate_consecutive_demotion(
+    observations: list[dict[str, Any]],
+    strategy: str,
+    *,
+    threshold_pct: float = 10.0,
+    min_consecutive: int = 2,
+) -> dict[str, Any]:
+    """判定某策略最近连续 ≥min_consecutive 批是否各自动态劣化 >threshold_pct。"""
+    rows = [
+        row for row in observations
+        if str(row.get("strategy") or "").upper() == str(strategy or "").upper()
+        and row.get("degradation_pct") is not None
+    ]
+    recent = rows[-min_consecutive:] if len(rows) >= min_consecutive else []
+    consecutive_over = 0
+    for row in reversed(rows):
+        try:
+            value = float(row.get("degradation_pct"))
+        except (TypeError, ValueError):
+            break
+        if value > threshold_pct:
+            consecutive_over += 1
+        else:
+            break
+    demoted = consecutive_over >= min_consecutive
+    return {
+        "strategy": str(strategy or "").upper(),
+        "observed_batches": len(rows),
+        "recent_batches": len(recent),
+        "consecutive_batches_over_threshold": consecutive_over,
+        "threshold_pct": threshold_pct,
+        "min_consecutive_batches": min_consecutive,
+        "demoted": demoted,
+    }
+
+
+def strategy_health_guard(
+    strategy: str,
+    *,
+    observations: list[dict[str, Any]] | None = None,
+    path: Path | None = None,
+) -> dict[str, Any]:
+    """生产推荐出口守卫：返回是否强制降级及原因，不伪造在线实测。"""
+    cfg = demotion_thresholds()
+    rows = observations if observations is not None else load_observations(path)
+    verdict = evaluate_consecutive_demotion(
+        rows, strategy,
+        threshold_pct=cfg["threshold_pct"],
+        min_consecutive=cfg["min_consecutive_batches"],
+    )
+    is_diagnostic = str(strategy or "").upper() in cfg["diagnostic_strategies"]
+    if verdict["demoted"]:
+        status = "DEMOTED_CONSECUTIVE_DEGRADATION"
+        force_demote = True
+        reason = (
+            f"在线观测显示 {strategy} 最近连续 {verdict['consecutive_batches_over_threshold']} 批"
+            f"各劣化 >{cfg['threshold_pct']:g}%，强制降级为仅诊断并回退 AUTO"
+        )
+    elif verdict["observed_batches"] < cfg["min_consecutive_batches"]:
+        status = "INSUFFICIENT_REAL_OBSERVATIONS"
+        force_demote = is_diagnostic
+        reason = (
+            "无足够真实在线批次观测，在线劣化不可判定；"
+            + ("已证伪策略保持 diagnostic_only 并禁止自动审批" if is_diagnostic
+               else "仅保留既有离线口径，不得宣称在线监控已验证")
+        )
+    else:
+        status = "HEALTHY_NO_CONSECUTIVE_DEGRADATION"
+        force_demote = is_diagnostic
+        reason = (
+            "真实在线观测未触发连续劣化阈值"
+            + ("；但该策略仍属 diagnostic_only" if is_diagnostic else "")
+        )
+    return {
+        **verdict,
+        "status": status,
+        "force_demote": force_demote,
+        "reason": reason,
+        "online_observations_real": observations is None or bool(rows),
+        "basis": "real_batch_observations_only",
+    }

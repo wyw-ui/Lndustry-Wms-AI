@@ -249,7 +249,23 @@ def _physical_diagnostics(
         warnings.append("波次无可映射库位坐标，物理约束未计算（不得据 empty 判定拥堵低）")
     if raw_axis not in {"row", "col"}:
         warnings.append(axis_note)
-    # P0-3：单点节拍/上限未标定时不得用假设值告警放行；fail-closed 并标 blocking。
+    # P0-3 / 深度审查 1.2：逐字段 fail-closed——已标定且非零的字段独立启用并参与计算，
+    # 未标定字段单独阻断并披露，不再因单个未标定字段连坐浪费已标定的节拍数据。
+    field_values = {
+        "stacker_minutes_per_stop": per_stop_min,
+        "max_aisles_per_wave": max_aisles,
+        "max_stops_per_wave": max_stops,
+        "max_wave_minutes": max_wave_minutes,
+    }
+    field_calibration = {
+        key: {
+            "value": value if value > 0 else None,
+            "calibrated": value > 0,
+            "enabled": value > 0,
+        }
+        for key, value in field_values.items()
+    }
+    uncalibrated_fields = [key for key, value in field_values.items() if value <= 0]
     explicit_cal = cfg.get("physical_calibrated")
     calibrated = (
         bool(explicit_cal)
@@ -257,16 +273,21 @@ def _physical_diagnostics(
         else (per_stop_min > 0 and (max_aisles > 0 or max_stops > 0 or max_wave_minutes > 0))
     )
     require_calibration = bool(cfg.get("require_calibration", True))
-    uncalibrated_fail_closed = (not calibrated) and require_calibration
-    if uncalibrated_fail_closed:
+    uncalibrated_fail_closed = bool(uncalibrated_fields) and require_calibration
+    if uncalibrated_fields:
         warnings.append(
-            "立库物理约束参数未标定（单点节拍/巷道或拣货点上限为 0）："
-            "不得用假设值放行建议，已标 blocking=true，须现场标定设备节拍后重算或人工拆分"
+            "立库物理约束存在未标定字段（值为 0）："
+            + "、".join(uncalibrated_fields)
+            + "；已标定字段照常参与估算，未标定字段逐项 fail-closed（blocking=true），"
+            "不得用假设值放行建议，须现场标定后重算或人工拆分"
         )
     blocking = bool(warnings) or uncalibrated_fail_closed
     return {
         "data_source": "simulation" if calibrated else "uncalibrated",
         "calibrated": calibrated,
+        "all_fields_calibrated": not uncalibrated_fields,
+        "field_calibration": field_calibration,
+        "uncalibrated_fields": uncalibrated_fields,
         "fail_closed": uncalibrated_fail_closed,
         "blocking": blocking,
         "suggestion": "需人工拆分" if blocking else "可按人工确认流程执行",

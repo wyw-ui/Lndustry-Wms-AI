@@ -13,7 +13,8 @@ python acceptance/run_preflight.py
 
 输出 `acceptance/preflight_report.json`（默认仅预览、不写 `release_gate.json`）。确认：
 - `release_allowed=false`、`blockers=["G-1","G-2","G-3","G-4","G-5"]`、`machine_blocker_ids=[]`（**已移除打包新鲜度门禁，不再检查一键包**）；
-- 各证据模板齐备；`acceptance/evidence/` 下不存在 AI 自编样本。
+- 各证据模板齐备；`acceptance/evidence/` 下不存在 AI 自编样本；
+- `evidence_hash_checks` 逐门禁可见；未绑定 `evidence_sha256` 的门禁列在 `evidence_hash_unverified_gates`，本地可读证据一旦被篡改即自动降回 BLOCKED。
 - 若现场已提供真实 `candidate_pool.json` + `sampling_log.json`，附加 `--g5-candidate/--g5-log/--g5-report` 做 G-5 抽样复算（见第 5 步）。
 
 ## 1. G-1｜单账号知情接受 / 审计列拆分
@@ -30,6 +31,7 @@ python acceptance/run_preflight.py
 - **责任角色**：WMS 后端负责人 + 客户代表。
 - **前置**：AI 侧 `api.execution_requires_backend_idempotency=false` 维持 fail-closed；**不得仅凭 `api.idempotency.enabled=true` 宣称全端点幂等**（仅 `wmsAiExecution.create` 已落地）。
 - **现场动作**：在 WMS 后端为三端点登记唯一键，按 `G2_backend_idempotency_evidence_template.md` 完成双实例并发 / 重启重放联调并出具报告；确认就绪后方可将 `api.execution_requires_backend_idempotency` 设 `true`。若客户选择保持 `false`，须在 G-2 签字接受多实例重复下发风险。
+- **AI 侧逐次知情缓解（不替代后端唯一键）**：保持 `false` 期间，审批涉及 `wmsWave.addWave` / `wmsWave.issue` / `wmsRack3D.createTask` 的建议时，每次 `POST /suggestions/{id}/approve` 必须在 `risk_acknowledgement` 填写「我已知晓本次下发可能重复」，否则 400 拒绝；审批请求的 `X-Request-ID` / 客户端 IP / User-Agent / 时间戳 / `suggestion_id` 会话指纹写入 `approval_log.detail_json`（不验证身份，仅供争议交叉比对）。
 - **证据模板**：`G2_backend_idempotency_evidence_template.md`。
 
 ## 3. G-3｜≥20 条真实任务回放与现场标定
@@ -66,10 +68,16 @@ python acceptance/run_preflight.py
 
 ## 6. 签字与放行核对
 
-1. 五道门禁的 `evidence_ref` 统一指向受控归档路径，纸质/电子签字栏与 `config/release_gate.json` 引用同一路径（见 `docs/现场验收checklist.md` 第 15 节与签字栏）。
-2. 完成后运行：
+1. 五道门禁的 `evidence_ref` 统一指向受控归档路径，纸质/电子签字栏与 `config/release_gate.json` 引用同一路径（见 `docs/现场验收checklist.md` 第 15 节与签字栏）。若证据文件本机可读，须同时填写 `evidence_sha256`（SHA-256），`GET /release-gate` 每次重算比对，不一致即自动降回 BLOCKED；受控归档路径本机不可读时标注 `CONTROLLED_ARCHIVE_UNREADABLE`，不得伪称已校验哈希。
+2. 现场证据哈希若要驱动 `forecast.global_decision_usable` 从 `false` 翻转为 `true`，须另填 `config/decision_usable_attestation.json`（绑定 G-3/G-4 签字证据哈希与回放报告哈希），否则 CI `check_algorithm_contract.py` 直接拒绝。
+3. 完成后运行：
    ```bash
    python -c "from app.release_gate import load_release_gate; import json; print(json.dumps(load_release_gate(), ensure_ascii=False, indent=2))"
    ```
    确认 `release_allowed=true` 且 `blockers=[]`。
-3. 其余非 G 门禁项（55 项假设逐项确认、FE-DEBT-1 人工签收、TS7 复跑等）按各自清单独立完成，不得混入 G-1~G-5 机器判定。
+4. 其余非 G 门禁项（55 项假设逐项确认、FE-DEBT-1 人工签收、TS7 复跑等）按各自清单独立完成，不得混入 G-1~G-5 机器判定。
+
+## 7. 在线运行期信号（G-5 周度复核输入）
+
+- 注入拒答只记录脱敏指纹（SHA-256 + 命中类别 + 时间）至 `config/shadow_blocklist.jsonl`，不存原文；现场工程师每周调用 `intent_router.shadow_blocklist_stats()` 抽样复核误拦，结果回写 G-5 盲评指标与策略迭代记录。
+- 策略推荐出口挂 `strategy_health_guard`：仅在真实批次观测（不得写入 `synthetic_stress_test` 样本）连续 ≥2 批劣化 >10% 时强制降级；无真实观测时标注 `INSUFFICIENT_REAL_OBSERVATIONS`，不得宣称在线监控已验证。

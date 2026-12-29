@@ -6,7 +6,7 @@ import os
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 try:
     import yaml
@@ -71,6 +71,41 @@ _WAVE_CONFIG_INTENT_RE = re.compile(
 _STRATEGY_INTENT_RE = re.compile(
     r"(作业策略|分配规则|策略类型|新建策略|新增策略|修改策略|编辑策略|更新策略|填一个策略)"
 )
+# 表单改写/模糊表述消歧：凡同时出现「波次」与「策略/配置」，一律归 wave_strategy_config，
+# 不交给 14B 自由分类，避免与作业策略表单分叉。
+_WAVE_STRATEGY_DISAMBIG_RE = re.compile(
+    r"(波次|分波|巷道|堆垛机).*(策略|配置|规则)|(策略|配置|规则).*(波次|分波|巷道|堆垛机)"
+)
+_FORM_ACTION_RE = re.compile(r"(新建|新增|填写|填一个|录入|修改|更改|改一下|改下|编辑|更新|调整|配置)")
+
+
+def form_candidates(question: str, forms: Mapping[str, Any]) -> list[tuple[str, int]]:
+    """按 intent_hints 命中长度给出闭集表单候选（用于消歧与 few-shot 注入）。"""
+    text = str(question or "")
+    scored: dict[str, int] = {}
+    for key, form in forms.items():
+        hits = [len(str(h)) for h in (form.get("intent_hints") or []) if h and str(h) in text]
+        if hits:
+            scored[key] = max(hits)
+    return sorted(scored.items(), key=lambda item: item[1], reverse=True)
+
+
+def disambiguate_form(question: str, forms: Mapping[str, Any]) -> str | None:
+    """正则与 LLM 路径共享的确定性消歧，保证同一意图只落到同一表单。"""
+    text = str(question or "")
+    if _MAINTENANCE_INTENT_RE.search(text) and not re.search(
+        r"(设备档案|保养周期|设备IP|协议类型)", text, re.IGNORECASE
+    ):
+        return "device_maintenance" if "device_maintenance" in forms else None
+    if _DEVICE_PROFILE_INTENT_RE.search(text):
+        return "device" if "device" in forms else None
+    if _WAVE_CONFIG_INTENT_RE.search(text) or (
+        _WAVE_STRATEGY_DISAMBIG_RE.search(text) and _FORM_ACTION_RE.search(text)
+    ):
+        return "wave_strategy_config" if "wave_strategy_config" in forms else None
+    if _STRATEGY_INTENT_RE.search(text):
+        return "strategy" if "strategy" in forms else None
+    return None
 
 
 async def detect_form(question: str, client: Any) -> str | None:
@@ -79,25 +114,25 @@ async def detect_form(question: str, client: Any) -> str | None:
     if not forms:
         return None
     text = str(question or "")
-    if _MAINTENANCE_INTENT_RE.search(text) and not re.search(
-        r"(设备档案|保养周期|设备IP|协议类型)", text, re.IGNORECASE
-    ):
-        return "device_maintenance" if "device_maintenance" in forms else None
-    if _DEVICE_PROFILE_INTENT_RE.search(text):
-        return "device" if "device" in forms else None
-    # 波次配置优先于作业策略：用户说「波次」时不应落到作业策略上。
-    if _WAVE_CONFIG_INTENT_RE.search(text):
-        return "wave_strategy_config" if "wave_strategy_config" in forms else None
-    if _STRATEGY_INTENT_RE.search(text):
-        return "strategy" if "strategy" in forms else None
+    deterministic = disambiguate_form(text, forms)
+    if deterministic:
+        return deterministic
+    candidates = form_candidates(text, forms)
     lines = []
     for key, form in forms.items():
         hints = "、".join(str(h) for h in (form.get("intent_hints") or [])[:6])
         lines.append(f"- {key}（{form.get('title', key)}）：{hints}")
+    candidate_note = (
+        "候选消歧提示（按语义匹配度）：" + "、".join(key for key, _ in candidates[:3])
+        if candidates else "候选消歧提示：无明确候选，须严格按表单职责判断或输出 none"
+    )
     prompt = (
         "你是意图分类器。判断用户是否想「新建/填写/修改一张业务表单」（如入库单、出库单、移库单、物料档案等）。\n"
-        "可选表单：\n" + "\n".join(lines) + "\n"
+        "可选表单（闭集，只能从中选一个 key 或 none）：\n" + "\n".join(lines) + "\n"
+        + candidate_note + "\n"
         "规则：只有用户明确表达要新建/录入/填写/修改某张单据时才归类；单纯查询（查库存、看建议、问预测、问有哪些）一律输出 none。\n"
+        "涉及「波次配置/波次策略配置」时必须输出 wave_strategy_config，不得输出 strategy；"
+        "涉及「作业策略/分配规则」时才输出 strategy。\n"
         "只输出表单 key 或 none，不要解释。\n"
         f"用户说：{question}\n输出："
     )
@@ -110,7 +145,9 @@ async def detect_form(question: str, client: Any) -> str | None:
         _logger.warning("表单意图识别失败: %s", exc)
         return None
     if answer in forms:
-        return answer
+        # LLM 输出与确定性消歧冲突时，以实体专属消歧为准，避免表单分叉。
+        llm_disambig = disambiguate_form(f"{text} {answer}", forms)
+        return llm_disambig or answer
 
     hint_pairs = [
         (str(hint), key)

@@ -17,13 +17,13 @@ def test_pytest_count_is_consistent_across_active_docs():
     """总览 4 处与当前评测统一为 697，历史 388/464 仅作历史标注。"""
     overview = OVERVIEW.read_text(encoding="utf-8")
     evidence = EVIDENCE.read_text(encoding="utf-8")
-    assert overview.count("703 passed") == 4
+    assert overview.count("714 passed") == 4
     assert "464 passed" not in overview and "464 passed" not in evidence
-    assert "697 passed" not in evidence
+    assert "697 passed" not in evidence and "703 passed" not in evidence
     assert "历史批次 388 / 464" in overview
-    assert "703 passed, 1 warning" in evidence
+    assert "714 passed, 1 warning" in evidence
     builder = (ROOT / "scripts/docgen/build_doc.py").read_text(encoding="utf-8")
-    assert "'PYTEST_COUNT', '703'" in builder
+    assert "'PYTEST_COUNT', '714'" in builder
 
 
 def test_adversarial_66_equals_four_layer_46_plus_chinese_proper_noun_20():

@@ -454,6 +454,9 @@ class AuditStore:
         detail_field: str,
         detail_value: str,
         approver_verified: str | None = None,
+        session_fingerprint: dict | None = None,
+        duplicate_dispatch_risk: bool = False,
+        risk_acknowledgement: str | None = None,
     ) -> dict:
         next_status = transition("pending", action)
         connection = pymysql.connect(
@@ -497,22 +500,28 @@ class AuditStore:
                     )
                 # P0-4：自述与认证身份分字段留痕；当前单账号口径 approver_verified 为空，
                 # 仅作现场知情记录，明确标注不可信，不满足 GMP/FDA 21 CFR Part 11 等合规审计。
-                self._log(
-                    cursor,
-                    suggestion_id,
-                    action,
-                    actor,
-                    {
-                        "from": current.get("status"),
-                        "to": next_status,
-                        detail_field: detail_value,
-                        "approver_claimed": actor,
-                        "approver_verified": approver_verified,
-                        "approval_identity_status": (
-                            "verified" if approver_verified else "unverified_claimed_only"
-                        ),
-                    },
-                )
+                import hashlib
+                import json
+                detail = {
+                    "from": current.get("status"),
+                    "to": next_status,
+                    detail_field: detail_value,
+                    "approver_claimed": actor,
+                    "approver_verified": approver_verified,
+                    "approval_identity_status": (
+                        "verified" if approver_verified else "unverified_claimed_only"
+                    ),
+                }
+                if session_fingerprint:
+                    # 3.2 弱审计增强：不验证身份，仅提供争议交叉比对锚点。
+                    detail["session_fingerprint"] = session_fingerprint
+                    detail["session_fingerprint_sha256"] = hashlib.sha256(
+                        json.dumps(session_fingerprint, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    ).hexdigest()
+                if duplicate_dispatch_risk:
+                    detail["duplicate_dispatch_risk"] = True
+                    detail["risk_acknowledgement"] = risk_acknowledgement
+                self._log(cursor, suggestion_id, action, actor, detail)
             connection.commit()
         except Exception:
             connection.rollback()
@@ -524,17 +533,23 @@ class AuditStore:
     def approve(
         self, suggestion_id: int, approver: str, note: str,
         approver_verified: str | None = None,
+        session_fingerprint: dict | None = None,
+        duplicate_dispatch_risk: bool = False,
+        risk_acknowledgement: str | None = None,
     ) -> dict:
         return self._approve_or_reject(
-            suggestion_id, "approve", approver, "note", note, approver_verified
+            suggestion_id, "approve", approver, "note", note, approver_verified,
+            session_fingerprint, duplicate_dispatch_risk, risk_acknowledgement,
         )
 
     def reject(
         self, suggestion_id: int, approver: str, reason: str,
         approver_verified: str | None = None,
+        session_fingerprint: dict | None = None,
     ) -> dict:
         return self._approve_or_reject(
-            suggestion_id, "reject", approver, "reason", reason, approver_verified
+            suggestion_id, "reject", approver, "reason", reason, approver_verified,
+            session_fingerprint,
         )
 
     def _transition_status(

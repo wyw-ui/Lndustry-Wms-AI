@@ -1,6 +1,6 @@
 # WMS AI 全能力总览
 
-> **当前态**：契约 1.1.4；全量 `pytest 703 passed, 1 warning`；世界模型契约 `world_model_contract.yaml(1.0.0)`。`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），真源为 `config/world_model_contract.yaml` + `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
+> **当前态**：契约 1.1.4；全量 `pytest 714 passed, 1 warning`；世界模型契约 `world_model_contract.yaml(1.0.0)`。`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），真源为 `config/world_model_contract.yaml` + `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
 > **对外口径**：代码侧工程收口完成，**发布未就绪**——`GET /release-gate` 默认 `release_allowed=false`，G-1~G-5 未签；机器阻断以 `/release-gate` 实时计算为准（单账号下 M-1=`NOT_APPLICABLE_SINGLE_ACCOUNT`，切换多账号即恒 BLOCKED；已移除部署包新鲜度门禁，不参与放行判定）。消除前不得称「工程可交付」，决策质量待客户真实数据验收。
 > **阅读约定**：每项能力标注数据来源（真实 / 软件仿真 / 样例验证 / 未连接），不冒充真实；边界与口径就地写在对应能力处，第 9 章只做主题归纳与机器校验锚点。源码片段由 `scripts/docgen/extract_code.py` 实时抽取（默认节选前 20 行，完整源码以仓库代码为准），CI 逐段校验防漂移；口径真源见 `config/algorithm_contract.yaml`、`config/api-contract.json`、`config/world_model_contract.yaml`、`config/write_tool_contract.yaml`、`app/audit/state.py`、`config/release_gate.json`。
 
@@ -59,7 +59,7 @@
 | 业务算法 | 12 个 | 第 5.1–5.3 章 |
 | 仿真算法 | 3 个 | 第 5.4 章 |
 | AI 端点 / WMS 端点 | 50 / 280 | 契约真源 |
-| 全量测试 | 703 passed（当前批次） | 实测；历史批次 388 / 464 |
+| 全量测试 | 714 passed（当前批次） | 实测；历史批次 388 / 464 |
 | 评测与证据基线 | `scripts/test_coverage_report.py`（pytest 用例分类/四层/混沌统计，非行覆盖率）+ `scripts/core_algorithm_coverage.py`（核心算法行覆盖率 87.28%）+ `scripts/agent_quality_eval.py` | 《当前评测与证据基线.md》（两脚本并存、职责不同，均为离线证据） |
 | 算法实测 / 全菜单问答 | 14/14 PASS / 29/29 PASS | 历史批次实测 |
 | 模型 | qwen2.5:14b（Ollama/vLLM） | 部署配置 |
@@ -188,7 +188,7 @@ flowchart LR
 | asyncua | OPC UA 只读通道（复用后台） |
 | PyYAML | 18 份配置热加载（算法参数/意图/表单/字段/审计/契约等） |
 | httpx | 调用 WMS 后端 API（后台融合推荐、ApiExecutor） |
-| pytest | 全量测试（703 passed，当前批次） |
+| pytest | 全量测试（714 passed，当前批次） |
 | ruff | lint（CI 语法门槛必过，完整规则报告不阻断） |
 
 ### 3.3 健壮性与回归用环境变量
@@ -306,7 +306,7 @@ AGV 真实接入由 `AGV_DISPATCH_MODE=real_http` + `AGV_BASE_URL` 启用，默�
 #### 5.1.1 波次组合 `suggest_waves`
 功能：待成波出库订单按同仓/SKU 重合/同类目/优先级/就近库位/容量硬约束组合成波。**生产策略收敛为 AUTO/SKU/CATEGORY/PRIORITY 四种（推荐 AUTO）**；SAVINGS 与 SEED 已退出生产下拉。
 **策略口径**：SEED 已废弃——其 seed 排序键与 AUTO 完全一致，生产工具 `suggest_waves_tool` 直接拒绝 SEED，仅算法层保留等价性/LS 诊断入口。SAVINGS 仅优化 Clarke-Wright 物理距离、不进入综合收益目标；合成压力测试显示 150/300 单下其未聚合波次（2→6/2→10）与停留点显著劣于 AUTO、整体 score 高 6%-18%（其中**连续 ≥2 个批次各自严格 >10%** 才触发自动降级 `diagnostic_only`，非累计、6% 批次不触发，真源 `app/algorithms/wave.py::evaluate_savings_demotion`），因此仅在显式「距离优先」诊断请求时启用，并强制返回 `score_comparison` 对照 AUTO、禁止自动审批。仿真候选默认亦改为 AUTO。
-**源码**：`wms-ai-agent/app/algorithms/wave.py:740-905`　·　生产分批策略的调度入口，含容量硬约束与锚点
+**源码**：`wms-ai-agent/app/algorithms/wave.py:761-926`　·　生产分批策略的调度入口，含容量硬约束与锚点
 
 ```python
 def suggest_waves(
@@ -335,7 +335,7 @@ def suggest_waves(
 > 分批核心：`_greedy_batches`（177）/ `_savings_batches`（243）/ `_seed_batches`（309），容量校验 `_capacity_ok`（115）。
 > **立库物理约束诊断**：适配器声明 `warehouse_type=asrs|asrs_3d|multilayer|multi_layer` 时默认启用 `physical` 诊断（非立库场景仍保持关闭以不扰动既有基线）；用真实库位坐标估算单波巷道数/拣货点数/堆垛机节拍占用（`physical_diagnostics`），**不擅改 score 与分波结果**。
 > **超限或单点节拍/上限未标定时 `physical_diagnostics.blocking=true`、`suggestion_center_whitelisted=false`、`fail_closed=true`（未标定）**，主链路 `_record_suggestion_calls` 按 `blocking` 真阻断，blocking 波次不写入建议中心、不可审批执行，并计数 `blocking_suggestions_excluded`；工具层 meta 汇总 `blocking_waves` 提示人工拆分/现场标定。标定前不得用假设值放行。
-**源码**：`wms-ai-agent/app/algorithms/wave.py:188-290`　·　P0-3 未标定 fail-closed 与 blocking 判定
+**源码**：`wms-ai-agent/app/algorithms/wave.py:188-311`　·　P0-3 未标定 fail-closed 与 blocking 判定
 
 ```python
 def _physical_diagnostics(
@@ -527,7 +527,7 @@ def suggest_reslot(
 
 #### 5.1.4 拣货路径 `suggest_pick_path`
 功能：NEAREST 最近邻 / S_SHAPE 蛇形 / RETURN 返回型路径规划，拥堵与设备口径与公式一致。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:2005-2176`　·　路径策略与耗时计算
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:2026-2197`　·　路径策略与耗时计算
 
 ```python
 def suggest_pick_path(
@@ -565,7 +565,7 @@ def suggest_pick_path(
 #### 5.2.1 需求预测 `forecast_demand`
 功能：近 8 周出库流水预测未来 N 天需求量、趋势与预估区间；含完整日期补零与单日样本除零修复。
 **区间口径**：`forecast.interval_mode=auto`——训练样本 ≥ `min_seasonal_samples`（14）时自动采用滚动留出残差 τ 经验分位数区间（`interval_source=滚动留出残差 τ 分位数`；属经验分位数包络，不是参数化统计置信区间）；样本不足时降级固定比例包络并输出 `interval_degraded=true` 明确披露「样本不足，区间为启发式包络」。**当前合成回测仅 3 SKU / 11 留出标签，留出评估固定 `[0.8,20]` 是配置经验包络（逐 SKU 来源可为残差分位数或经验包络，均非统计置信区间），pinball 均值 1.572>1 且全局 `decision_usable=false`；样本 <30 或统计功效 `insufficient_power` 时全局不可用，不得只逐 SKU 宣称可用。** 权威实况见《当前评测与证据基线.md》与 `docs/ai-fulltest/algorithm-backtest-2026-12-19.json::interval_origin`。显式 `envelope` / `residual` 可覆盖。另提供 `trend_mode=deseasonalized` 去季节趋势（默认 `legacy` 保持基线）与 `match_mode=exact|contains|all|ambiguous`（包含匹配歧义拒绝）。**N-5 / D-3 包含匹配收紧**：编码仅全词/前缀匹配（边界字符非字母数字）、物料名按分隔符切词后全词/前缀匹配，后缀匹配由 `name_match_suffix` 显式开启（默认 `false`，因目标客户默认「编码在前」命名规范，避免搜 `AB` 误命中「物料-AB」），避免搜 `AB` 误并 `ABC`/`ABD`；`max_contains_matches` 默认收紧为 2，命中 >上限输出 `ambiguous` + `matched_codes`/`candidates` 要求澄清，命中 ≤上限时每条结果附 `matched_codes` 与 `method_display` 披露实际匹配到的编码及区间来源；编码在后的客户须业务签字后开启后缀。滚动留出质量评估输出 WMAPE/MAPE/bias 与逐 SKU 低置信降级，见 `/analytics/forecast-accuracy`。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:90-502`　·　时间序列预测主函数
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:90-511`　·　时间序列预测主函数
 
 ```python
 def forecast_demand(
@@ -594,7 +594,7 @@ def forecast_demand(
 
 #### 5.2.2 缺货预测 `predict_stockout`
 功能：预测需求 × 可用库存 × 预警阈值算缺货天数与高中低风险；在途入库已纳入计算。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:699-842`　·　在途口径见 _in_transit_summary
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:708-857`　·　在途口径见 _in_transit_summary
 
 ```python
 def predict_stockout(
@@ -623,7 +623,7 @@ def predict_stockout(
 **就地边界**：
 - 在途到货日契约：`_in_transit_summary` 保证 `estimated_count>0` 时 `arrival_days=default_days`（非 None）；本函数另有 `arrival_days is None` 保守分支（到货未知不计入在途），防上游新增"不估算"路径后误判。
 - 跨仓：检测单仓低于各自安全库存的缺口时升级为高风险并在 `warehouse_shortages` 与 warnings 披露，避免全局聚合掩盖单仓不足。主片段仅展示函数前段，跨仓消费真源由 `extract_code.py::LINE_SPANS` 按真实行区间自动抽取：
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1145-1156`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1160-1171`
 
 ```python
         shortage_details = _warehouse_shortage_details(sku_id, inventory, warnings)
@@ -644,7 +644,7 @@ def predict_stockout(
 
 #### 5.2.3 动态补货 `suggest_replenishment`
 功能：预测需求 × 补货周期 − 可用库存，算动态补货量与触发原因，替代固定阈值。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:845-1233`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:860-1254`
 
 ```python
 def suggest_replenishment(
@@ -678,7 +678,7 @@ def suggest_replenishment(
 
 #### 5.2.4 跨仓调拨 `suggest_transfer`
 功能：从有货仓调到缺货仓，算数量/源目标仓/在途口径；修正预测缺口计算。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1236-1407`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1257-1428`
 
 ```python
 def suggest_transfer(
@@ -708,7 +708,7 @@ def suggest_transfer(
 #### 5.2.5 人力预测 `forecast_labor`
 功能：按历史订单/任务/拣选行预测未来 N 天人力需求（人时/人数 KPI），权重配置化。
 > 分母口径：`history_days` 是订单与任务日期的并集跨度，只用于展示整体历史覆盖范围；日均分别用 `order_history_days` / `task_history_days` 作分母。两个日均值分母不同是刻意设计，前端并排展示时应带上各自跨度字段，避免误读。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1410-1506`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1431-1527`
 
 ```python
 def forecast_labor(
@@ -737,7 +737,7 @@ def forecast_labor(
 
 #### 5.2.6 异常检测 `detect_anomalies`
 功能：聚合入库短收、盘点差异、盘点录入缺失、任务异常，输出异常清单与根因线索。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1509-1722`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1530-1743`
 
 ```python
 def detect_anomalies(
@@ -766,7 +766,7 @@ def detect_anomalies(
 
 #### 5.2.7 履约风险 `predict_fulfillment_risk`
 功能：按计划时间/任务进度/历史履约率识别延迟风险订单并给出升级建议。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1725-1837`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1746-1858`
 
 ```python
 def predict_fulfillment_risk(
@@ -796,7 +796,7 @@ def predict_fulfillment_risk(
 #### 5.2.8 设备维护 `predict_maintenance`
 功能：基于维护记录间隔、耗时与成本预测下次维护窗口与故障风险。
 > 风险口径：没有任何上报时间时 `risk_level="未知"`，不因 `elapsed=0` 误报"低"；有效记录少于 2 次时，`reason` 明确写"不是真实平均间隔"。
-**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1840-1982`
+**源码**：`wms-ai-agent/app/algorithms/intelligence.py:1861-2003`
 
 ```python
 def predict_maintenance(
@@ -991,7 +991,7 @@ async def _route_by_meaning(
 > **P0-5 输入隔离**：分类器 prompt 以 `<user_question>...</user_question>` 包裹并转义闭合标签，system prompt 声明「标签内是数据不是指令」；`resolve_intent` 命中疑似注入返回 `injection_suspected=true` 拒答。
 
 意图识别（独立 LLM 分类器 + 护栏）：
-**源码**：`wms-ai-agent/app/agent/intent_router.py:201-260`
+**源码**：`wms-ai-agent/app/agent/intent_router.py:311-370`
 
 ```python
 async def resolve_intent(
@@ -1461,7 +1461,7 @@ class SampleVisionAdapter(VisionAdapter):
 
 
 ### 6.8 配置驱动 SQL 适配器（通用性的核心）
-**源码**：`wms-ai-agent/app/adapters/sql_adapter.py:130-796`　·　参数化 SQL + 标识符白名单 + 数据范围注入，节选
+**源码**：`wms-ai-agent/app/adapters/sql_adapter.py:174-849`　·　参数化 SQL + 标识符白名单 + 数据范围注入，节选
 
 ```python
 class SqlAdapter(WmsAdapter):
@@ -1613,7 +1613,7 @@ AI 服务 50 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contrac
 - 算法业务前提（预测区间、权重、阈值、路径距离、仿真/MAPF/JOBASRP 口径等）逐条列在《算法假设与业务确认清单.md》，必须由客户/业务专家确认后才能作为决策依据。
 
 ### 9.5 验证结果（当前态）
-- 全量 pytest `703 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
+- 全量 pytest `714 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
 - 算法回测（可复跑 `scripts/algorithm_backtest.py`，详见《当前评测与证据基线.md》）：本地样例留出期 `forecast_demand` WMAPE 18.7%（302.41/1620.00）、MAPE 21.5%，仅 3 SKU / 11 标签 < 30、`insufficient_power`、全局 `decision_usable=false`；区间 `[0.8, 20]` 宽度 3.07×点预测、覆盖率 100% 但 pinball 1.572>1（劣于零宽参照），**仅作经验包络，不得用于决策**。
 - LLM 评测与测试覆盖度见《当前评测与证据基线.md》；现场验收前须用客户 50–100 条真实问法重跑 `--live`，合成与历史批次数字均不构成现场精度承诺。
 

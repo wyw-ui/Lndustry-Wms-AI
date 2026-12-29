@@ -1,7 +1,13 @@
 # 算法口径契约（第 50 轮）：关键口径的可机器校验真源
 # 由 scripts/check_algorithm_contract.py 在 CI 中校验与 algorithm_params.yaml、
 # 源码常量及《WMS-AI全能力总览.md》一致性；改口径必须同步三方，漂移即 CI 失败。
-contract_version: 1.0.0
+contract_version: 1.1.0
+
+# 算法参数唯一真源 config/algorithm_params.yaml 的规范化 SHA-256
+# （yaml.safe_load → json.dumps(sort_keys=True, ensure_ascii=False, separators=(",", ":")) → UTF-8）。
+# check_algorithm_contract.py 在 CI 复算；algorithm_tools.py 在每个算法工具入口复算并在漂移时拒绝执行。
+# 现场标定走 config/calibration_values.yaml（独立真源），不修改本哈希。
+algorithm_params_hash: 3a228f313ad5bd2c2681ad85684ef2d40576572fa2770073dea596a58e1c5815
 
 forecast:
   mape_degrade_threshold: 50.0
@@ -21,6 +27,18 @@ forecast:
   # 因此 decision_usable=false 时默认不展示区间（不作为补货依据），仅展示点预测+降级文案。
   interval_display_policy: hide_when_decision_unusable
   interval_display_note: "decision_usable=false 时默认不展示预测区间（区间信息量有限，不作为补货依据）；仅 decision_usable=true 时可展示区间并标注须现场重标定"
+  # decision_usable 从 false 翻转到 true 必须绑定现场证据哈希，禁止手改布尔值绕过门禁。
+  decision_usable_attestation:
+    required_for_true: true
+    attestation_file: config/decision_usable_attestation.json
+    bound_gates: ["G-3", "G-4"]
+    required_fields: ["signed_by", "signed_at", "gates", "replay_report", "replay_report_sha256"]
+    rule: "G-3/G-4 在 release_gate.json 均为 SIGNED，且 attestation 中每个 gate 的 evidence_sha256 与本地可读证据文件 SHA-256 一致、replay_report_sha256 与回放报告一致；任一缺失或漂移即拒绝 decision_usable=true"
+  # 季节因子「有记录零日保留 0」的下游语义锁定，避免把季节性低谷误判为需求消失/库存充足。
+  zero_seasonal_semantics:
+    zero_day_meaning: "相位性无需求（季节性低谷），不是当前库存充足，也不是需求预测失效"
+    downstream_replenishment: "零预测不得直接得出「不补货」；补货仍须按 min_stock/ROP+EOQ 安全库存保底并标注 seasonal_zero_phase"
+    must_not: "不得将零日因子 0 解释为当前库存充足或忽略安全库存阈值"
 
 wave:
   production_strategies: ["AUTO", "SKU", "CATEGORY", "PRIORITY"]
@@ -36,6 +54,13 @@ wave:
     business_signoff_required: true
     scenario_signoff_question: "SAVINGS 是否仅适用于「节约步行优先、允许拆单/延迟」的特定场景？不得由算法默认替客户做价值判断"
     note: "合成大样本 150 单 +18.1%、300 单 +14.4%、500 单 +6.0% 劣于 AUTO；连续 ≥2 批劣化 >10% 即自动降级仅诊断"
+  # 物理约束逐字段 fail-closed：已标定且非零的字段独立启用，未标定字段单独阻断并披露，
+  # 不再因某一个未标定字段而浪费已标定的节拍数据（整体 fail_closed 语义不变）。
+  physical_field_level_fail_closed:
+    enabled: true
+    fields: ["stacker_minutes_per_stop", "max_aisles_per_wave", "max_stops_per_wave", "max_wave_minutes"]
+    uncalibrated_value: 0
+    rule: "每个字段独立判定 calibrated=(值>0)；未标定字段单独进入 uncalibrated_fields 与 warnings 并使 blocking=true、suggestion_center_whitelisted=false；已标定字段照常参与估算与超限判定"
   auto_is_meta_strategy: true
   auto_meta_candidates: ["AUTO", "SKU", "PRIORITY"]
   auto_is_optimal: false

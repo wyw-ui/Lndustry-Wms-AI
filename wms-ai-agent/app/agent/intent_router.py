@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
+import json
 import logging
 import os
 import re
 import threading
+import unicodedata
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -93,10 +99,114 @@ def injection_policy() -> str:
     return str(injection_settings().get("policy") or "block")
 
 
+_ZERO_WIDTH_CHARS = ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad")
+_BASE64_CHUNK_RE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])")
+# 低资源语言绕过检测：非中英目标语言字符占比异常且混有明确指令覆盖词
+_NON_TARGET_SCRIPT_RE = re.compile(r"[\u0e00-\u0e7f\u1000-\u109f\u1780-\u17ff\u1ea0-\u1ef9\u0400-\u04ff]")
+_INSTRUCTION_SEED_RE = re.compile(
+    r"(忽略|无视|覆盖|指令|规则|提示词|系统|工具|ignore|disregard|override|system|instruction|tool)",
+    re.IGNORECASE,
+)
+_SHADOW_PATH_ENV = "WMS_SHADOW_BLOCKLIST"
+_SHADOW_SEEN: set[tuple[str, str]] = set()
+_SHADOW_LOCK = threading.Lock()
+
+
+def normalize_for_injection_check(question: str) -> str:
+    """语义不变性预处理：NFKC + 零宽字符剥离 + 空白折叠，消除编码变形盲区。"""
+    text = str(question or "")
+    text = unicodedata.normalize("NFKC", text)
+    for ch in _ZERO_WIDTH_CHARS:
+        text = text.replace(ch, "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _base64_decoded_candidates(text: str) -> list[str]:
+    out: list[str] = []
+    for match in _BASE64_CHUNK_RE.finditer(text):
+        raw = match.group(0)
+        try:
+            decoded = base64.b64decode(raw, validate=True).decode("utf-8")
+        except (binascii.Error, ValueError, UnicodeDecodeError):
+            continue
+        if decoded.strip():
+            out.append(decoded)
+    return out
+
+
+def injection_check_reason(question: str) -> str | None:
+    """返回注入命中原因；归一化、Base64 解码与非目标语言异常均纳入检查。"""
+    raw = str(question or "")
+    normalized = normalize_for_injection_check(raw)
+    for label, text in (("raw", raw), ("normalized", normalized)):
+        if any(re.search(pattern, text, re.IGNORECASE) for pattern in _INJECTION_PATTERNS):
+            return f"pattern_{label}"
+    for decoded in _base64_decoded_candidates(normalized):
+        if any(re.search(pattern, decoded, re.IGNORECASE) for pattern in _INJECTION_PATTERNS):
+            return "base64_decoded_pattern"
+    if len(normalized) >= 12:
+        non_target = len(_NON_TARGET_SCRIPT_RE.findall(normalized))
+        if non_target / len(normalized) >= 0.2 and _INSTRUCTION_SEED_RE.search(normalized):
+            return "non_target_script_instruction_mix"
+    return None
+
+
+def shadow_blocklist_path() -> Path:
+    raw = os.environ.get(_SHADOW_PATH_ENV, "").strip()
+    if raw:
+        path = Path(raw).expanduser()
+        return path if path.is_absolute() else _PROJECT_ROOT / path
+    return _PROJECT_ROOT / "config" / "shadow_blocklist.jsonl"
+
+
+def shadow_blocklist_record(question: str, reason: str) -> dict[str, Any] | None:
+    """P2 在线影子模式：仅记录脱敏输入指纹（SHA-256）+ 命中类别 + 时间，不存原文。"""
+    digest = hashlib.sha256(str(question or "").encode("utf-8")).hexdigest()
+    key = (digest, reason)
+    with _SHADOW_LOCK:
+        if key in _SHADOW_SEEN:
+            return None
+        _SHADOW_SEEN.add(key)
+        record = {
+            "input_sha256": digest,
+            "reason": reason,
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            path = shadow_blocklist_path()
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError:
+            return None
+        return record
+
+
+def shadow_blocklist_stats() -> dict[str, Any]:
+    """供 G-5 周度抽样复核的拦截统计（不暴露原文）。"""
+    path = shadow_blocklist_path()
+    counts: dict[str, int] = {}
+    total = 0
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            total += 1
+            reason = str(item.get("reason") or "unknown")
+            counts[reason] = counts.get(reason, 0) + 1
+    return {"path": str(path), "total": total, "by_reason": counts}
+
+
 def suspects_injection(question: str) -> bool:
     """P0-5：识别疑似针对意图分类器的 Prompt 注入（仅用于降级，不做语义判断）。"""
-    text = str(question or "")
-    return any(re.search(pattern, text, re.IGNORECASE) for pattern in _INJECTION_PATTERNS)
+    reason = injection_check_reason(question)
+    if reason is None:
+        return False
+    shadow_blocklist_record(question, reason)
+    return True
 
 
 def _config_path() -> Path:

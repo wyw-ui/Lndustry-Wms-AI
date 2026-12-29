@@ -65,6 +65,7 @@ METRIC_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     ("quality", "llm_cache_hits", "counter", "LLM 工具调用缓存命中数"),
     ("quality", "known_tool_disagreement", "counter", "工具合法但语义分歧数（P1-3）"),
     ("quality", "intent_injection_suspected", "counter", "意图分类器疑似 Prompt 注入数（P0-5）"),
+    ("quality", "tool_execution_guard_fallback", "counter", "工具执行失败硬失败跳过 LLM 解释次数"),
     ("quality", "sse_errors", "counter", "SSE 标准错误帧发送数（P3-5）"),
     ("quality", "forecast_accuracy_checks", "counter", "预测滚动准确率巡检次数（P1-9）"),
     ("quality", "blocking_suggestions_excluded", "counter", "立库物理约束 blocking 波次被排除出建议中心次数（P0-3）"),
@@ -101,6 +102,7 @@ class Metrics:
         self.cache_hits = _Counter()
         self.known_tool_disagreement = _Counter()
         self.intent_injection_suspected = _Counter()
+        self.tool_execution_guard_fallback = _Counter()
         self.sse_errors = _Counter()
         self.forecast_accuracy_checks = _Counter()
         self.suggestions_created = _Counter()
@@ -178,6 +180,7 @@ class Metrics:
                     ),
                     "known_tool_disagreement": self.known_tool_disagreement.value,
                     "intent_injection_suspected": self.intent_injection_suspected.value,
+                    "tool_execution_guard_fallback": self.tool_execution_guard_fallback.value,
                     "sse_errors": self.sse_errors.value,
                     "forecast_accuracy_checks": self.forecast_accuracy_checks.value,
                     "blocking_suggestions_excluded": self.blocking_suggestions_excluded.value,

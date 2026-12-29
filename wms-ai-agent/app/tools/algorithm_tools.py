@@ -3,7 +3,13 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timedelta
 from decimal import Decimal
+import hashlib
+import json
+import os
+from pathlib import Path
 from typing import Any, Mapping
+
+import yaml
 
 from ..adapters.sql_adapter import SqlAdapter
 from ..algorithms.params import (
@@ -19,8 +25,40 @@ from ..algorithms.reslot import suggest_reslot
 from ..algorithms.slotting import suggest_locations
 from ..algorithms.wave import PRODUCTION_WAVE_STRATEGIES, evaluate_savings_demotion, suggest_waves
 from ..analytics.objective import compare_wave_strategies
+from ..audit.strategy_health import strategy_health_guard
 from ..domain.models import ToolResult
 from .registry import ToolRegistry, ToolDefinition
+
+
+_PARAMS_ROOT = Path(__file__).resolve().parents[2]
+_PARAMS_PATH = _PARAMS_ROOT / "config" / "algorithm_params.yaml"
+_CONTRACT_PATH = _PARAMS_ROOT / "config" / "algorithm_contract.yaml"
+
+
+def params_contract_hash(data: Mapping[str, Any]) -> str:
+    """与 scripts/check_algorithm_contract.py 完全一致的规范化 SHA-256 算法。"""
+    payload = json.dumps(dict(data), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def verify_params_contract() -> str | None:
+    """P1 输入契约快照：算法工具入口复算实际注入参数哈希。
+
+    与 algorithm_contract.yaml::algorithm_params_hash 比对；漂移或存在路径覆盖时返回拒绝原因，
+    调用方必须 fail-closed 拒绝执行，不得用错误参数静默产出结果。
+    """
+    override = os.environ.get("WMS_ALGORITHM_PARAMS", "").strip()
+    if override:
+        return "算法参数路径被环境变量覆盖，无法通过输入契约快照校验，拒绝执行"
+    try:
+        contract = yaml.safe_load(_CONTRACT_PATH.read_text(encoding="utf-8")) or {}
+        actual = yaml.safe_load(_PARAMS_PATH.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001
+        return f"算法契约/参数文件不可读（{type(exc).__name__}），fail-closed 拒绝执行"
+    expected = str((contract.get("algorithm_params_hash") if isinstance(contract, dict) else {}) or "")
+    if not expected or params_contract_hash(actual) != expected:
+        return "算法参数契约快照漂移（algorithm_params_hash 不匹配），拒绝执行并上报"
+    return None
 
 
 def _anchor(locations: list[Any]) -> tuple[tuple[float, float], str]:
@@ -143,6 +181,9 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
         local_search_iterations: int = 0,
     ) -> dict[str, Any]:
         try:
+            drift = verify_params_contract()
+            if drift:
+                return ToolResult(ok=False, tool="suggest_waves", error=drift).model_dump()
             effective_strategy = str(strategy or "AUTO").upper()
             # P1-1：SEED 已废弃，仅保留算法层等价性诊断入口，生产工具拒绝。
             if effective_strategy == "SEED":
@@ -257,6 +298,13 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                     f"波次 {blocking_waves} 因立库物理约束超限或未标定被标 blocking=true，"
                     "已排除出建议中心白名单，须现场标定/人工拆分"
                 )
+            # 1.3 在线策略健康守卫：每次生产推荐前基于真实批次观测判定连续劣化，
+            # 命中则强制降级并回退 AUTO；无真实观测时标注不可判定，绝不伪造在线实测。
+            health = strategy_health_guard(effective_strategy)
+            if health["force_demote"] and health["status"] == "DEMOTED_CONSECUTIVE_DEGRADATION":
+                warnings.append(health["reason"] + "（已强制回退 AUTO）")
+                effective_strategy = "AUTO"
+                selected_strategy = "AUTO"
             return ToolResult(
                 ok=True,
                 tool="suggest_waves",
@@ -285,7 +333,8 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                     cross_batch_score_comparison_forbidden=True,
                     synthetic_evidence_notice="合成数据只证明框架弹性，不是客户精度承诺",
                     # SAVINGS 被证伪 + blocking 波次：禁止自动审批；其余策略保留人工确认。
-                    auto_approve_allowed=effective_strategy != "SAVINGS" and not blocking_waves,
+                    auto_approve_allowed=effective_strategy != "SAVINGS" and not blocking_waves and not health["force_demote"],
+                    strategy_health_guard=health,
                     as_of=as_of.isoformat(),
                     reason_code=reason_code(len(suggestions), no_data=not orders),
                 ),
@@ -301,6 +350,9 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
         warehouse_code: str | None = None,
     ) -> dict[str, Any]:
         try:
+            drift = verify_params_contract()
+            if drift:
+                return ToolResult(ok=False, tool="suggest_locations", error=drift).model_dump()
             as_of = decision_time()
             skus = adapter.list_skus(sku_code=sku_code, limit=5)
             if not skus:
@@ -418,6 +470,9 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
         weeks: int = 8,
     ) -> dict[str, Any]:
         try:
+            drift = verify_params_contract()
+            if drift:
+                return ToolResult(ok=False, tool="suggest_reslot", error=drift).model_dump()
             as_of = decision_time()
             since = as_of - timedelta(weeks=int(weeks or 8))
             movements = adapter.analysis_movements(since=since)

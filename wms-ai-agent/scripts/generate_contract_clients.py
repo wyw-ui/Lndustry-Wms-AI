@@ -367,11 +367,22 @@ def sync_contract_state_machine(data: dict[str, Any]) -> dict[str, Any]:
     newline = "\r\n" if "\r\n" in raw else "\n"
     body = json.dumps(expected, ensure_ascii=False, indent=2)
     block = newline.join("  " + line for line in body.splitlines())
-    pattern = re.compile(r'^  "auditStateMachine": \{[\s\S]*?^  \},?\r?\n', re.MULTILINE)
+    pattern = re.compile(r'^  "auditStateMachine":\s*\{[\s\S]*?^  \},?\r?\n', re.MULTILINE)
     replacement = f'  "auditStateMachine": {block},{newline}'
-    if pattern.search(raw):
-        updated = pattern.sub(lambda _m: replacement, raw, count=1)
-    else:
+    updated, count = pattern.subn(lambda _m: replacement, raw)
+    if count > 1:
+        # 历史重复插入的顶层同键块一次性去重，仅保留唯一真源块
+        first = True
+
+        def _dedup(_m: re.Match[str]) -> str:
+            nonlocal first
+            if first:
+                first = False
+                return replacement
+            return ""
+
+        updated = pattern.sub(_dedup, raw)
+    elif count == 0:
         anchor = '  "notes": ['
         if anchor not in raw:
             raise RuntimeError("api-contract.json 缺少 notes 锚点，无法写入 auditStateMachine")
@@ -383,7 +394,16 @@ def sync_contract_state_machine(data: dict[str, Any]) -> dict[str, Any]:
 
 def check_drift(data: dict[str, Any]) -> int:
     """CI 门禁：契约 JSON 与生成产物必须逐字节一致，且状态机真源与非法迁移全量断言通过。"""
+    import re
+
     failures: list[str] = []
+    raw_contract = CONTRACT.read_text(encoding="utf-8")
+    sm_blocks = len(re.findall(r'^  "auditStateMachine":', raw_contract, re.MULTILINE))
+    if sm_blocks != 1:
+        failures.append(
+            f"api-contract.json 顶层 auditStateMachine 出现 {sm_blocks} 次（须唯一 1 次），"
+            "请执行 python wms-ai-agent/scripts/generate_contract_clients.py 去重"
+        )
     expected_sm = build_audit_state_machine_contract()
     if data.get("auditStateMachine") != expected_sm:
         failures.append(

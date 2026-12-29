@@ -658,6 +658,14 @@ class Orchestrator:
                 call["id"] = f"call_{index}"
         executed = await self._execute(tool_calls)
 
+        # 工具执行硬失败：跳过 LLM 解释，直接返回结构化失败，禁止用错误信息拼凑答案。
+        from .tool_guard import guard_tool_execution
+        from ..observability import METRICS as _GUARD_METRICS
+        hard_failure = guard_tool_execution(executed)
+        if hard_failure is not None:
+            _GUARD_METRICS.inc("tool_execution_guard_fallback")
+            return _answer_result(hard_failure["answer"], executed,
+                                  hard_failure=True, tool_failure=hard_failure["tool_failure"])
 
         deterministic = render_query_answer(executed)
         if deterministic is not None:

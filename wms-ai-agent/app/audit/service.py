@@ -57,9 +57,19 @@ class ApprovalService:
     async def approve(
         self, suggestion_id: int, approver: str, note: str,
         approver_verified: str | None = None,
+        *,
+        session_fingerprint: dict[str, Any] | None = None,
+        duplicate_dispatch_risk: bool = False,
+        risk_acknowledgement: str | None = None,
     ) -> dict[str, Any]:
+        extra: dict[str, Any] = {}
+        if session_fingerprint:
+            extra["session_fingerprint"] = session_fingerprint
+        if duplicate_dispatch_risk:
+            extra["duplicate_dispatch_risk"] = True
+            extra["risk_acknowledgement"] = risk_acknowledgement
         approved = await asyncio.to_thread(
-            self.store.approve, suggestion_id, approver, note, approver_verified
+            self.store.approve, suggestion_id, approver, note, approver_verified, **extra
         )
         outcome: ExecutionOutcome = await asyncio.to_thread(
             self.executor.execute, approved
@@ -75,8 +85,11 @@ class ApprovalService:
     async def reject(
         self, suggestion_id: int, approver: str, reason: str,
         approver_verified: str | None = None,
+        *,
+        session_fingerprint: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        extra = {"session_fingerprint": session_fingerprint} if session_fingerprint else {}
         rejected = await asyncio.to_thread(
-            self.store.reject, suggestion_id, approver, reason, approver_verified
+            self.store.reject, suggestion_id, approver, reason, approver_verified, **extra
         )
         return {"suggestion": rejected, "execution": None}

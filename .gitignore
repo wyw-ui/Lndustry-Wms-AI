@@ -496,3 +496,5 @@ FodyWeavers.xsd
 /Web/tsconfig.zero-debt.tmp.json
 /wms-ai-agent/acceptance/preflight_report.json
 /wms-ai-agent/acceptance/evidence/
+/wms-ai-agent/config/shadow_blocklist.jsonl
+/wms-ai-agent/config/strategy_health.jsonl

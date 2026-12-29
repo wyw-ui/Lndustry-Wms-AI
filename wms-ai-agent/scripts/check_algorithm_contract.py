@@ -18,6 +18,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -618,6 +619,94 @@ def check() -> list[str]:
     for token in wm.get("doc_anchors") or []:
         if token not in overview and token not in review:
             errors.append(f"第64轮：world_model_contract.yaml 口径锚点未落入核心文档：{token}")
+    errors.extend(_deep_review_checks(c, p))
+    return errors
+
+
+def _params_sha256(data: dict[str, Any]) -> str:
+    import hashlib
+    payload = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _deep_review_checks(c: dict[str, Any], p: dict[str, Any]) -> list[str]:
+    """深度审查闭环：输入契约快照、decision_usable 现场证据 attestation、零日语义、逐字段 fail-closed。"""
+    errors: list[str] = []
+    # P1 输入契约快照：algorithm_params.yaml 规范化哈希锁定，任何语义漂移即阻断
+    expected_hash = str(c.get("algorithm_params_hash") or "")
+    if expected_hash != _params_sha256(p):
+        errors.append(
+            "algorithm_params_hash 漂移：algorithm_contract.yaml 与 algorithm_params.yaml 规范化 SHA-256 不一致"
+        )
+    tools_src = (ROOT / "app" / "tools" / "algorithm_tools.py").read_text(encoding="utf-8")
+    if "verify_params_contract()" not in tools_src:
+        errors.append("algorithm_tools.py 未挂输入契约快照校验 verify_params_contract()")
+
+    # 1.1 decision_usable 从 false 翻转为 true 必须绑定 G-3/G-4 现场证据哈希与签字
+    fc = c.get("forecast") or {}
+    att = fc.get("decision_usable_attestation") or {}
+    if bool(fc.get("global_decision_usable")):
+        if not att.get("required_for_true"):
+            errors.append("decision_usable=true 但缺少 decision_usable_attestation.required_for_true=true")
+        att_path = ROOT / str(att.get("attestation_file") or "")
+        if not att_path.is_file():
+            errors.append(f"decision_usable=true 但现场证据 attestation 不存在：{att_path}")
+        else:
+            try:
+                doc = json.loads(att_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                doc = {}
+                errors.append("decision_usable attestation 不是合法 JSON")
+            for field in att.get("required_fields") or []:
+                if not doc.get(field):
+                    errors.append(f"decision_usable attestation 缺少必需字段：{field}")
+            gate_cfg = json.loads(RELEASE_GATE.read_text(encoding="utf-8"))
+            gate_by_id = {str(g.get("id")): g for g in gate_cfg.get("gates") or []}
+            bound = att.get("bound_gates") or []
+            bound_doc = doc.get("gates") or {}
+            for gid in bound:
+                g = gate_by_id.get(gid) or {}
+                if str(g.get("status") or "").upper() != "SIGNED" or not str(g.get("evidence_ref") or "").strip():
+                    errors.append(f"decision_usable=true 但门禁 {gid} 未 SIGNED 或缺 evidence_ref")
+                expected_sha = str((bound_doc.get(gid) or {}).get("evidence_sha256") or "")
+                ref = str(g.get("evidence_ref") or "").strip()
+                if not expected_sha or not ref or ref.startswith("controlled://"):
+                    errors.append(f"decision_usable=true 但门禁 {gid} 无可复算的本地证据 SHA-256")
+                else:
+                    p_ref = Path(ref)
+                    if not p_ref.is_absolute():
+                        p_ref = (RELEASE_GATE.parent / p_ref).resolve()
+                    if not p_ref.is_file() or _sha256_file(p_ref) != expected_sha:
+                        errors.append(f"decision_usable=true 但门禁 {gid} 证据哈希与现场文件不一致")
+            report_path = str(doc.get("replay_report") or "")
+            p_report = Path(report_path)
+            if not p_report.is_absolute():
+                p_report = (ROOT / p_report).resolve()
+            expected_report_sha = str(doc.get("replay_report_sha256") or "")
+            if not expected_report_sha or not p_report.is_file() or _sha256_file(p_report) != expected_report_sha:
+                errors.append("decision_usable=true 但回放报告哈希缺失或不匹配")
+
+    # 1.4 零日季节语义与下游补货解释
+    zero = fc.get("zero_seasonal_semantics") or {}
+    intel_src = (ROOT / "app" / "algorithms" / "intelligence.py").read_text(encoding="utf-8")
+    if not all(k in zero for k in ("zero_day_meaning", "downstream_replenishment", "must_not")):
+        errors.append("algorithm_contract.yaml 缺少完整 zero_seasonal_semantics 定义")
+    if "zero_seasonal_semantics" not in intel_src or "seasonal_zero_phase" not in intel_src:
+        errors.append("intelligence.py 未传递零日季节语义至下游补货")
+
+    # 1.2 物理约束逐字段 fail-closed
+    phys = (c.get("wave") or {}).get("physical_field_level_fail_closed") or {}
+    wave_src = (ROOT / "app" / "algorithms" / "wave.py").read_text(encoding="utf-8")
+    if not phys.get("enabled") or len(phys.get("fields") or []) != 4:
+        errors.append("wave.physical_field_level_fail_closed 未锁定 4 个物理字段")
+    for token in ("field_calibration", "uncalibrated_fields", "all_fields_calibrated"):
+        if token not in wave_src:
+            errors.append(f"wave.py 未实现逐字段 fail-closed 字段 {token}")
     return errors
 
 

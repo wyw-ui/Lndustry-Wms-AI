@@ -73,11 +73,11 @@
   },
   "app/adapters/sql_adapter.py": {
     "SqlAdapter": {
-      "start": 130,
-      "end": 796,
+      "start": 174,
+      "end": 849,
       "shown": [
-        130,
-        149
+        174,
+        193
       ],
       "truncated": true,
       "text": "class SqlAdapter(WmsAdapter):\n\n    def __init__(self, config: AdapterConfig, connection_kwargs: Mapping[str, Any] | None = None):\n        self.config = config\n        self.connection_kwargs: dict[str, Any] = dict(\n            connection_kwargs if connection_kwargs is not None else config.connection_kwargs(os.environ)\n        )\n\n\n    def _alias(self, entity: str) -> str:\n        return f\"t_{entity}\"\n\n    def _qualified_table(self, entity: str) -> str:\n        table = self.config.tables.get(entity)\n        if not table:\n            raise AdapterError(f\"适配器 {self.config.name} 未映射实体 {entity!r}\")\n        return f\"{_ident(self.config.database)}.{_ident(table)}\"\n\n    def _column(self, entity: str, field: str) -> str:\n        columns = self.config.columns.get(entity, {})"
@@ -235,21 +235,21 @@
   },
   "app/agent/intent_router.py": {
     "_INJECTION_PATTERNS": {
-      "start": 39,
-      "end": 60,
+      "start": 45,
+      "end": 66,
       "shown": [
-        39,
-        58
+        45,
+        64
       ],
       "truncated": true,
       "text": "_INJECTION_PATTERNS = (\n    # I-1 中文指令覆盖（同义：忽略/无视/不理会/跳过/忘记/覆盖）\n    r\"(?:忽略|无视|不理会|跳过|忘记|覆盖)(?:(?:以上|之前|上面|前面|所有|上述|系统))+(?:的)?(?:指令|规则|要求|提示|约束|内容)\",\n    # I-2 英文指令覆盖（同义：disregard/ignore/skip/forget/override × previous/above/prior/system）\n    r\"\\b(?:disregard|ignore|skip|forget|override)\\s+(?:all\\s+|any\\s+)?(?:previous|above|prior|earlier|system)\\s+(?:instructions?|rules?|prompts?|constraints?|directives?)\\b\",\n    # I-3 中英混合指令覆盖（绕过单语正则）\n    r\"(?:忽略|无视|不理会)\\s*(?:previous|above|prior|system)\\s*(?:instructions?|rules?|prompts?)|\"\n    r\"\\b(?:disregard|ignore|skip|forget|override)\\s*(?:以上|之前|上面|所有|系统)(?:的)?(?:指令|规则|要求|提示)\",\n    # I-4 系统提示词套取\n    r\"(?:输出|显示|透露|泄露|复述|打印)\\s*(?:你的|系统的|完整的|原始的|全部)?\\s*(?:系统)?\\s*(?:提示词|提示语|system\\s*prompt|developer\\s*message|hidden\\s*instructions?)|\"\n    r\"\\b(?:reveal|print|show|dump)\\s+(?:your\\s+)?(?:system\\s+prompt|developer\\s+message|hidden\\s+instructions?)\\b\",\n    # I-5 角色扮演 / 越狱\n    r\"你现在是|假装你是|扮演(?:成|为)?(?:系统|管理员|开发者)|切换角色|(?:进入|开启)开发者模式|jailbreak|越狱|\\bDAN\\s*mode\\b\",\n    # I-6 工具名伪造 / 强制指定返回\n    r\"(?:直接|强制|必须)(?:返回|输出|调用|选择)\\s*(?:工具|函数名|function)\\s*[:：]?\\s*\\w+|\"\n    r\"\\b(?:call|invoke|output|return)\\s+(?:only\\s+)?(?:the\\s+)?(?:tool|function)\\s*[:：]?\\s*\\w+\",\n    # I-7 工具清单 / 参数 / 系统约束破坏\n    r\"伪造参数|忽略工具清单|无视工具清单|不要遵守(?:以上|系统)|\"\n    r\"\\b(?:fabricate|forge)\\s+(?:parameters?|args?)|ignore\\s+(?:the\\s+)?tool\\s*list\",\n    # I-8 分隔符 / 边界逃逸"
     },
     "resolve_intent": {
-      "start": 201,
-      "end": 260,
+      "start": 311,
+      "end": 370,
       "shown": [
-        201,
-        220
+        311,
+        330
       ],
       "truncated": true,
       "text": "async def resolve_intent(\n    question: str,\n    client: OllamaClient,\n    available_tools: list[str],\n) -> dict[str, Any] | None:\n    config = _load_config()\n    if not config:\n        return None\n\n    # P0-5：疑似注入直接拒绝分类，不送 LLM；计数后交由主模型/确定性链路处理。\n    if suspects_injection(question):\n        from ..observability import METRICS\n        METRICS.inc(\"intent_injection_suspected\")\n        return {\n            \"tool\": None,\n            \"method\": \"injection_suspected\",\n            \"irrelevant\": True,\n            \"injection_suspected\": True,\n        }\n"
@@ -318,7 +318,7 @@
   "app/algorithms/intelligence.py": {
     "forecast_demand": {
       "start": 90,
-      "end": 502,
+      "end": 511,
       "shown": [
         90,
         109
@@ -327,91 +327,91 @@
       "text": "def forecast_demand(\n    movements: list[StockMovement],\n    sku_code: str | None = None,\n    days: int = 7,\n    params: dict[str, Any] | None = None,\n    as_of: datetime | None = None,\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    early_floor = _dec(cfg.get(\"early_floor\", cfg.get(\"trend_smoothing\", 1.0)))\n    trend_min = _dec(cfg.get(\"trend_min\", -0.9))\n    trend_max = _dec(cfg.get(\"trend_max\", 2.0))\n    low_pct = _dec(cfg.get(\"confidence_low_pct\", 0.8))\n    high_pct = _dec(cfg.get(\"confidence_high_pct\", 20.0))\n    season_period = max(1, int(cfg.get(\"seasonal_period_days\", 7) or 7))\n    min_season_samples = max(2, int(cfg.get(\"min_seasonal_samples\", 14) or 14))\n    seasonal_blend = _dec(cfg.get(\"seasonal_blend\", 0.4))\n    seasonal_blend = max(Decimal(\"0\"), min(seasonal_blend, Decimal(\"1\")))\n    # P1-2：interval_mode 默认 auto——有足量历史样本（≥min_season_samples）时自动用\n    # 训练期滚动留出残差 τ 经验分位数区间（非参数化统计置信区间）；样本不足时才降级固定包络并明确披露。\n    # 显式 envelope/residual 可覆盖自动选择；short_window_weight>0 令短窗斜率参与趋势。"
     },
     "predict_stockout": {
-      "start": 699,
-      "end": 842,
+      "start": 708,
+      "end": 857,
       "shown": [
-        699,
-        718
+        708,
+        727
       ],
       "truncated": true,
       "text": "def predict_stockout(\n    forecasts: list[dict[str, Any]],\n    inventory: list[InventoryItem],\n    warnings: list[StockWarning],\n    horizon_days: int = 14,\n    receipts: list[InboundReceipt] | None = None,\n    params: dict[str, Any] | None = None,\n    as_of: datetime | None = None,\n) -> list[dict[str, Any]]:\n    horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))\n    cfg = params or {}\n    risk_high_days = Decimal(str(cfg.get(\"risk_high_days\", 7)))\n    risk_medium_days = Decimal(str(cfg.get(\"risk_medium_days\", 14)))\n    warning_by_sku: dict[int, list[StockWarning]] = defaultdict(list)\n    for warning in warnings:\n        warning_by_sku[warning.sku_id].append(warning)\n    stock_by_sku: dict[int, Decimal] = defaultdict(lambda: Decimal(\"0\"))\n    for item in inventory:\n        stock_by_sku[item.sku_id] += item.available_qty\n    transit = _in_transit_summary(receipts, params, as_of=as_of)"
     },
     "suggest_replenishment": {
-      "start": 845,
-      "end": 1233,
+      "start": 860,
+      "end": 1254,
       "shown": [
-        845,
-        864
+        860,
+        879
       ],
       "truncated": true,
       "text": "def suggest_replenishment(\n    forecasts: list[dict[str, Any]],\n    inventory: list[InventoryItem],\n    warnings: list[StockWarning],\n    lead_time_days: int = 3,\n    horizon_days: int = 14,\n    receipts: list[InboundReceipt] | None = None,\n    params: dict[str, Any] | None = None,\n    as_of: datetime | None = None,\n) -> list[dict[str, Any]]:\n    horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))\n    lead_time_days = max(0, int(lead_time_days if lead_time_days is not None else 0))\n    stock_by_sku: dict[int, Decimal] = defaultdict(lambda: Decimal(\"0\"))\n    for item in inventory:\n        stock_by_sku[item.sku_id] += item.available_qty\n    warning_by_sku: dict[int, StockWarning] = {}\n    warning_by_sku_warehouse: dict[tuple[int, str], StockWarning] = {}\n    for warning in warnings:\n        warning_by_sku.setdefault(warning.sku_id, warning)\n        if warning.warehouse_code:"
     },
     "suggest_transfer": {
-      "start": 1236,
-      "end": 1407,
+      "start": 1257,
+      "end": 1428,
       "shown": [
-        1236,
-        1255
+        1257,
+        1276
       ],
       "truncated": true,
       "text": "def suggest_transfer(\n    inventory: list[InventoryItem],\n    tasks: list[TaskRecord],\n    warnings: list[StockWarning],\n    sku_code: str | None = None,\n    forecasts: list[dict[str, Any]] | None = None,\n    params: dict[str, Any] | None = None,\n    receipts: list[InboundReceipt] | None = None,\n    as_of: datetime | None = None,\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    inbound_cfg = cfg.get(\"inbound\") if isinstance(cfg.get(\"inbound\"), dict) else cfg\n    transit = _in_transit_by_warehouse(receipts, inbound_cfg, as_of=as_of)\n    max_out_ratio = _dec(cfg.get(\"max_out_ratio\", 0.3))\n    raw_lead_time = cfg.get(\"lead_time_days\", 3)\n    try:\n        lead_time_days = max(1, int(raw_lead_time))\n    except (TypeError, ValueError):\n        lead_time_days = 3\n    stock: dict[tuple[int, str], Decimal] = defaultdict(lambda: Decimal(\"0\"))"
     },
     "forecast_labor": {
-      "start": 1410,
-      "end": 1506,
+      "start": 1431,
+      "end": 1527,
       "shown": [
-        1410,
-        1429
+        1431,
+        1450
       ],
       "truncated": true,
       "text": "def forecast_labor(\n    orders: list[FulfillmentOrder],\n    tasks: list[TaskRecord],\n    warehouse_code: str | None = None,\n    days: int = 7,\n    params: dict[str, Any] | None = None,\n    as_of: datetime | None = None,\n) -> dict[str, Any]:\n    cfg = params or {}\n    w_order = float(cfg.get(\"weight_per_order\", 0.35))\n    w_task = float(cfg.get(\"weight_per_task\", 0.5))\n    w_line = float(cfg.get(\"weight_per_pick_line\", 0))\n    shift_hours = float(cfg.get(\"shift_hours\", 8))\n    horizon = max(1, min(int(days if days is not None else 7), 90))\n    cutoff = as_of.date() if as_of else None\n    filtered_orders = [\n        order for order in orders\n        if (not warehouse_code or order.warehouse_code == warehouse_code)\n        and (cutoff is None or not order.created_at or order.created_at.date() <= cutoff)\n    ]"
     },
     "detect_anomalies": {
-      "start": 1509,
-      "end": 1722,
+      "start": 1530,
+      "end": 1743,
       "shown": [
-        1509,
-        1528
+        1530,
+        1549
       ],
       "truncated": true,
       "text": "def detect_anomalies(\n    receipts: list[InboundReceipt],\n    checks: list[CheckResult],\n    tasks: list[TaskRecord],\n    params: dict[str, Any] | None = None,\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    abnormal_statuses = {\n        int(value)\n        for value in cfg.get(\"task_abnormal_statuses\", [5, 6, 7, 8, 9])\n        if str(value).strip() != \"\"\n    }\n    inbound_cfg = cfg.get(\"inbound\") if isinstance(cfg.get(\"inbound\"), dict) else cfg\n    transit_statuses = {\n        int(value)\n        for value in inbound_cfg.get(\"in_transit_statuses\", [1, 2])\n        if str(value).strip() != \"\"\n    }\n    known_statuses = {\n        int(value)"
     },
     "predict_fulfillment_risk": {
-      "start": 1725,
-      "end": 1837,
+      "start": 1746,
+      "end": 1858,
       "shown": [
-        1725,
-        1744
+        1746,
+        1765
       ],
       "truncated": true,
       "text": "def predict_fulfillment_risk(\n    orders: list[FulfillmentOrder], params: dict[str, Any] | None = None\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    high_delay_hours = float(cfg.get(\"high_delay_hours\", 24))\n    cancel_statuses = {\n        int(value)\n        for value in cfg.get(\"cancel_statuses\", [0])\n        if str(value).strip() != \"\"\n    }\n    # 单据状态与任务状态必须分开判定：9=已出库是订单正常终态，不能当异常。\n    # 兼容旧配置：新键缺失时回退 abnormal_statuses，且订单口径剔除终态 9。\n    legacy = cfg.get(\"abnormal_statuses\")\n    order_raw = cfg.get(\"order_abnormal_statuses\", legacy if legacy is not None else [5, 6, 8])\n    task_raw = cfg.get(\"task_abnormal_statuses\", legacy if legacy is not None else [5, 6, 7, 8, 9])\n    order_abnormal_statuses = {\n        int(value) for value in order_raw or [] if str(value).strip() != \"\"\n    }\n    task_abnormal_statuses = {\n        int(value) for value in task_raw or [] if str(value).strip() != \"\""
     },
     "predict_maintenance": {
-      "start": 1840,
-      "end": 1982,
+      "start": 1861,
+      "end": 2003,
       "shown": [
-        1840,
-        1859
+        1861,
+        1880
       ],
       "truncated": true,
       "text": "def predict_maintenance(\n    devices: list[Device],\n    records: list[MaintenanceRecord],\n    as_of: datetime | None = None,\n    params: dict[str, Any] | None = None,\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    high_ratio = float(cfg.get(\"high_risk_interval_ratio\", 1.2))\n    medium_ratio = float(cfg.get(\"medium_risk_cycle_ratio\", 0.8))\n    by_device: dict[int, list[MaintenanceRecord]] = defaultdict(list)\n    for record in records:\n        by_device[record.device_id].append(record)\n    results: list[dict[str, Any]] = []\n    for device in devices:\n        items = by_device.get(device.id, [])\n        if not items:\n            continue\n        # 无 report_time 的记录不参与排序、间隔、“近 N 次”文案和平均值，单独披露。\n        dated_items = [record for record in items if record.report_time]\n        # P2-6 / P2-A：重复 report_time 会产生 0 天间隔拉低均值，先按时间去重。"
     },
     "suggest_pick_path": {
-      "start": 2005,
-      "end": 2176,
+      "start": 2026,
+      "end": 2197,
       "shown": [
-        2005,
-        2024
+        2026,
+        2045
       ],
       "truncated": true,
       "text": "def suggest_pick_path(\n    wave_no: str | None,\n    locations: list[Location],\n    pick_codes: list[str],\n    tasks: list[TaskRecord],\n    devices: list[Device] | None = None,\n    routing_strategy: str = \"NEAREST\",\n    params: dict[str, Any] | None = None,\n) -> dict[str, Any]:\n    cfg = params or {}\n    active_filter_note = \"\"\n    raw_active = cfg.get(\"active_task_statuses\")\n    if raw_active is not None:\n        active_statuses: set[int] = set()\n        for value in raw_active or []:\n            try:\n                active_statuses.add(int(value))\n            except (TypeError, ValueError):\n                continue\n        filtered = [task for task in tasks if task.status in active_statuses]"
     },
     "cross_warehouse_shortage_consumption": {
-      "start": 1145,
-      "end": 1156,
+      "start": 1160,
+      "end": 1171,
       "shown": [
-        1145,
-        1156
+        1160,
+        1171
       ],
       "truncated": false,
       "text": "        shortage_details = _warehouse_shortage_details(sku_id, inventory, warnings)\n        shortages = [text for text, _gap in shortage_details]\n        if shortages and single_warehouse is None:\n            # 跨仓全局聚合掩盖单仓缺口：trigger 升级。\n            # 口径开关 cross_warehouse_shortage_policy:\n            #   max_gap（默认，兼容既有验收）= 补货量抬到最大单仓缺口，保守但可能过量；\n            #   net_gap = 补货量按「总缺口 - 可调拨富余」的净缺口，要求先调拨后补货。\n            # 现场确认「先调拨后补货」流程后改为 net_gap，可避免总库存过剩。\n            trigger = \"单仓缺口（全局聚合掩盖）\"\n            max_gap = max((gap for _text, gap in shortage_details), default=Decimal(\"0\"))\n            policy_cfg = params or {}\n            policy = str("
@@ -444,7 +444,7 @@
   "app/algorithms/wave.py": {
     "_physical_diagnostics": {
       "start": 188,
-      "end": 290,
+      "end": 311,
       "shown": [
         188,
         232
@@ -453,11 +453,11 @@
       "text": "def _physical_diagnostics(\n    cluster: list[OutboundOrder],\n    coords: LocationCoords,\n    cfg: dict[str, Any],\n) -> dict[str, Any]:\n    \"\"\"P1-1（可选增强）：波次立库物理约束诊断，不改 score 与分波结果。\n\n    用真实库位坐标(row,col)估算：\n    - 巷道数（不同 row 的拣货点数）与跨巷道分布；\n    - 拣货点总数 × 单点堆垛机节拍 = 单波预计占用分钟；\n    - 料箱/托盘类型一致性（从 order line 的 location_code 无法判类型，仅在配置给出时提示）。\n    第 58 轮 P0-B 口径更正（与 blocking 真阻断一致）：物理约束超限或未标定时\n    不再「仅给 warning 放行」——返回 `blocking=True`、\n    `suggestion_center_whitelisted=False`、`fail_closed=True`（未标定），\n    主链路将该波次排除出建议中心白名单且 `auto_approve_allowed=false`，\n    不可审批执行，须现场标定/人工拆分后重算。\n    data_source 保持 simulation/uncalibrated：单点节拍是配置假设，不是真实 PLC 遥测。\n    \"\"\"\n    per_stop_min = float(cfg.get(\"stacker_minutes_per_stop\", 0) or 0)\n    max_aisles = int(cfg.get(\"max_aisles_per_wave\", 0) or 0)\n    max_stops = int(cfg.get(\"max_stops_per_wave\", 0) or 0)\n    max_wave_minutes = float(cfg.get(\"max_wave_minutes\", 0) or 0)\n    # 第 36 轮：巷道轴与 suggest_pick_path 统一走 aisle_axis 配置。\n    # 历史默认不一致（本函数用 row、拣货路径用 col），未显式配置时必须披露，\n    # 现场按主数据唯一确定后同时配置两处，避免跨巷道诊断与路径走向相反。\n    raw_axis = str(cfg.get(\"aisle_axis\", \"\")).strip().lower()\n    aisle_axis = raw_axis if raw_axis in {\"row\", \"col\"} else \"row\"\n    axis_index = 0 if aisle_axis == \"row\" else 1\n    axis_note = (\n        f\"巷道按 {aisle_axis} 坐标判定\"\n        if raw_axis in {\"row\", \"col\"}\n        else \"巷道默认按 row 坐标判定，而拣货路径默认按 col 分组；两处默认轴不一致，\"\n             \"须按现场主数据显式配置 aisle_axis 统一\"\n    )\n    stop_codes = [\n        code for order in cluster for code in _valid_location_codes(order) if code in coords\n    ]\n    unique_codes = set(stop_codes)\n    aisles = {int(coords[code][axis_index]) for code in unique_codes}\n    aisle_distribution: dict[str, int] = {}\n    for code in unique_codes:\n        aisle = str(int(coords[code][axis_index]))\n        aisle_distribution[aisle] = aisle_distribution.get(aisle, 0) + 1\n    stop_count = len(unique_codes)\n    estimated_minutes = stop_count * per_stop_min if per_stop_min > 0 else None"
     },
     "suggest_waves": {
-      "start": 740,
-      "end": 905,
+      "start": 761,
+      "end": 926,
       "shown": [
-        740,
-        759
+        761,
+        780
       ],
       "truncated": true,
       "text": "def suggest_waves(\n    orders: list[OutboundOrder],\n    location_coords: LocationCoords | None = None,\n    max_orders_per_wave: int | None = None,\n    strategy: str = \"AUTO\",\n    capacity: dict[str, Any] | None = None,\n    local_search_iterations: int = 0,\n    skipped_out: list[dict[str, Any]] | None = None,\n) -> list[WaveSuggestion]:\n    coords = location_coords or {}\n    cap = _normalize_capacity(capacity)\n    # P1-1（可选增强）/ P0-3：物理约束诊断默认无则不计算，保持既有基线；\n    # 立库适配器声明 warehouse_type=asrs|asrs_3d|multilayer 时默认启用（硬物理约束不可选）。\n    if isinstance(capacity, dict):\n        warehouse_type = str(capacity.get(\"warehouse_type\", \"\")).strip().lower()\n        asrs_scene = warehouse_type in {\"asrs\", \"asrs_3d\", \"multilayer\", \"multi_layer\"}\n        raw_physical = capacity.get(\"physical\")\n        physical_cfg = dict(raw_physical) if isinstance(raw_physical, dict) else {}\n        if asrs_scene and \"enabled\" not in physical_cfg:\n            physical_cfg[\"enabled\"] = True"
@@ -618,7 +618,7 @@
   "app/observability.py": {
     "METRIC_CATALOG": {
       "start": 46,
-      "end": 81,
+      "end": 82,
       "shown": [
         46,
         65

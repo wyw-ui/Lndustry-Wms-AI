@@ -6,8 +6,10 @@ status/signed_by/signed_at/evidence_ref 实时计算），经 GET /release-gate 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 import threading
@@ -65,6 +67,86 @@ def _g5_evidence_ok(gate: dict[str, Any], config_path: Path | None) -> bool:
     return ok
 
 
+def _local_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> list[Path]:
+    """解析 evidence_ref / g5_verify_report 中本机可读的证据文件路径。"""
+    refs = [str(gate.get("evidence_ref") or "")]
+    if gate.get("g5_verify_report"):
+        refs.append(str(gate.get("g5_verify_report")))
+    out: list[Path] = []
+    for raw in refs:
+        for part in re.split(r"\s+\+\s+|;", raw):
+            item = part.strip()
+            if not item or item.startswith("controlled://"):
+                continue
+            path = Path(item)
+            if not path.is_absolute() and config_path is not None:
+                path = (config_path.parent / path).resolve()
+            if path.is_file() and path not in out:
+                out.append(path)
+    return out
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dict[str, Any]:
+    """P0：签字证据哈希运行时校验；本地可读证据被篡改即阻断对应门禁。"""
+    expected = str(gate.get("evidence_sha256") or "").strip().lower()
+    paths = _local_evidence_paths(gate, config_path)
+    if not expected:
+        return {
+            "evidence_hash_verified": False,
+            "evidence_hash_status": "MISSING_EVIDENCE_SHA256",
+        }
+    if not paths:
+        return {
+            "evidence_hash_verified": False,
+            "evidence_hash_status": "CONTROLLED_ARCHIVE_UNREADABLE",
+        }
+    expected_map: dict[str, str] = {}
+    if expected.startswith("{"):
+        try:
+            loaded = json.loads(expected)
+            if isinstance(loaded, dict):
+                expected_map = {str(k): str(v).lower() for k, v in loaded.items()}
+        except ValueError:
+            expected_map = {}
+    mismatches: list[str] = []
+    for path in paths:
+        want = expected_map.get(path.name) or (expected if len(paths) == 1 and not expected_map else "")
+        if not want:
+            continue
+        actual = _sha256_file(path)
+        if actual != want:
+            mismatches.append(path.name)
+    if mismatches:
+        return {
+            "evidence_hash_verified": False,
+            "evidence_hash_status": "EVIDENCE_TAMPERED",
+            "tampered_files": mismatches,
+        }
+    return {
+        "evidence_hash_verified": True,
+        "evidence_hash_status": "VERIFIED",
+    }
+
+
+def _evidence_stamp(data: dict[str, Any], config_path: Path | None) -> tuple[Any, ...]:
+    """证据文件内容变化必须刷新 /release-gate 缓存，避免静态状态掩盖篡改。"""
+    stamp: list[Any] = []
+    for gate in data.get("gates") or []:
+        if not isinstance(gate, dict):
+            continue
+        for path in _local_evidence_paths(gate, config_path):
+            try:
+                stat = path.stat()
+                stamp.append((str(path), stat.st_mtime_ns, stat.st_size, _sha256_file(path)))
+            except OSError:
+                continue
+    return tuple(stamp)
+
+
 def _auth_scope() -> dict[str, Any]:
     """第 58 轮 P0-A：读取权限范围真源；环境变量可将其切到 multi_account（触发 M-1 硬阻断）。"""
     path = _ROOT / "config" / "auth_scope.yaml"
@@ -120,8 +202,10 @@ def _machine_blockers(data: dict[str, Any]) -> list[dict[str, Any]]:
 def load_release_gate(path: Path | None = None) -> dict[str, Any]:
     target = path or _CONFIG
     try:
-        stamp = (target.stat().st_mtime_ns, target.stat().st_size)
-    except OSError:
+        stat = target.stat()
+        data = json.loads(target.read_text(encoding="utf-8"))
+        stamp = (stat.st_mtime_ns, stat.st_size, _evidence_stamp(data, target))
+    except (OSError, ValueError):
         return {"version": "none", "gates": [], "release_allowed": False, "blockers": [],
                 "machine_blockers": [], "machine_blocker_ids": []}
     key = str(target)
@@ -129,7 +213,6 @@ def load_release_gate(path: Path | None = None) -> dict[str, Any]:
         cached = _CACHE.get(key)
         if cached is not None and cached[0] == stamp:
             return cached[1]
-    data = json.loads(target.read_text(encoding="utf-8"))
     result = release_gate_status(data, target)
     with _LOCK:
         _CACHE[key] = (stamp, result)
@@ -140,6 +223,7 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
     """按门禁逐条证据计算放行状态；任何门禁未签齐即阻断。"""
     gates = list(data.get("gates") or [])
     blockers: list[str] = []
+    evidence_hash_checks: dict[str, dict[str, Any]] = {}
     g5_recheck_advised: bool | None = None
     g5_short_interval_warning: str | None = None
     g5_independent_recheck_by: str | None = None
@@ -153,7 +237,9 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
             or not str(gate.get("signed_at") or "").strip()
             or not str(gate.get("evidence_ref") or "").strip()
         )
-        local_ok = True
+        hash_status = _evidence_hash_status(gate, config_path)
+        evidence_hash_checks[gid] = hash_status
+        local_ok = hash_status["evidence_hash_status"] != "EVIDENCE_TAMPERED"
         if gid == "G-5":
             local_ok, report = _g5_local_report(gate, config_path)
             if report is not None:
@@ -161,7 +247,7 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
                 g5_short_interval_warning = report.get("short_interval_warning")
             recheck_by = str(gate.get("g5_independent_recheck_by") or "").strip()
             g5_independent_recheck_by = recheck_by or None
-        if incomplete or (gid == "G-5" and (not local_ok or not _g5_evidence_ok(gate, config_path))):
+        if incomplete or not local_ok or (gid == "G-5" and not _g5_evidence_ok(gate, config_path)):
             blockers.append(gid)
     # 第 48 轮 B-3：<60s informational 不改变 release_allowed，但「已复核」须有机器可查凭据，
     # 未填写时持续警告，避免「看到建议」与「完成复核」混为一谈。
@@ -186,6 +272,10 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         "gate_count": len(gates),
         "signed_count": len(gates) - len(blockers),
         "blockers": blockers,
+        "evidence_hash_checks": evidence_hash_checks,
+        "evidence_hash_unverified_gates": [
+            gid for gid, st in evidence_hash_checks.items() if not st.get("evidence_hash_verified")
+        ],
         "machine_blockers": machine_blockers,
         "machine_blocker_ids": [str(b.get("id")) for b in machine_blockers],
         "auth_scope": auth,

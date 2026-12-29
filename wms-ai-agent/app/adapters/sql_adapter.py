@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
 import threading
 import time
+from collections import deque
 from contextvars import ContextVar
 from datetime import datetime
 from decimal import Decimal
@@ -51,6 +53,48 @@ _SQL_SLOW_MS = max(0, int(os.environ.get("WMS_SQL_SLOW_QUERY_MS", "1000")))
 # 并发连接上限：每查询新建连接的模式下限制同时打开的 MySQL 连接数，防止突发请求打爆数据库连接数。
 _SQL_MAX_CONNECTIONS = max(1, int(os.environ.get("WMS_SQL_MAX_CONNECTIONS", "16")))
 _connection_semaphore = threading.BoundedSemaphore(_SQL_MAX_CONNECTIONS)
+
+# 3.3 SQL 指纹审计与驱动层只读白名单（不依赖调用方约定）。
+_SQL_FINGERPRINT_LOG: deque[dict[str, Any]] = deque(maxlen=500)
+_SQL_FINGERPRINT_LOCK = threading.Lock()
+_SQL_FIRST_KEYWORD_RE = re.compile(r"^\s*(?:--[^\n]*\n|/\*.*?\*/\s*)*([A-Za-z]+)\b", re.DOTALL)
+_SQL_LITERAL_RE = re.compile(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|\b\d+(?:\.\d+)?\b")
+
+
+def sql_fingerprint(sql: str) -> dict[str, str]:
+    """规范化 SQL 指纹（去字面量、保留结构），用于审计与结构突变检测。"""
+    normalized = _SQL_LITERAL_RE.sub("?", str(sql or ""))
+    normalized = re.sub(r"\s+", " ", normalized).strip().lower()
+    return {
+        "normalized": normalized,
+        "sha256": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+    }
+
+
+def _assert_read_only_sql(sql: str, query_name: str) -> dict[str, str]:
+    """驱动层只读强制：仅允许单条 SELECT，拒绝任何非 SELECT 或堆叠语句。"""
+    text = str(sql or "")
+    match = _SQL_FIRST_KEYWORD_RE.match(text)
+    keyword = (match.group(1) if match else "").upper()
+    if keyword != "SELECT":
+        # 去掉首尾注释后再次判定，避免注释遮挡第一关键字
+        logger.warning("SQL 只读白名单拒绝: query=%s keyword=%s", query_name, keyword or "EMPTY")
+        raise AdapterError(f"SQL 只读白名单拒绝执行（query={query_name}，仅允许 SELECT）")
+    body = _SQL_FIRST_KEYWORD_RE.sub("", text, count=1)
+    if ";" in body and body.split(";", 1)[1].strip():
+        logger.warning("SQL 多语句拒绝: query=%s", query_name)
+        raise AdapterError(f"SQL 多语句拒绝执行（query={query_name}）")
+    return sql_fingerprint(text)
+
+
+def sql_fingerprint_log() -> list[dict[str, Any]]:
+    with _SQL_FINGERPRINT_LOCK:
+        return list(_SQL_FINGERPRINT_LOG)
+
+
+def last_sql_fingerprint() -> dict[str, Any] | None:
+    with _SQL_FINGERPRINT_LOCK:
+        return _SQL_FINGERPRINT_LOG[-1] if _SQL_FINGERPRINT_LOG else None
 
 
 def _connection_kwargs(base: Mapping[str, Any]) -> dict[str, Any]:
@@ -295,6 +339,15 @@ class SqlAdapter(WmsAdapter):
 
     def _fetchall(self, query_name: str, filters: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
         sql, params = self.build_sql(query_name, filters)
+        fp = _assert_read_only_sql(sql, query_name)
+        with _SQL_FINGERPRINT_LOCK:
+            _SQL_FINGERPRINT_LOG.append({
+                "query": query_name,
+                "sha256": fp["sha256"],
+                "normalized": fp["normalized"],
+                "param_count": len(params),
+            })
+        logger.info("SQL 指纹审计: query=%s sha256=%s", query_name, fp["sha256"])
         kwargs = _connection_kwargs(self.connection_kwargs)
         pool = pool_for(kwargs)
         with _connection_semaphore:

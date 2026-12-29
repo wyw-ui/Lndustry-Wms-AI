@@ -254,6 +254,7 @@ def forecast_demand(
         trend = Decimal("0")
         method_core = "样本不足，按最近日均静态外推"
         seasonality_diagnostics: dict[str, Any] | None = None
+        zero_seasonal_slots: list[int] = []
 
         active_days = [day for day in dates if daily[day] > 0]
         # 有记录日期（含显式零出库）才作为季节样本；补零但无记录的日期视为「无记录」。
@@ -383,6 +384,9 @@ def forecast_demand(
                     season_sample_days, filled, first_day, season_period, normalize=False
                 )
                 if raw_factors is not None:
+                    zero_seasonal_slots = sorted(
+                        slot for slot, factor in raw_factors.items() if factor == 0
+                    )
                     seasonal_total = Decimal("0")
                     future_day = last_day + timedelta(days=1)
                     for _ in range(horizon):
@@ -454,6 +458,11 @@ def forecast_demand(
                 "intermittent_diagnostics": intermittent_info,
                 "seasonality_diagnostics": seasonality_diagnostics,
                 "seasonal_missing_slots": seasonal_missing_slots,
+                "zero_seasonal_slots": zero_seasonal_slots,
+                "zero_seasonal_semantics": (
+                    "零日因子=相位性无需求（季节性低谷），不代表当前库存充足；"
+                    "下游补货仍须按 min_stock / ROP+EOQ 安全库存保底"
+                ),
                 "historical_out_qty": str(historical),
                 "avg_daily_demand": str(average.quantize(Decimal("0.01"))),
                 "trend_pct": str((trend * 100).quantize(Decimal("0.1"))),
@@ -832,6 +841,12 @@ def predict_stockout(
             result_row.setdefault("warnings", []).append(
                 f"SKU {forecast['sku_code']} 有 {estimated_count} 单在途无预约到货日，"
                 f"按默认到货天数估算，实际到货时间以采购确认为准"
+            )
+        if (forecast or {}).get("zero_seasonal_slots"):
+            result_row["seasonal_zero_phase"] = True
+            result_row.setdefault("warnings", []).append(
+                f"SKU {forecast['sku_code']} 季节因子含零日相位（历史该相位通常无需求）；"
+                "零预测不等于当前库存充足，补货仍须按 min_stock / ROP+EOQ 安全库存保底"
             )
         if shortages:
             result_row.setdefault("warnings", []).extend(
@@ -1223,6 +1238,12 @@ def suggest_replenishment(
             result_row.setdefault("warnings", []).append(
                 f"SKU {forecast['sku_code']} 有 {estimated_count} 单在途无预约到货日，"
                 f"按默认到货天数估算，实际到货时间以采购确认为准"
+            )
+        if (forecast or {}).get("zero_seasonal_slots"):
+            result_row["seasonal_zero_phase"] = True
+            result_row.setdefault("warnings", []).append(
+                f"SKU {forecast['sku_code']} 季节因子含零日相位（历史该相位通常无需求）；"
+                "零预测不等于当前库存充足，补货仍须按 min_stock / ROP+EOQ 安全库存保底"
             )
         if shortages:
             result_row.setdefault("warnings", []).extend(
