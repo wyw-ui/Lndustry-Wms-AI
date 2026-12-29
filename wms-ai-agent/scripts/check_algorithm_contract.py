@@ -634,15 +634,28 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# 回放报告代码归因哈希的显式覆盖范围：算法核心 + 策略比较口径 +
+# 生产工具包装层（参数注入/后处理）+ 回放脚本本身，避免只绑定裸算法而漏掉包装层漂移。
+ALGORITHM_CODE_HASH_SCOPE: tuple[str, ...] = (
+    "app/algorithms/*.py",
+    "app/analytics/objective.py",
+    "app/tools/algorithm_tools.py",
+    "scripts/algorithm_backtest.py",
+)
+
+
 def _algorithm_code_hash() -> str:
-    """当前运行算法源码的规范化 SHA-256（app/algorithms/*.py），用于回放报告代码归因。"""
+    """当前运行算法核心及包装层的规范化 SHA-256，用于回放报告代码归因。"""
     import hashlib
-    files = sorted((ROOT / "app" / "algorithms").glob("*.py"))
-    if not files:
-        return ""
+    files: list[Path] = []
+    for pattern in ALGORITHM_CODE_HASH_SCOPE:
+        matched = sorted(ROOT.glob(pattern))
+        if not matched:
+            raise RuntimeError(f"算法代码归因哈希范围缺少文件：{pattern}")
+        files.extend(matched)
     digest = hashlib.sha256()
-    for path in files:
-        digest.update(path.name.encode("utf-8"))
+    for path in sorted(set(files)):
+        digest.update(path.relative_to(ROOT).as_posix().encode("utf-8"))
         digest.update(b"\x00")
         digest.update(path.read_bytes())
         digest.update(b"\x00")

@@ -77,7 +77,6 @@ def test_readonly_grants_physical_baseline_fail_closed(monkeypatch, caplog):
     ok = _FakeConnection(_FakeCursor([
         "GRANT USAGE ON *.* TO 'ro'@'%'",
         "GRANT SELECT ON `wms`.* TO 'ro'@'%'",
-        "GRANT SELECT (`id`, `code`) ON `wms`.`sku` TO 'ro'@'%'",
     ]))
     _assert_readonly_grants(ok)
     assert ok.cursor_obj.executed == ["SHOW GRANTS"]
@@ -218,9 +217,13 @@ def test_tool_timeout_is_independent_hard_failure():
         assert failure["tool_failure"]["bypass_llm_explanation"] is True
 
     # orchestrator 超时产生结构化 TOOL_TIMEOUT，直接进 guard 硬失败
-    class _SlowRegistry:
-        async def call(self, name, arguments):
-            await asyncio.sleep(5)
+        class _SlowRegistry:
+            def get(self, name):
+                from app.tools.registry import ToolDefinition
+                return ToolDefinition(name=name, description="慢查询测试桩", parameters={})
+
+            async def call(self, name, arguments):
+                await asyncio.sleep(5)
 
     orchestrator = Orchestrator.__new__(Orchestrator)
     orchestrator.registry = _SlowRegistry()

@@ -150,7 +150,23 @@ def evaluate_consecutive_demotion(
         if _baseline_key(row) is not None and _baseline_key(row) == active_baseline
     ]
     ignored = len(rows) - len(comparable)
-    unassigned = sum(1 for row in rows if _baseline_key(row) is None)
+    unattributed = [
+        {
+            "index": index,
+            "strategy": str(row.get("strategy") or ""),
+            "degradation_pct": row.get("degradation_pct"),
+            "baseline_version": row.get("baseline_version"),
+            "baseline_hash": row.get("baseline_hash"),
+        }
+        for index, row in enumerate(rows)
+        if _baseline_key(row) is None
+    ]
+    unassigned = len(unattributed)
+    warnings = (
+        [f"OBSERVATION_WITHOUT_BASELINE: {unassigned} 条观测缺少基线哈希，"
+         "无法归属当前契约基线，已列入 unattributed_observations 供人工复核，不参与连续劣化计数"]
+        if unassigned else []
+    )
     recent = comparable[-min_consecutive:] if len(comparable) >= min_consecutive else []
     consecutive_over = 0
     for row in reversed(comparable):
@@ -170,6 +186,8 @@ def evaluate_consecutive_demotion(
         "recent_batches": len(recent),
         "baseline_version": active_baseline or "unspecified",
         "unassigned_baseline_batches": unassigned,
+        "unattributed_observations": unattributed,
+        "warnings": warnings,
         "ignored_other_baseline_batches": ignored,
         "baseline_switched": ignored > 0,
         "consecutive_batches_over_threshold": consecutive_over,

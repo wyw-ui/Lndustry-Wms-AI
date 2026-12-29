@@ -516,14 +516,27 @@ class Orchestrator:
                     )
                 except asyncio.TimeoutError:
                     logger.warning("tool %s timed out after %.1fs", name, _TOOL_CALL_TIMEOUT)
+                    try:
+                        side_effect_free = bool(self.registry.get(name).side_effect_free)
+                    except (KeyError, AttributeError):
+                        side_effect_free = False  # 无定义元数据或未注册工具保守按副作用不确定处理
+                    side_effect_uncertain = not side_effect_free
+                    code = (
+                        "TOOL_TIMEOUT_SIDE_EFFECT_UNCERTAIN" if side_effect_uncertain
+                        else "TOOL_TIMEOUT"
+                    )
                     result = {
                         "ok": False,
                         "tool": name,
                         "timed_out": True,
-                        "error_code": "TOOL_TIMEOUT",
+                        "error_code": code,
+                        "side_effect_free": side_effect_free,
+                        "side_effect_uncertain": side_effect_uncertain,
                         "error": (
                             f"工具 {name} 执行超时（>{_TOOL_CALL_TIMEOUT:g}s），"
                             "本次未取得完整真实数据，禁止依据部分结果作答，请稍后重试或联系管理员"
+                            + ("；该工具存在可观测副作用，超时时刻之后可能继续执行，须人工核对系统状态"
+                               if side_effect_uncertain else "")
                         ),
                     }
                 except Exception as exc:

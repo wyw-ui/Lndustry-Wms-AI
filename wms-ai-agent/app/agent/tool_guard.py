@@ -20,9 +20,14 @@ def guard_tool_execution(executed: list[dict[str, Any]]) -> dict[str, Any] | Non
         result = item.get("result")
         if not isinstance(result, dict):
             continue
+        error_code = str(result.get("error_code") or "")
+        side_effect_uncertain = (
+            result.get("side_effect_uncertain") is True
+            or error_code == "TOOL_TIMEOUT_SIDE_EFFECT_UNCERTAIN"
+        )
         timed_out = (
             result.get("timed_out") is True
-            or str(result.get("error_code") or "") == "TOOL_TIMEOUT"
+            or error_code in {"TOOL_TIMEOUT", "TOOL_TIMEOUT_SIDE_EFFECT_UNCERTAIN"}
         )
         empty_required = result.get("empty_required") is True
         # 超时独立于 ok/error 字段硬失败：即使工具返回部分结果或未标记失败，
@@ -34,14 +39,17 @@ def guard_tool_execution(executed: list[dict[str, Any]]) -> dict[str, Any] | Non
             result.get("error") or result.get("message") or "工具执行失败（无错误摘要）"
         )[:400]
         code = (
-            "TOOL_EXECUTION_TIMEOUT" if timed_out
-            else ("TOOL_EMPTY_REQUIRED" if empty_required else "TOOL_EXECUTION_FAILED")
+            "TOOL_TIMEOUT_SIDE_EFFECT_UNCERTAIN" if side_effect_uncertain
+            else ("TOOL_EXECUTION_TIMEOUT" if timed_out
+                  else ("TOOL_EMPTY_REQUIRED" if empty_required else "TOOL_EXECUTION_FAILED"))
         )
         _logger.warning("ToolExecutionGuard 硬失败: tool=%s code=%s summary=%s", tool, code, error_summary)
         return {
             "answer": (
                 f"工具 {tool} 执行{'超时' if timed_out else '失败'}（{code}）：{error_summary}。"
                 "本次未取得完整真实仓储数据，不得依据部分结果或推测做业务决策，请稍后重试或联系管理员。"
+                + ("超时时刻之后可能发生的副作用须人工核对，不得假定系统状态未变更。"
+                   if side_effect_uncertain else "")
             ),
             "hard_failure": True,
             "tool_failure": {
@@ -50,6 +58,7 @@ def guard_tool_execution(executed: list[dict[str, Any]]) -> dict[str, Any] | Non
                 "error_summary": error_summary,
                 "empty_required": empty_required,
                 "timed_out": timed_out,
+                "side_effect_uncertain": side_effect_uncertain,
                 "bypass_llm_explanation": True,
             },
         }

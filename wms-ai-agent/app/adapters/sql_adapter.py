@@ -70,6 +70,15 @@ _SQL_FORBIDDEN_CLAUSES: tuple[tuple[str, re.Pattern[str]], ...] = (
 # 物理只读基线：连接账号仅允许 USAGE + SELECT；任何写/文件/锁表权限一律拒绝。
 _READONLY_GRANT_PRIVILEGES = frozenset({"USAGE", "SELECT"})
 _GRANT_PRIVILEGES_RE = re.compile(r"^\s*GRANT\s+(.+?)\s+ON\s+", re.IGNORECASE)
+# MySQL 8 角色授予行形如 GRANT `readonly_role`@`%` TO `u`@`%`（SHOW GRANTS 默认不展开角色权限）
+_ROLE_GRANT_RE = re.compile(
+    r"^\s*GRANT\s+((?:`[^`]+`|'[^']+')(?:\s*@\s*(?:`[^`]+`|'[^']+'))?)"
+    r"(?:\s*,\s*(?:`[^`]+`|'[^']+')(?:\s*@\s*(?:`[^`]+`|'[^']+'))?)*\s+TO\s+",
+    re.IGNORECASE,
+)
+_ROLE_IDENT_RE = re.compile(r"(`[^`]+`|'[^']+')")
+_COLUMN_LEVEL_SELECT_RE = re.compile(r"\bSELECT\s*\([^)]*\)", re.IGNORECASE)
+_ENABLED_ROLES_SQL = "SELECT ROLE_NAME FROM information_schema.ENABLED_ROLES"
 
 
 def _strip_sql_comments_and_literals(sql: str) -> str:
@@ -158,22 +167,16 @@ def _allow_privileged_sql_account() -> bool:
     }
 
 
-def _assert_readonly_grants(connection: Any) -> None:
-    """物理只读基线：在连接初始化时执行 SHOW GRANTS，账号非 SELECT-only 默认 fail-closed。
-
-    应用层扫描器是第二层加固，不能替代数据库账号权限；无法验证（SHOW GRANTS 失败/空/
-    不可解析）始终拒绝。仅当显式设置 WMS_SQL_ALLOW_PRIVILEGED_ACCOUNT 时允许已知写权限
-    账号连接并写 WARNING 披露「应用层白名单为唯一防线，不得用于生产放行」。
-    """
+def _grant_lines(connection: Any, sql: str) -> list[str] | None:
+    """执行授权查询并返回 GRANT 语句行；不可执行时返回 None（无法验证）。"""
     try:
         with connection.cursor() as cursor:
-            cursor.execute("SHOW GRANTS", ())
+            cursor.execute(sql, ())
             rows = cursor.fetchall() or []
     except Exception as exc:
-        logger.warning("只读账号校验失败: SHOW GRANTS 不可执行 (%s)", type(exc).__name__)
-        raise AdapterError("只读账号校验失败（无法验证 SELECT-only 权限），拒绝连接") from exc
-    if not rows:
-        raise AdapterError("只读账号校验失败（无授权记录），拒绝连接")
+        logger.warning("只读账号校验失败: 授权查询不可执行 (%s): %s", type(exc).__name__, sql[:80])
+        return None
+    lines: list[str] = []
     for row in rows:
         if isinstance(row, dict):
             line = next(iter(row.values()), "")
@@ -181,14 +184,90 @@ def _assert_readonly_grants(connection: Any) -> None:
             line = row[0] if row else ""
         else:
             line = row
-        match = _GRANT_PRIVILEGES_RE.match(str(line or ""))
+        text = str(line or "").strip()
+        if text:
+            lines.append(text)
+    return lines
+
+
+def _parse_grant_lines(lines: list[str]) -> tuple[list[str], list[str]]:
+    """区分权限行与角色授予行；存在无法解析的授权语句时 fail-closed。"""
+    privileges: list[str] = []
+    roles: list[str] = []
+    for line in lines:
+        if _GRANT_PRIVILEGES_RE.match(line):
+            privileges.append(line)
+            continue
+        role_match = _ROLE_GRANT_RE.match(line)
+        if role_match:
+            # GRANT `role`@`%`, 'r2'@'%' TO ...：逐个角色提取纯角色名（丢弃 host 部分）
+            for segment in role_match.group(1).split(","):
+                ident = _ROLE_IDENT_RE.match(segment.strip())
+                if ident:
+                    roles.append(ident.group(1)[1:-1].replace("``", "`").replace("''", "'"))
+            continue
+        logger.warning("只读账号校验失败: 无法解析授权语句")
+        raise AdapterError("只读账号校验失败（存在无法解析的授权语句），拒绝连接")
+    return privileges, roles
+
+
+def _assigned_role_names(connection: Any, default_roles: list[str]) -> tuple[list[str], bool]:
+    """展开 MySQL 8 角色继承：读取 ENABLED_ROLES 并合并 SHOW GRANTS 声明的授予角色。"""
+    enabled = _grant_lines(connection, _ENABLED_ROLES_SQL)
+    if enabled is None:
+        return [], False
+    names = [str(name).strip() for name in enabled if str(name).strip()]
+    for role in default_roles:
+        if role not in names:
+            names.append(role)
+    return names, True
+
+
+def _assert_readonly_grants(connection: Any) -> None:
+    """物理只读基线：在连接初始化时执行 SHOW GRANTS，账号非全表 SELECT-only 默认 fail-closed。
+
+    应用层扫描器是第二层加固，不能替代数据库账号权限；无法验证（SHOW GRANTS 失败/空/
+    不可解析/列级授权/角色继承无法展开）始终拒绝。仅当显式设置
+    WMS_SQL_ALLOW_PRIVILEGED_ACCOUNT 时允许已知写权限或列级受限账号连接并写 WARNING
+    披露「应用层白名单为唯一防线，不得用于生产放行」。
+    """
+    lines = _grant_lines(connection, "SHOW GRANTS")
+    if lines is None:
+        raise AdapterError("只读账号校验失败（无法验证 SELECT-only 权限），拒绝连接")
+    if not lines:
+        raise AdapterError("只读账号校验失败（无授权记录），拒绝连接")
+    privilege_lines, assigned_roles = _parse_grant_lines(lines)
+    role_expansion_failed = False
+    # MySQL 8 SHOW GRANTS 不自动展开角色继承权限：仅在账号无直接 SELECT 时尝试展开，
+    # 展开失败保持保守 fail-closed，并明确区分「确实无 SELECT」与「角色权限无法展开验证」。
+    if not any(_GRANT_PRIVILEGES_RE.match(ln).group(1).upper().startswith("SELECT") for ln in privilege_lines):
+        role_names, roles_readable = _assigned_role_names(connection, assigned_roles) if assigned_roles else ([], True)
+        if role_names:
+            quoted = ", ".join(f"`{name.replace('`', '``')}`" for name in role_names)
+            expanded = _grant_lines(connection, f"SHOW GRANTS FOR CURRENT_USER() USING {quoted}")
+            if expanded is None:
+                role_expansion_failed = True
+            else:
+                extra_priv, _ = _parse_grant_lines(expanded)
+                privilege_lines = privilege_lines + extra_priv
+        elif not roles_readable or assigned_roles:
+            role_expansion_failed = True
+
+    select_priv_present = False
+    column_level_select = False
+    for line in privilege_lines:
+        match = _GRANT_PRIVILEGES_RE.match(line)
         if not match:
-            logger.warning("只读账号校验失败: 无法解析授权语句")
             raise AdapterError("只读账号校验失败（存在无法解析的授权语句），拒绝连接")
-        # 列级授权形如 `SELECT (col1, col2)`：先剥离括号内容，避免列逗号被误判为权限分隔符
-        priv_list = re.sub(r"\([^)]*\)", " ", match.group(1))
+        priv_expr = match.group(1)
+        # 列级 SELECT 仅覆盖部分列：不能作为「全表物理只读」的证据，默认拒绝、豁免时披露
+        if _COLUMN_LEVEL_SELECT_RE.search(priv_expr):
+            column_level_select = True
+        priv_list = re.sub(r"\([^)]*\)", " ", priv_expr)
         for raw_priv in priv_list.split(","):
             priv = raw_priv.strip().upper()
+            if priv == "SELECT":
+                select_priv_present = True
             if priv not in _READONLY_GRANT_PRIVILEGES:
                 if not _allow_privileged_sql_account():
                     logger.warning("只读账号校验失败: 检测到非只读权限 %s", priv)
@@ -197,6 +276,26 @@ def _assert_readonly_grants(connection: Any) -> None:
                     "只读账号基线已显式豁免：连接账号含 %s 权限，应用层 SQL 白名单为唯一防线，"
                     "禁止以该账号宣称物理只读或用于生产放行", priv,
                 )
+    if column_level_select and not _allow_privileged_sql_account():
+        logger.warning("只读账号校验失败: 检测到列级 SELECT 授权，无法证明全表物理只读")
+        raise AdapterError(
+            "只读账号校验失败（列级 SELECT 仅覆盖部分列，无法证明全表物理只读），拒绝连接"
+        )
+    if column_level_select:
+        logger.warning(
+            "只读账号基线已显式豁免：列级 SELECT 仅覆盖部分列，应用层 SQL 白名单为唯一防线，"
+            "禁止以该账号宣称全表物理只读或用于生产放行"
+        )
+    # 显式豁免允许已知全权账号连接（已写 WARNING 披露应用层白名单为唯一防线）
+    if _allow_privileged_sql_account():
+        return
+    if not select_priv_present:
+        if role_expansion_failed or assigned_roles:
+            raise AdapterError(
+                "只读账号校验失败（权限可能经角色继承获得但无法展开验证，保守拒绝连接；"
+                "请为账号显式授予全表 SELECT 或可展开的只读角色）"
+            )
+        raise AdapterError("只读账号校验失败（连接账号无 SELECT 权限），拒绝连接")
 
 
 def sql_fingerprint_log() -> list[dict[str, Any]]:

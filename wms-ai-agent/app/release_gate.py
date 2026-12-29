@@ -114,10 +114,12 @@ def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dic
         }
     expected = str(gate.get("evidence_sha256") or "").strip().lower()
     if not expected:
-        # 未绑定哈希且无本地证据：维持受控归档回填披露口径，不伪称已验证
+        # 未绑定哈希：不重算哈希，维持受控归档回填披露口径，不伪称已验证、也不误判阻断
         return {
             "evidence_hash_verified": False,
-            "evidence_hash_status": "MISSING_EVIDENCE_SHA256",
+            "evidence_hash_status": (
+                "CONTROLLED_ARCHIVE_UNVERIFIED" if has_controlled else "MISSING_EVIDENCE_SHA256"
+            ),
         }
     if not paths and has_controlled:
         # 已绑定哈希的受控 URI 本机不可读：无法重算哈希，不得因回填字段放行
