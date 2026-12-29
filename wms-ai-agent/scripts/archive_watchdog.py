@@ -1,4 +1,4 @@
-""
+"""审计库归档 watchdog：按周备份并清理过期备份，避免无限增长。"""
 from __future__ import annotations
 
 import argparse
@@ -16,8 +16,7 @@ if str(ROOT) not in sys.path:
 
 from app.config import load_dotenv  # noqa: E402
 
-WORKSPACE_ROOT = ROOT.parent
-DEFAULT_BACKUP_DIR = WORKSPACE_ROOT / ".agent-runs" / "backups"
+DEFAULT_BACKUP_DIR = ROOT / ".data" / "backups"
 DEFAULT_LOG = ROOT / ".archive-watchdog.log"
 BACKUP_KEYWORD = "wms_ai_audit"
 SCHEDULE_WEEKDAY = 6  
@@ -27,7 +26,7 @@ DEFAULT_TIMEOUT_SECONDS = 1800
 
 
 def next_sunday_2am(now: datetime | None = None) -> datetime:
-    ""
+    """返回不早于 now 的下一个周日凌晨 2 点。"""
     now = now or datetime.now()
     days_until_sunday = (SCHEDULE_WEEKDAY - now.weekday()) % 7
     target = (now + timedelta(days=days_until_sunday)).replace(

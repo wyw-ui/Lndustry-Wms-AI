@@ -1,4 +1,4 @@
-""
+"""单条业务记录端到端演示：验证查询、建议与审计留痕链路。"""
 from __future__ import annotations
 
 import json

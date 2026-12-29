@@ -23,7 +23,7 @@ from verify_api_realtime import login
 
 AI = "http://127.0.0.1:8100"
 WMS = "http://127.0.0.1:5005"
-REPORT_DIR = ROOT / ".agent-runs" / "2026-12-09" / "form-matrix"
+REPORT_DIR = ROOT / "docs" / "ai-fulltest" / "form-matrix"
 
 
 def ai_post(path: str, payload: dict[str, Any]) -> dict[str, Any]:

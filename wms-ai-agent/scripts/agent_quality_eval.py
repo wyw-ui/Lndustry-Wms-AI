@@ -3,7 +3,7 @@
 
 用法：
   python scripts/agent_quality_eval.py                    # 只输出 JSON，不达标 exit 1
-  python scripts/agent_quality_eval.py --write            # 同时写 docs/Agent质量评估报告.md
+  python scripts/agent_quality_eval.py --write            # 同时写 docs/ai-fulltest/agent-quality-eval.md
 
 四项质量指标全部走真实代码路径：
   - 工具调用成功率 / 负向拒绝率：真实 ToolRegistry.call（含参数强转与必填校验）
@@ -42,7 +42,7 @@ from scripts.llm_eval import (  # noqa: E402
 
 QUALITY_CONFIG = ROOT / "config" / "agent_quality_eval.yaml"
 LLM_MATRIX = ROOT / "config" / "llm_eval_matrix.yaml"
-REPORT = ROOT / "docs" / "Agent质量评估报告.md"
+REPORT = ROOT / "docs" / "ai-fulltest" / "agent-quality-eval.md"
 
 
 class OfflineStubAdapter:
@@ -487,7 +487,7 @@ def _metric_value(result: dict[str, Any], key: str) -> Any:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--write", action="store_true", help="写 docs/Agent质量评估报告.md")
+    ap.add_argument("--write", action="store_true", help="写 docs/ai-fulltest/agent-quality-eval.md")
     args = ap.parse_args()
     result = evaluate()
     if args.write:

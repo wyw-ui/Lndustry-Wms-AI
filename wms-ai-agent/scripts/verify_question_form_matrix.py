@@ -1,4 +1,4 @@
-""
+"""问法-表单矩阵核验：检查自然语言问法到表单选择的路由一致性。"""
 from __future__ import annotations
 
 import argparse

@@ -1643,7 +1643,7 @@ AI 服务 50 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contrac
 - 物理阻断/ASRS/多仓/区间：`app/algorithms/wave.py`、`app/algorithms/params.py`、`app/algorithms/intelligence.py`、`scripts/algorithm_backtest.py`
 - 标定上限/站台排队/MAPF：`app/simulation/engine.py::CALIBRATION_LIMITS`（`meters_per_grid=10`、`walk_speed_m_per_min=180`、`pick_minutes_per_stop=15` 唯一真源）、`app/simulation/mapf.py`、`app/tools/simulation_tools.py`
 - SAVINGS 恢复：`config/savings_demotion_review.yaml` + `scripts/review_savings_demotion.py`
-- 源码片段实时化与 UTF-8 归档：`scripts/docgen/` + `release/WMS-AI-AllInOne/scripts/make_zip.py`
+- 文档源码片段实时化：`scripts/docgen/`（CI 逐段校验防漂移）
 - 世界模型：`config/world_model_contract.yaml`（`contract_version=1.0.0`）+ `app/twin/world_model.py` + `scripts/check_algorithm_contract.py`（`[world-model-contract] PASS`，含 `OpcUaSignalAdapter.read_status::is_real` AST 双向校验）
 - 前端覆盖边界：`options_api_7_excluded_from_tsc;ts7_not_rerun;human_signoff_pending;lint_and_tsc_only`（机器可读，不得宣称全量类型安全）
 

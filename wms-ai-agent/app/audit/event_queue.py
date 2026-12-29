@@ -1,6 +1,6 @@
 """事件网关持久化队列：去重、背压、异步消费与重启恢复。
 
-设计边界（已在《生产化改造交付说明》同步）：
+设计边界（已在《WMS-AI全能力总览.md》与《现场验收checklist.md》同步）：
 - 事件本身 SQLite 持久化并按 event_id 去重，60 秒冷却只作用于 trigger_proactive 巡检触发，
   绝不因冷却丢弃扫码/任务完成事件；
 - SQLite 启用 WAL + busy_timeout，并发写入由 SQLite 写锁串行化；容量判断与写入在

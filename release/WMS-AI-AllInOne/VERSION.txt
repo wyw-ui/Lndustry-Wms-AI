@@ -1,6 +1,0 @@
-package=WMS-AI-AllInOne
-version=1.0.0
-baseline=1.0.0
-built_at=2026-12-26 19:16:20
-mode=FULL
-

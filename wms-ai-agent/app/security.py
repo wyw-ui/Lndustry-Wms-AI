@@ -388,7 +388,7 @@ def merge_query_scope(request_scoped: dict[str, Any], http_request: Request) -> 
 
 # 审批只做操作留痕（谁审批的、什么时间、对哪条建议），不做用户级权限校验。
 # 现场只有一个账号、一个权限主体；业务权限由 WMS 后端服务账号统一持有。
-# 该口径是经客户确认的业务规则变更，已在《生产化改造交付说明》与验收 checklist 明示。
+# 该口径是经客户确认的业务规则变更，已在《WMS-AI全能力总览.md》与《现场验收checklist.md》明示。
 
 
 @dataclass

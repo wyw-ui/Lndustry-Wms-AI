@@ -1,4 +1,4 @@
-""
+"""在线算法健康核验：逐项检查核心算法工具的真实返回与显式披露。"""
 from __future__ import annotations
 
 import json

@@ -23,7 +23,7 @@ from app.audit.service import ApprovalService  # noqa: E402
 from app.audit.store import AuditStore  # noqa: E402
 from app.config import BASE_DIR as APP_BASE, load_dotenv  # noqa: E402
 
-REPORT_DIR = APP_BASE.parent / ".agent-runs" / "2026-12-07" / "task-007"
+REPORT_DIR = APP_BASE / "docs" / "ai-fulltest" / "api-realtime"
 SM2_PUBLIC_KEY = (
     "0484C7466D950E120E5ECE5DD85D0C90EAA85081A3A2BD7C57AE6DC822EFCCBD66620C67B01"
     "03FC8DD280E36C3B282977B722AAEC3C56518EDCEBAFB72C5A05312"
