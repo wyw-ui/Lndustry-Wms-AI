@@ -1161,6 +1161,13 @@ async def form_chat(request: FormChatRequest) -> dict[str, Any]:
         if not form_key:
             form_key = await form_filler.detect_form(request.message, client) or ""
         if not form_key:
+            from .agent.intent_router import suspects_injection
+            if suspects_injection(request.message):
+                return {
+                    "session_id": sid, "form": None,
+                    "answer": "检测到输入中存在疑似指令注入内容，已暂停表单填充，请重新表述您的需求。",
+                    "form_fill_paused": True,
+                }
             return {
                 "session_id": sid, "form": None,
                 "answer": "我理解您想填一张表单，但没识别到是哪一张。请明确说要填什么，例如【新建入库单】。",

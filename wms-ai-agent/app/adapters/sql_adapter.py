@@ -80,6 +80,10 @@ def _strip_sql_comments_and_literals(sql: str) -> str:
             out.append(" ")
             continue
         if ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            # MySQL 可执行注释 /*!50000 ... */ 会被服务端当成 SQL 执行，
+            # 不能按普通注释剥离，必须在词法层直接拒绝（纵深防御第一层）。
+            if i + 2 < n and sql[i + 2] == "!":
+                raise AdapterError("SQL 可执行注释 /*! ... */ 拒绝执行（只读白名单）")
             j = sql.find("*/", i + 2)
             i = n if j < 0 else j + 2
             out.append(" ")

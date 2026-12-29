@@ -94,8 +94,8 @@ def test_decision_usable_attestation_requires_real_g3_g4_hashes(tmp_path: Path):
 
         valid_report = {
             "real_tasks": 20, "wmape_pct": 18.7, "mape_pct": 21.5,
-            "sample_size": 30, "skus_covered": ["SKU-1", "SKU-2"],
-            "holdout_labels": ["L1", "L2"], "min_samples_per_metric_met": True,
+            "sample_size": 30, "skus_covered": ["SKU-1", "SKU-2", "SKU-3"],
+            "holdout_labels": [f"L{i}" for i in range(1, 12)], "min_samples_per_metric_met": True,
         }
         evidence.write_text(json.dumps(valid_report, ensure_ascii=False), encoding="utf-8")
         valid_sha = hashlib.sha256(evidence.read_bytes()).hexdigest()
@@ -342,9 +342,16 @@ def test_strategy_health_guard_online_demotion(tmp_path: Path):
         [{"strategy": "SAVINGS", "degradation_pct": 6.0},
          {"strategy": "SAVINGS", "degradation_pct": 12.0}], "SAVINGS",
     )["demoted"] is False
-    assert evaluate_consecutive_demotion(
+    # 缺少基线字段的旧观测不得归属当前基线，也不得参与连续劣化计数
+    unassigned = evaluate_consecutive_demotion(
         [{"strategy": "SAVINGS", "degradation_pct": 12.0},
          {"strategy": "SAVINGS", "degradation_pct": 15.0}], "SAVINGS",
+    )
+    assert unassigned["demoted"] is False
+    assert unassigned["unassigned_baseline_batches"] == 2
+    assert evaluate_consecutive_demotion(
+        [{"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_version": "v1"},
+         {"strategy": "SAVINGS", "degradation_pct": 15.0, "baseline_version": "v1"}], "SAVINGS",
     )["demoted"] is True
     record_observation({"strategy": "SAVINGS", "degradation_pct": 12.0}, path=obs)
     record_observation({"strategy": "SAVINGS", "degradation_pct": 15.0}, path=obs)

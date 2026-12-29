@@ -61,12 +61,19 @@ def test_replay_report_schema_blocks_hollow_evidence():
     assert contract_gate.validate_replay_report_schema({"real_tasks": 20}, schema, min_samples)
     good = {
         "wmape_pct": 18.7, "mape_pct": 21.5, "sample_size": 30,
-        "skus_covered": ["SKU-1"], "holdout_labels": ["L1"],
+        "skus_covered": ["SKU-1", "SKU-2", "SKU-3"],
+        "holdout_labels": [f"L{i}" for i in range(1, 12)],
         "min_samples_per_metric_met": True,
     }
     assert contract_gate.validate_replay_report_schema(good, schema, min_samples) == []
     assert contract_gate.validate_replay_report_schema(
         {**good, "sample_size": 29}, schema, min_samples
+    )
+    assert contract_gate.validate_replay_report_schema(
+        {**good, "skus_covered": ["SKU-1"]}, schema, min_samples
+    )
+    assert contract_gate.validate_replay_report_schema(
+        {**good, "holdout_labels": ["L1"]}, schema, min_samples
     )
     assert contract_gate.validate_replay_report_schema(
         {**good, "min_samples_per_metric_met": False}, schema, min_samples
@@ -160,21 +167,28 @@ def test_evidence_hash_covers_every_readable_file_and_g5_not_overridden(tmp_path
     assert full["evidence_hash_checks"]["G-1"]["evidence_hash_status"] == "VERIFIED"
     assert full["release_allowed"] is True
 
-    # G-5 的本地复算报告 ok=True 不得覆盖证据哈希篡改判定
+    # G-5 的本地复算报告 ok=True 不得覆盖证据哈希篡改判定（含抽样日志与复算报告全链）
     report = tmp_path / "g5_sampling_verify.json"
     report.write_text(json.dumps({"ok": True, "hash_algorithm": "SHA-256"}), encoding="utf-8")
+    sampling = tmp_path / "sampling_log.json"
+    sampling.write_text('{"gate_id": "G-5"}', encoding="utf-8")
     g5_extra = {
         "g5_verify_ok": True, "g5_sampling_method": "reproducible_hash",
         "g5_verify_report": str(report),
-        "evidence_ref": f"{a} + {b} + sampling_log.json + g5_sampling_verify.json",
+        "evidence_ref": f"{a} + {b} + {sampling} + {report}",
     }
     report_sha = hashlib.sha256(report.read_bytes()).hexdigest()
-    sha_map_g5 = json.dumps({"a.json": sha_a, "b.json": sha_b, "g5_sampling_verify.json": report_sha})
+    sampling_sha = hashlib.sha256(sampling.read_bytes()).hexdigest()
+    sha_map_g5 = json.dumps({
+        "a.json": sha_a, "b.json": sha_b,
+        "sampling_log.json": sampling_sha, "g5_sampling_verify.json": report_sha,
+    })
     b.write_text('{"gate": "G-5", "tampered": true}', encoding="utf-8")
     tampered = _state(sha_map_g5, gid="G-5", extra=g5_extra)
     assert tampered["evidence_hash_checks"]["G-5"]["evidence_hash_status"] == "EVIDENCE_TAMPERED"
     assert tampered["release_allowed"] is False
 
+    # 绑定哈希后，受控 URI 不可读不得因「受控归档视为可信」而放行
     controlled = release_gate_status({
         "gates": [{
             "id": "G-1", "status": "SIGNED", "signed_by": "张三", "signed_at": "2026-12-29",
@@ -185,6 +199,7 @@ def test_evidence_hash_covers_every_readable_file_and_g5_not_overridden(tmp_path
     chk = controlled["evidence_hash_checks"]["G-1"]
     assert chk["evidence_hash_status"] == "CONTROLLED_ARCHIVE_UNREADABLE"
     assert chk["evidence_hash_verified"] is False
+    assert controlled["release_allowed"] is False
 
 
 def test_tool_execution_guard_covers_single_tool_dispatch():

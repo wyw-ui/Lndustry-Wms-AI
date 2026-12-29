@@ -301,6 +301,15 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
             # 1.3 在线策略健康守卫：每次生产推荐前基于真实批次观测判定连续劣化，
             # 命中则强制降级并回退 AUTO；无真实观测时标注不可判定，绝不伪造在线实测。
             health = strategy_health_guard(effective_strategy)
+            if (
+                effective_strategy == "SAVINGS"
+                and health.get("restored_by_manual_review")
+                and not health["force_demote"]
+            ):
+                warnings.append(
+                    "SAVINGS 已凭业务签字与真实回测经人工复核入口恢复评估：仅作建议输出，"
+                    "仍禁止自动审批且不参与 AUTO 默认推荐；真实在线连续劣化仍将强制回退 AUTO。"
+                )
             if health["force_demote"] and health["status"] == "DEMOTED_CONSECUTIVE_DEGRADATION":
                 warnings.append(health["reason"] + "（已强制回退 AUTO）")
                 effective_strategy = "AUTO"

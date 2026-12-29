@@ -651,6 +651,15 @@ def validate_replay_report_schema(
         value = report.get(field)
         if isinstance(value, (list, dict, str)) and not value:
             errors.append(f"回放报告 {field} 不得为空")
+    for field, key in (("skus_covered", "min_skus_covered"), ("holdout_labels", "min_holdout_labels")):
+        minimum = schema.get(key)
+        if minimum is None:
+            continue
+        value = report.get(field)
+        if not isinstance(value, (list, tuple, set, dict, str)):
+            errors.append(f"回放报告 {field} 不是可计数的覆盖集合")
+        elif len(value) < int(minimum):
+            errors.append(f"回放报告 {field} 覆盖数={len(value)} < {key}={minimum}（统计功效不足）")
     try:
         sample_size = int(report.get("sample_size"))
     except (TypeError, ValueError):

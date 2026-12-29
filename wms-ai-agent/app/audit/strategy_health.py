@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 _CONTRACT = _ROOT / "config" / "algorithm_contract.yaml"
 _LOG_ENV = "WMS_STRATEGY_HEALTH_LOG"
 _DEFAULT_LOG = _ROOT / "config" / "strategy_health.jsonl"
+_REVIEW_CONFIG = _ROOT / "config" / "savings_demotion_review.yaml"
 
 
 def health_log_path() -> Path:
@@ -61,11 +63,33 @@ def load_observations(path: Path | None = None) -> list[dict[str, Any]]:
     return out
 
 
+def contract_baseline_hash() -> str:
+    """从算法参数契约哈希与策略配置规范化生成基线哈希，禁止可随意手填的字符串。"""
+    try:
+        contract = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        contract = {}
+    wave = (contract.get("wave") or {}) if isinstance(contract, dict) else {}
+    payload = {
+        "algorithm_params_hash": contract.get("algorithm_params_hash") if isinstance(contract, dict) else None,
+        "production_strategies": wave.get("production_strategies"),
+        "diagnostic_strategies": wave.get("diagnostic_strategies"),
+        "savings_demotion": wave.get("savings_demotion"),
+    }
+    serialized = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()
+
+
 def record_observation(observation: Mapping[str, Any], path: Path | None = None) -> dict[str, Any]:
-    """写入一条真实批次观测（调用方负责保证来源真实，不接受合成压测样本）。"""
+    """写入一条真实批次观测（调用方负责保证来源真实，不接受合成压测样本）。
+
+    基线版本/哈希由算法参数契约哈希自动生成，不允许无基线观测混入连续劣化计数。
+    """
     if observation.get("basis") == "synthetic_stress_test":
         raise ValueError("禁止把合成压测结果写入在线策略健康观测")
     row = dict(observation)
+    row.setdefault("baseline_version", f"contract:{contract_baseline_hash()[:12]}")
+    row.setdefault("baseline_hash", contract_baseline_hash())
     row.setdefault("recorded_at", datetime.now(timezone.utc).isoformat())
     target = path or health_log_path()
     with target.open("a", encoding="utf-8") as handle:
@@ -73,15 +97,32 @@ def record_observation(observation: Mapping[str, Any], path: Path | None = None)
     return row
 
 
-def _baseline_key(row: Mapping[str, Any]) -> str:
-    """观测的基线版本/哈希；两者都缺失时归入 unspecified，与显式基线不混算。"""
+def _baseline_key(row: Mapping[str, Any]) -> str | None:
+    """观测的基线版本/哈希；两者都缺失时返回 None（无法归属当前基线，不参与连续计数）。"""
     version = row.get("baseline_version")
     digest = row.get("baseline_hash")
     if version is None and digest is None:
-        return "unspecified"
+        return None
     if digest is None:
         return str(version)
     return f"{version or ''}@{digest}"
+
+
+def restored_savings_review() -> dict[str, Any] | None:
+    """读取 SAVINGS 人工复核/恢复真源；业务签字+真实回测+审计留痕齐全才算已恢复。"""
+    try:
+        cfg = yaml.safe_load(_REVIEW_CONFIG.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cfg, dict) or str(cfg.get("status")) != "restored_for_real_backtest":
+        return None
+    last = cfg.get("last_review")
+    if not isinstance(last, dict) or str(last.get("action")) != "restore":
+        return None
+    required = ("reviewer", "business_signoff_ref", "real_backtest_report", "reviewed_at")
+    if not all(str(last.get(key) or "").strip() for key in required):
+        return None
+    return dict(last)
 
 
 def evaluate_consecutive_demotion(
@@ -102,9 +143,14 @@ def evaluate_consecutive_demotion(
         if str(row.get("strategy") or "").upper() == str(strategy or "").upper()
         and row.get("degradation_pct") is not None
     ]
-    active_baseline = baseline_version or (_baseline_key(rows[-1]) if rows else "unspecified")
-    comparable = [row for row in rows if _baseline_key(row) == active_baseline]
+    labeled = [row for row in rows if _baseline_key(row) is not None]
+    active_baseline = baseline_version or (_baseline_key(labeled[-1]) if labeled else None)
+    comparable = [
+        row for row in rows
+        if _baseline_key(row) is not None and _baseline_key(row) == active_baseline
+    ]
     ignored = len(rows) - len(comparable)
+    unassigned = sum(1 for row in rows if _baseline_key(row) is None)
     recent = comparable[-min_consecutive:] if len(comparable) >= min_consecutive else []
     consecutive_over = 0
     for row in reversed(comparable):
@@ -122,7 +168,8 @@ def evaluate_consecutive_demotion(
         "observed_batches": len(comparable),
         "total_observed_batches": len(rows),
         "recent_batches": len(recent),
-        "baseline_version": active_baseline,
+        "baseline_version": active_baseline or "unspecified",
+        "unassigned_baseline_batches": unassigned,
         "ignored_other_baseline_batches": ignored,
         "baseline_switched": ignored > 0,
         "consecutive_batches_over_threshold": consecutive_over,
@@ -146,7 +193,8 @@ def strategy_health_guard(
         threshold_pct=cfg["threshold_pct"],
         min_consecutive=cfg["min_consecutive_batches"],
     )
-    is_diagnostic = str(strategy or "").upper() in cfg["diagnostic_strategies"]
+    restored = restored_savings_review() if str(strategy or "").upper() == "SAVINGS" else None
+    is_diagnostic = str(strategy or "").upper() in cfg["diagnostic_strategies"] and not restored
     if verdict["demoted"]:
         status = "DEMOTED_CONSECUTIVE_DEGRADATION"
         force_demote = True
@@ -160,20 +208,24 @@ def strategy_health_guard(
         reason = (
             "无足够真实在线批次观测，在线劣化不可判定；"
             + ("已证伪策略保持 diagnostic_only 并禁止自动审批" if is_diagnostic
-               else "仅保留既有离线口径，不得宣称在线监控已验证")
+               else ("已凭业务签字与真实回测经人工复核恢复评估，仅作建议输出、禁止自动审批"
+                     if restored else "仅保留既有离线口径，不得宣称在线监控已验证"))
         )
     else:
         status = "HEALTHY_NO_CONSECUTIVE_DEGRADATION"
         force_demote = is_diagnostic
         reason = (
             "真实在线观测未触发连续劣化阈值"
-            + ("；但该策略仍属 diagnostic_only" if is_diagnostic else "")
+            + ("；但该策略仍属 diagnostic_only" if is_diagnostic
+               else ("；已凭业务签字与真实回测经人工复核恢复评估，仅作建议输出、禁止自动审批"
+                     if restored else ""))
         )
     return {
         **verdict,
         "status": status,
         "force_demote": force_demote,
         "reason": reason,
+        "restored_by_manual_review": bool(restored),
         "online_observations_real": observations is None or bool(rows),
         "basis": "real_batch_observations_only",
     }

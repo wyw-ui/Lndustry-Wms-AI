@@ -67,23 +67,33 @@ def _g5_evidence_ok(gate: dict[str, Any], config_path: Path | None) -> bool:
     return ok
 
 
-def _local_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> list[Path]:
-    """解析 evidence_ref / g5_verify_report 中本机可读的证据文件路径。"""
+def _declared_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> tuple[list[Path], bool]:
+    """解析 evidence_ref / g5_verify_report 声明的全部本地路径（含缺失文件）及是否引用受控 URI。"""
     refs = [str(gate.get("evidence_ref") or "")]
     if gate.get("g5_verify_report"):
         refs.append(str(gate.get("g5_verify_report")))
     out: list[Path] = []
+    has_controlled = False
     for raw in refs:
         for part in re.split(r"\s+\+\s+|;", raw):
             item = part.strip()
-            if not item or item.startswith("controlled://"):
+            if not item:
+                continue
+            if item.startswith("controlled://"):
+                has_controlled = True
                 continue
             path = Path(item)
             if not path.is_absolute() and config_path is not None:
                 path = (config_path.parent / path).resolve()
-            if path.is_file() and path not in out:
+            if path not in out:
                 out.append(path)
-    return out
+    return out, has_controlled
+
+
+def _local_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> list[Path]:
+    """解析 evidence_ref / g5_verify_report 中本机可读的证据文件路径。"""
+    declared, _ = _declared_evidence_paths(gate, config_path)
+    return [path for path in declared if path.is_file()]
 
 
 def _sha256_file(path: Path) -> str:
@@ -93,16 +103,28 @@ def _sha256_file(path: Path) -> str:
 def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dict[str, Any]:
     """P0：签字证据哈希运行时校验；本地可读证据被篡改即阻断对应门禁。"""
     expected = str(gate.get("evidence_sha256") or "").strip().lower()
-    paths = _local_evidence_paths(gate, config_path)
+    declared, has_controlled = _declared_evidence_paths(gate, config_path)
+    paths = [path for path in declared if path.is_file()]
+    unreadable = [path.name for path in declared if not path.is_file()]
     if not expected:
         return {
             "evidence_hash_verified": False,
             "evidence_hash_status": "MISSING_EVIDENCE_SHA256",
         }
-    if not paths:
+    # 已绑定哈希即承诺「可复算」：任何声明的本地证据缺失/不可读都不得静默跳过
+    if unreadable:
         return {
             "evidence_hash_verified": False,
-            "evidence_hash_status": "CONTROLLED_ARCHIVE_UNREADABLE",
+            "evidence_hash_status": "EVIDENCE_UNREADABLE",
+            "unreadable_files": unreadable,
+        }
+    if not paths:
+        # 仅受控 URI 且本机不可读：无法重算哈希，不得伪称已验证
+        return {
+            "evidence_hash_verified": False,
+            "evidence_hash_status": (
+                "CONTROLLED_ARCHIVE_UNREADABLE" if has_controlled else "EVIDENCE_HASH_SCOPE_INCOMPLETE"
+            ),
         }
     expected_map: dict[str, str] = {}
     if expected.startswith("{"):
@@ -264,7 +286,8 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         # 已绑定哈希的本地可读证据：篡改、覆盖不全或哈希格式错误即阻断；
         # 未绑定 evidence_sha256 时维持既有受控归档披露口径（evidence_hash_unverified_gates）。
         hash_blocking = hash_status["evidence_hash_status"] in {
-            "EVIDENCE_TAMPERED", "EVIDENCE_HASH_SCOPE_INCOMPLETE", "EVIDENCE_SHA256_MALFORMED"
+            "EVIDENCE_TAMPERED", "EVIDENCE_HASH_SCOPE_INCOMPLETE", "EVIDENCE_SHA256_MALFORMED",
+            "EVIDENCE_UNREADABLE", "CONTROLLED_ARCHIVE_UNREADABLE",
         }
         local_ok = not hash_blocking
         if gid == "G-5":

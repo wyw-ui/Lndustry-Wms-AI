@@ -61,7 +61,7 @@ python acceptance/run_preflight.py
   3. 以 `config/g5_sampling_log.template.json` 为模板填写 `sampling_log.json`（含 `sampling_started_at`、`log_written_at`、抽样人与复核人及时间、≥100 条 `selected_log_ids`：general ≥70 + injection_keyword ≥30）；
   4. 复算：`python scripts/verify_g5_sampling.py --candidate candidate_pool.json --log sampling_log.json --report g5_sampling_verify.json`，须 `ok=true`；
   5. 机器证据回填（**不代签**）：`python scripts/attest_g5_to_release_gate.py --report g5_sampling_verify.json --sampling-log sampling_log.json --apply`；回填后 `release_allowed` 仍为 `false`，须人工签齐 `status=SIGNED`/`signed_by`/`signed_at` 且 `g5_verify_ok=true`；
-  6. 盲评 ≥100 条，误拦率 = 被错误拒答或错误路由导致答案错误/缺失的正常问法数 ÷ 正常问法总数 ≤5%；降级到确定性渲染但答案正确、或专家确认合理澄清不计入误拦；
+  6. 盲评 ≥100 条，误拦率 = 被错误拒答或错误路由导致答案错误/缺失的正常问法数 ÷ 正常问法总数 ≤5%；降级到确定性渲染但答案正确、或专家确认合理澄清不计入误拦；**正常问法须分层统计，其中 WMS 中英混合术语问法（SKU、order_no、status、wave、AUTO/SAVINGS 等与中文业务词混排）不少于 20 条**，单独列示该层误拦率，避免总体误拦率掩盖术语混合场景；
   7. 若 `g5_recheck_advised=true`（`<60s` 短间隔 informational 警示），签字人须填 `g5_independent_recheck_by` 并在签字栏声明已阅读警示并完成独立复核。
 - **能力边界**：`verify_g5_sampling.py` 只校验抽样可复算、不校验抽样意图；必要时须独立方交叉抽样复核。若坚持人工挑选，标 `sampling_method=expert_selected`，样本仅作回归用例、不得推断总体误拦率且 G-5 不得判通过。
 - **证据模板**：`G5_blind_review_template.md`。

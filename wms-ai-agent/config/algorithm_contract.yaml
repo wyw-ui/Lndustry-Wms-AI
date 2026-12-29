@@ -40,7 +40,9 @@ forecast:
       min_samples_per_metric_ref: statistical_thresholds.min_samples_per_metric
       must_be_true: ["min_samples_per_metric_met"]
       non_empty_fields: ["skus_covered", "holdout_labels"]
-      rule: "回放报告须含上述字段，sample_size >= min_samples_per_metric(30)，min_samples_per_metric_met=true 且 skus_covered/holdout_labels 非空；仅哈希一致但报告空洞时拒绝 decision_usable=true"
+      min_skus_covered: 3
+      min_holdout_labels: 11
+      rule: "回放报告须含上述字段，sample_size >= min_samples_per_metric(30)，min_samples_per_metric_met=true，skus_covered/holdout_labels 非空且分别 >=3 SKU / >=11 留出标签（与本地样例 insufficient_power 声明对齐，防止用极小覆盖凑样本量）；仅哈希一致但报告统计功效不足时拒绝 decision_usable=true"
   # 季节因子「有记录零日保留 0」的下游语义锁定，避免把季节性低谷误判为需求消失/库存充足。
   zero_seasonal_semantics:
     zero_day_meaning: "相位性无需求（季节性低谷），不是当前库存充足，也不是需求预测失效"
