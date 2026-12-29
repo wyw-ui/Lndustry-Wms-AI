@@ -209,7 +209,7 @@ def test_p3c_release_gate_machine_verifiable_and_g5_definition():
                 "evidence_ref": (
                     "controlled://acceptance/G-5/sampling_log.json + "
                     "controlled://acceptance/G-5/g5_sampling_verify.json(ok=true)"
-                    if g["id"] == "G-5" else "evidence/g1.pdf"
+                    if g["id"] == "G-5" else f"controlled://acceptance/{g['id']}/signoff.pdf"
                 ),
                 **({"g5_sampling_method": "reproducible_hash", "g5_verify_ok": True} if g["id"] == "G-5" else {}),
             }

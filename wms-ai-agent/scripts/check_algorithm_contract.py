@@ -634,16 +634,43 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _algorithm_code_hash() -> str:
+    """当前运行算法源码的规范化 SHA-256（app/algorithms/*.py），用于回放报告代码归因。"""
+    import hashlib
+    files = sorted((ROOT / "app" / "algorithms").glob("*.py"))
+    if not files:
+        return ""
+    digest = hashlib.sha256()
+    for path in files:
+        digest.update(path.name.encode("utf-8"))
+        digest.update(b"\x00")
+        digest.update(path.read_bytes())
+        digest.update(b"\x00")
+    return digest.hexdigest()
+
+
 def validate_replay_report_schema(
-    report: Any, schema: dict[str, Any], min_samples: int
+    report: Any,
+    schema: dict[str, Any],
+    min_samples: int,
+    *,
+    expected_params_hash: str | None = None,
+    expected_code_hash: str | None = None,
 ) -> list[str]:
-    """翻转 decision_usable 前的回放报告统计功效门禁：哈希防篡改，schema 防空洞报告。"""
+    """翻转 decision_usable 前的回放报告统计功效与代码归因门禁。"""
     errors: list[str] = []
     if not isinstance(report, dict):
         return ["回放报告不是合法 JSON 对象"]
-    for field in schema.get("required_fields") or []:
+    required = schema.get("required_fields") or []
+    for field in required:
         if report.get(field) is None:
             errors.append(f"回放报告缺少必要统计字段：{field}")
+    if "algorithm_params_hash" in required and expected_params_hash:
+        if str(report.get("algorithm_params_hash") or "").strip().lower() != expected_params_hash.strip().lower():
+            errors.append("回放报告 algorithm_params_hash 与当前算法参数契约不一致（旧参数报告不得归因当前代码）")
+    if "algorithm_code_hash" in required and expected_code_hash:
+        if str(report.get("algorithm_code_hash") or "").strip().lower() != expected_code_hash.strip().lower():
+            errors.append("回放报告 algorithm_code_hash 与当前算法源码不一致（旧代码报告不得归因当前代码）")
     for field in schema.get("must_be_true") or []:
         if report.get(field) is not True:
             errors.append(f"回放报告 {field} 必须为 true")
@@ -736,8 +763,12 @@ def _deep_review_checks(c: dict[str, Any], p: dict[str, Any]) -> list[str]:
                     errors.append("decision_usable=true 但回放报告不是合法 JSON")
                 else:
                     min_samples = int((c.get("statistical_thresholds") or {}).get("min_samples_per_metric", 30))
-                    for msg in validate_replay_report_schema(replay, report_schema, min_samples):
-                        errors.append(f"decision_usable=true 但回放报告统计功效不足：{msg}")
+                    for msg in validate_replay_report_schema(
+                        replay, report_schema, min_samples,
+                        expected_params_hash=str(c.get("algorithm_params_hash") or ""),
+                        expected_code_hash=_algorithm_code_hash(),
+                    ):
+                        errors.append(f"decision_usable=true 但回放报告统计功效不足（含代码归因）：{msg}")
 
     # 1.4 零日季节语义与下游补货解释
     zero = fc.get("zero_seasonal_semantics") or {}

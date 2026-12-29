@@ -21,6 +21,9 @@ from . import llm_cache
 from ..tools.registry import ToolRegistry
 from .intent_router import injection_policy, injection_settings, resolve_intent, suspects_injection
 from .ollama_client import OllamaClient, message_content
+# 工具执行超时硬失败：超时后不得把部分/空结果交给 LLM 编造答案。
+_TOOL_CALL_TIMEOUT = max(1.0, float(os.environ.get("WMS_TOOL_CALL_TIMEOUT_SECONDS", "60")))
+
 from .render import (
     collect_warnings,
     customer_view_executed,
@@ -508,7 +511,21 @@ class Orchestrator:
             started = _time.perf_counter()
             async with gate:
                 try:
-                    result = await self.registry.call(name, arguments)
+                    result = await asyncio.wait_for(
+                        self.registry.call(name, arguments), timeout=_TOOL_CALL_TIMEOUT
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning("tool %s timed out after %.1fs", name, _TOOL_CALL_TIMEOUT)
+                    result = {
+                        "ok": False,
+                        "tool": name,
+                        "timed_out": True,
+                        "error_code": "TOOL_TIMEOUT",
+                        "error": (
+                            f"工具 {name} 执行超时（>{_TOOL_CALL_TIMEOUT:g}s），"
+                            "本次未取得完整真实数据，禁止依据部分结果作答，请稍后重试或联系管理员"
+                        ),
+                    }
                 except Exception as exc:
                     # 第 36 轮：底层异常原文可能含表名/路径/配置等内部细节，
                     # 只写日志、不回传给 LLM 汇总，避免泄露到客户回答。

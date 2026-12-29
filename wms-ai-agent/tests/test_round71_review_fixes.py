@@ -64,6 +64,8 @@ def test_replay_report_schema_blocks_hollow_evidence():
         "skus_covered": ["SKU-1", "SKU-2", "SKU-3"],
         "holdout_labels": [f"L{i}" for i in range(1, 12)],
         "min_samples_per_metric_met": True,
+        "algorithm_params_hash": "3a228f313ad5bd2c2681ad85684ef2d40576572fa2770073dea596a58e1c5815",
+        "algorithm_code_hash": contract_gate._algorithm_code_hash(),
     }
     assert contract_gate.validate_replay_report_schema(good, schema, min_samples) == []
     assert contract_gate.validate_replay_report_schema(

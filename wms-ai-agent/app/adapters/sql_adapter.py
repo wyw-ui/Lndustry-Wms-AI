@@ -59,7 +59,17 @@ _SQL_FINGERPRINT_LOG: deque[dict[str, Any]] = deque(maxlen=500)
 _SQL_FINGERPRINT_LOCK = threading.Lock()
 _SQL_FIRST_KEYWORD_RE = re.compile(r"^\s*([A-Za-z]+)\b")
 _SQL_LITERAL_RE = re.compile(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|\b\d+(?:\.\d+)?\b")
-_SQL_INTO_FILE_RE = re.compile(r"\bINTO\s+(?:OUTFILE|DUMPFILE)\b", re.IGNORECASE)
+# SELECT 语义边界：只读不等于「不能加锁、不能读写文件、不能执行 LOAD DATA」。
+# 在剥离字面量与注释后的结构上拒绝所有写副作用/行锁子句。
+_SQL_FORBIDDEN_CLAUSES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("INTO OUTFILE/DUMPFILE/@var", re.compile(r"\bINTO\b", re.IGNORECASE)),
+    ("FOR UPDATE / FOR SHARE", re.compile(r"\bFOR\s+(?:UPDATE|SHARE)\b", re.IGNORECASE)),
+    ("LOCK IN SHARE MODE", re.compile(r"\bLOCK\s+IN\s+SHARE\s+MODE\b", re.IGNORECASE)),
+    ("LOAD DATA", re.compile(r"\bLOAD\s+DATA\b", re.IGNORECASE)),
+)
+# 物理只读基线：连接账号仅允许 USAGE + SELECT；任何写/文件/锁表权限一律拒绝。
+_READONLY_GRANT_PRIVILEGES = frozenset({"USAGE", "SELECT"})
+_GRANT_PRIVILEGES_RE = re.compile(r"^\s*GRANT\s+(.+?)\s+ON\s+", re.IGNORECASE)
 
 
 def _strip_sql_comments_and_literals(sql: str) -> str:
@@ -120,7 +130,7 @@ def sql_fingerprint(sql: str) -> dict[str, str]:
 
 
 def _assert_read_only_sql(sql: str, query_name: str) -> dict[str, str]:
-    """驱动层只读强制：仅允许单条 SELECT，词法扫描拒绝多语句与文件写入子句。"""
+    """驱动层只读强制：仅允许单条无副作用 SELECT，拒绝多语句、行锁与文件读写子句。"""
     text = str(sql or "")
     structural = _strip_sql_comments_and_literals(text).strip()
     match = _SQL_FIRST_KEYWORD_RE.match(structural)
@@ -128,14 +138,65 @@ def _assert_read_only_sql(sql: str, query_name: str) -> dict[str, str]:
     if keyword != "SELECT":
         logger.warning("SQL 只读白名单拒绝: query=%s keyword=%s", query_name, keyword or "EMPTY")
         raise AdapterError(f"SQL 只读白名单拒绝执行（query={query_name}，仅允许 SELECT）")
-    if _SQL_INTO_FILE_RE.search(structural):
-        logger.warning("SQL 文件写入子句拒绝: query=%s", query_name)
-        raise AdapterError(f"SQL 只读白名单拒绝执行（query={query_name}，禁止 INTO OUTFILE/DUMPFILE）")
+    for label, pattern in _SQL_FORBIDDEN_CLAUSES:
+        if pattern.search(structural):
+            logger.warning("SQL 只读语义边界拒绝: query=%s clause=%s", query_name, label)
+            raise AdapterError(
+                f"SQL 只读白名单拒绝执行（query={query_name}，禁止 {label}）"
+            )
     statements = [part.strip() for part in structural.split(";") if part.strip()]
     if len(statements) > 1:
         logger.warning("SQL 多语句拒绝: query=%s statements=%s", query_name, len(statements))
         raise AdapterError(f"SQL 多语句拒绝执行（query={query_name}）")
     return sql_fingerprint(text)
+
+
+def _allow_privileged_sql_account() -> bool:
+    """显式风险豁免：仅限离线样例库/过渡环境；生产默认 false（SELECT-only 强制）。"""
+    return os.environ.get("WMS_SQL_ALLOW_PRIVILEGED_ACCOUNT", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+
+
+def _assert_readonly_grants(connection: Any) -> None:
+    """物理只读基线：在连接初始化时执行 SHOW GRANTS，账号非 SELECT-only 默认 fail-closed。
+
+    应用层扫描器是第二层加固，不能替代数据库账号权限；无法验证（SHOW GRANTS 失败/空/
+    不可解析）始终拒绝。仅当显式设置 WMS_SQL_ALLOW_PRIVILEGED_ACCOUNT 时允许已知写权限
+    账号连接并写 WARNING 披露「应用层白名单为唯一防线，不得用于生产放行」。
+    """
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW GRANTS", ())
+            rows = cursor.fetchall() or []
+    except Exception as exc:
+        logger.warning("只读账号校验失败: SHOW GRANTS 不可执行 (%s)", type(exc).__name__)
+        raise AdapterError("只读账号校验失败（无法验证 SELECT-only 权限），拒绝连接") from exc
+    if not rows:
+        raise AdapterError("只读账号校验失败（无授权记录），拒绝连接")
+    for row in rows:
+        if isinstance(row, dict):
+            line = next(iter(row.values()), "")
+        elif isinstance(row, (tuple, list)):
+            line = row[0] if row else ""
+        else:
+            line = row
+        match = _GRANT_PRIVILEGES_RE.match(str(line or ""))
+        if not match:
+            logger.warning("只读账号校验失败: 无法解析授权语句")
+            raise AdapterError("只读账号校验失败（存在无法解析的授权语句），拒绝连接")
+        # 列级授权形如 `SELECT (col1, col2)`：先剥离括号内容，避免列逗号被误判为权限分隔符
+        priv_list = re.sub(r"\([^)]*\)", " ", match.group(1))
+        for raw_priv in priv_list.split(","):
+            priv = raw_priv.strip().upper()
+            if priv not in _READONLY_GRANT_PRIVILEGES:
+                if not _allow_privileged_sql_account():
+                    logger.warning("只读账号校验失败: 检测到非只读权限 %s", priv)
+                    raise AdapterError("只读账号校验失败（连接账号非 SELECT-only），拒绝连接")
+                logger.warning(
+                    "只读账号基线已显式豁免：连接账号含 %s 权限，应用层 SQL 白名单为唯一防线，"
+                    "禁止以该账号宣称物理只读或用于生产放行", priv,
+                )
 
 
 def sql_fingerprint_log() -> list[dict[str, Any]]:
@@ -424,6 +485,7 @@ class SqlAdapter(WmsAdapter):
                     f"连接数据源失败（{type(exc).__name__}），请检查数据源配置或联系管理员"
                 ) from exc
             try:
+                _assert_readonly_grants(connection)
                 with connection.cursor() as cursor:
                     started = time.perf_counter()
                     try:
@@ -898,6 +960,7 @@ class SqlAdapter(WmsAdapter):
         pool = pool_for(kwargs)
         connection = pool.acquire() if pool is not None else pymysql.connect(**kwargs)
         try:
+            _assert_readonly_grants(connection)
             with connection.cursor() as cursor:
                 cursor.execute("SELECT 1 AS ok")
                 return bool(cursor.fetchone())

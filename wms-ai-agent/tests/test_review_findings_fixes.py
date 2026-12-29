@@ -822,8 +822,11 @@ def test_sql_connection_kwargs_inject_timeouts(monkeypatch):
     class FakeCursor:
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def execute(self, sql, params): captured["executed"] = True
-        def fetchall(self): return []
+        def execute(self, sql, params=None):
+            self._grants = "SHOW GRANTS" in sql
+            captured["executed"] = True
+        def fetchall(self):
+            return [("GRANT SELECT ON `db`.* TO 'ro'@'%'",)] if getattr(self, "_grants", False) else []
 
     class FakeConn:
         def cursor(self): return FakeCursor()
@@ -846,8 +849,12 @@ def test_sql_slow_query_emits_warning(monkeypatch, caplog):
     class FakeCursor:
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def execute(self, sql, params): time.sleep(0.01)
-        def fetchall(self): return []
+        def execute(self, sql, params=None):
+            self._grants = "SHOW GRANTS" in sql
+            if not self._grants:
+                time.sleep(0.01)
+        def fetchall(self):
+            return [("GRANT SELECT ON `db`.* TO 'ro'@'%'",)] if getattr(self, "_grants", False) else []
 
     class FakeConn:
         def cursor(self): return FakeCursor()

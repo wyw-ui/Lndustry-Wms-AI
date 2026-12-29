@@ -96,6 +96,8 @@ def test_decision_usable_attestation_requires_real_g3_g4_hashes(tmp_path: Path):
             "real_tasks": 20, "wmape_pct": 18.7, "mape_pct": 21.5,
             "sample_size": 30, "skus_covered": ["SKU-1", "SKU-2", "SKU-3"],
             "holdout_labels": [f"L{i}" for i in range(1, 12)], "min_samples_per_metric_met": True,
+            "algorithm_params_hash": c["algorithm_params_hash"],
+            "algorithm_code_hash": contract_gate._algorithm_code_hash(),
         }
         evidence.write_text(json.dumps(valid_report, ensure_ascii=False), encoding="utf-8")
         valid_sha = hashlib.sha256(evidence.read_bytes()).hexdigest()
@@ -278,10 +280,13 @@ def test_sql_readonly_whitelist_and_fingerprint(monkeypatch: pytest.MonkeyPatch)
     assert f1["sha256"] == f2["sha256"]
 
     class _Cursor:
-        def execute(self, sql, params):
+        def execute(self, sql, params=None):
+            self._grants = "SHOW GRANTS" in sql
             return 1
 
         def fetchall(self):
+            if getattr(self, "_grants", False):
+                return [("GRANT SELECT ON `d`.* TO 'ro'@'%'",)]
             return [{"ok": 1}]
 
         def __enter__(self):

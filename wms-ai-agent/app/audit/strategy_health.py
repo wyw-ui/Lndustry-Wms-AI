@@ -179,6 +179,71 @@ def evaluate_consecutive_demotion(
     }
 
 
+DEMODION_PRECEDENCE = (
+    "real_online_consecutive_degradation > manual_restore > synthetic_demotion"
+)
+
+
+def _resolve_demotion(
+    *,
+    real_online_degradation: bool,
+    manual_restored: bool,
+    synthetic_demoted: bool,
+    observed_batches: int,
+    min_consecutive: int,
+    strategy: str,
+    threshold_pct: float,
+    consecutive_batches: int,
+) -> dict[str, Any]:
+    """显式三层优先级：真实在线连续劣化 > 人工恢复态 > 合成压测降级。
+
+    返回 (status, force_demote, reason, effective_basis)，供 strategy_health_guard 与
+    8 种布尔组合回归测试共用，防止重构时静默改变覆盖顺序。
+    """
+    insufficient = observed_batches < min_consecutive
+    status = (
+        "DEMOTED_CONSECUTIVE_DEGRADATION" if real_online_degradation
+        else ("INSUFFICIENT_REAL_OBSERVATIONS" if insufficient
+              else "HEALTHY_NO_CONSECUTIVE_DEGRADATION")
+    )
+    if real_online_degradation:
+        force_demote = True
+        effective_basis = "real_online_consecutive_degradation"
+        reason = (
+            f"在线观测显示 {strategy} 最近连续 {consecutive_batches} 批"
+            f"各劣化 >{threshold_pct:g}%，强制降级为仅诊断并回退 AUTO"
+        )
+    elif manual_restored:
+        force_demote = False
+        effective_basis = "manual_restore"
+        reason = (
+            "无足够真实在线批次观测，在线劣化不可判定；"
+            if insufficient else "真实在线观测未触发连续劣化阈值；"
+        ) + "已凭业务签字与真实回测经人工复核恢复评估，仅作建议输出、禁止自动审批"
+    elif synthetic_demoted:
+        force_demote = True
+        effective_basis = "synthetic_demotion"
+        reason = (
+            "无足够真实在线批次观测，在线劣化不可判定；"
+            if insufficient else "真实在线观测未触发连续劣化阈值"
+        ) + ("；但该策略仍属 diagnostic_only" if not insufficient
+             else "已证伪策略保持 diagnostic_only 并禁止自动审批")
+    else:
+        force_demote = False
+        effective_basis = "none"
+        reason = (
+            "无足够真实在线批次观测，在线劣化不可判定；仅保留既有离线口径，不得宣称在线监控已验证"
+            if insufficient else "真实在线观测未触发连续劣化阈值"
+        )
+    return {
+        "status": status,
+        "force_demote": force_demote,
+        "reason": reason,
+        "effective_basis": effective_basis,
+        "precedence": DEMODION_PRECEDENCE,
+    }
+
+
 def strategy_health_guard(
     strategy: str,
     *,
@@ -194,37 +259,19 @@ def strategy_health_guard(
         min_consecutive=cfg["min_consecutive_batches"],
     )
     restored = restored_savings_review() if str(strategy or "").upper() == "SAVINGS" else None
-    is_diagnostic = str(strategy or "").upper() in cfg["diagnostic_strategies"] and not restored
-    if verdict["demoted"]:
-        status = "DEMOTED_CONSECUTIVE_DEGRADATION"
-        force_demote = True
-        reason = (
-            f"在线观测显示 {strategy} 最近连续 {verdict['consecutive_batches_over_threshold']} 批"
-            f"各劣化 >{cfg['threshold_pct']:g}%，强制降级为仅诊断并回退 AUTO"
-        )
-    elif verdict["observed_batches"] < cfg["min_consecutive_batches"]:
-        status = "INSUFFICIENT_REAL_OBSERVATIONS"
-        force_demote = is_diagnostic
-        reason = (
-            "无足够真实在线批次观测，在线劣化不可判定；"
-            + ("已证伪策略保持 diagnostic_only 并禁止自动审批" if is_diagnostic
-               else ("已凭业务签字与真实回测经人工复核恢复评估，仅作建议输出、禁止自动审批"
-                     if restored else "仅保留既有离线口径，不得宣称在线监控已验证"))
-        )
-    else:
-        status = "HEALTHY_NO_CONSECUTIVE_DEGRADATION"
-        force_demote = is_diagnostic
-        reason = (
-            "真实在线观测未触发连续劣化阈值"
-            + ("；但该策略仍属 diagnostic_only" if is_diagnostic
-               else ("；已凭业务签字与真实回测经人工复核恢复评估，仅作建议输出、禁止自动审批"
-                     if restored else ""))
-        )
+    resolved = _resolve_demotion(
+        real_online_degradation=verdict["demoted"],
+        manual_restored=bool(restored),
+        synthetic_demoted=str(strategy or "").upper() in cfg["diagnostic_strategies"],
+        observed_batches=verdict["observed_batches"],
+        min_consecutive=cfg["min_consecutive_batches"],
+        strategy=strategy,
+        threshold_pct=cfg["threshold_pct"],
+        consecutive_batches=verdict["consecutive_batches_over_threshold"],
+    )
     return {
         **verdict,
-        "status": status,
-        "force_demote": force_demote,
-        "reason": reason,
+        **resolved,
         "restored_by_manual_review": bool(restored),
         "online_observations_real": observations is None or bool(rows),
         "basis": "real_batch_observations_only",

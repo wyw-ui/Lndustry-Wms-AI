@@ -20,19 +20,28 @@ def guard_tool_execution(executed: list[dict[str, Any]]) -> dict[str, Any] | Non
         result = item.get("result")
         if not isinstance(result, dict):
             continue
+        timed_out = (
+            result.get("timed_out") is True
+            or str(result.get("error_code") or "") == "TOOL_TIMEOUT"
+        )
         empty_required = result.get("empty_required") is True
-        if result.get("ok") is not False and not empty_required:
+        # 超时独立于 ok/error 字段硬失败：即使工具返回部分结果或未标记失败，
+        # 也不得交给 LLM 解释、润色或补全。
+        if not timed_out and result.get("ok") is not False and not empty_required:
             continue
         tool = str(item.get("name") or result.get("tool") or "unknown")
         error_summary = str(
             result.get("error") or result.get("message") or "工具执行失败（无错误摘要）"
         )[:400]
-        code = "TOOL_EMPTY_REQUIRED" if empty_required else "TOOL_EXECUTION_FAILED"
+        code = (
+            "TOOL_EXECUTION_TIMEOUT" if timed_out
+            else ("TOOL_EMPTY_REQUIRED" if empty_required else "TOOL_EXECUTION_FAILED")
+        )
         _logger.warning("ToolExecutionGuard 硬失败: tool=%s code=%s summary=%s", tool, code, error_summary)
         return {
             "answer": (
-                f"工具 {tool} 执行失败（{code}）：{error_summary}。"
-                "本次未取得真实仓储数据，不得依据推测做业务决策，请稍后重试或联系管理员。"
+                f"工具 {tool} 执行{'超时' if timed_out else '失败'}（{code}）：{error_summary}。"
+                "本次未取得完整真实仓储数据，不得依据部分结果或推测做业务决策，请稍后重试或联系管理员。"
             ),
             "hard_failure": True,
             "tool_failure": {
@@ -40,6 +49,7 @@ def guard_tool_execution(executed: list[dict[str, Any]]) -> dict[str, Any] | Non
                 "tool": tool,
                 "error_summary": error_summary,
                 "empty_required": empty_required,
+                "timed_out": timed_out,
                 "bypass_llm_explanation": True,
             },
         }

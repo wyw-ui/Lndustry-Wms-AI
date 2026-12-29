@@ -101,30 +101,34 @@ def _sha256_file(path: Path) -> str:
 
 
 def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dict[str, Any]:
-    """P0：签字证据哈希运行时校验；本地可读证据被篡改即阻断对应门禁。"""
-    expected = str(gate.get("evidence_sha256") or "").strip().lower()
+    """P0：签字证据哈希运行时校验；任何证据不可读或篡改即阻断对应门禁。"""
     declared, has_controlled = _declared_evidence_paths(gate, config_path)
     paths = [path for path in declared if path.is_file()]
     unreadable = [path.name for path in declared if not path.is_file()]
-    if not expected:
-        return {
-            "evidence_hash_verified": False,
-            "evidence_hash_status": "MISSING_EVIDENCE_SHA256",
-        }
-    # 已绑定哈希即承诺「可复算」：任何声明的本地证据缺失/不可读都不得静默跳过
+    # 硬断言「本地证据不可读 → BLOCKED」：无论是否绑定哈希，声明的本地证据缺失都不得静默跳过
     if unreadable:
         return {
             "evidence_hash_verified": False,
             "evidence_hash_status": "EVIDENCE_UNREADABLE",
             "unreadable_files": unreadable,
         }
-    if not paths:
-        # 仅受控 URI 且本机不可读：无法重算哈希，不得伪称已验证
+    expected = str(gate.get("evidence_sha256") or "").strip().lower()
+    if not expected:
+        # 未绑定哈希且无本地证据：维持受控归档回填披露口径，不伪称已验证
         return {
             "evidence_hash_verified": False,
-            "evidence_hash_status": (
-                "CONTROLLED_ARCHIVE_UNREADABLE" if has_controlled else "EVIDENCE_HASH_SCOPE_INCOMPLETE"
-            ),
+            "evidence_hash_status": "MISSING_EVIDENCE_SHA256",
+        }
+    if not paths and has_controlled:
+        # 已绑定哈希的受控 URI 本机不可读：无法重算哈希，不得因回填字段放行
+        return {
+            "evidence_hash_verified": False,
+            "evidence_hash_status": "CONTROLLED_ARCHIVE_UNREADABLE",
+        }
+    if not paths:
+        return {
+            "evidence_hash_verified": False,
+            "evidence_hash_status": "EVIDENCE_HASH_SCOPE_INCOMPLETE",
         }
     expected_map: dict[str, str] = {}
     if expected.startswith("{"):
@@ -267,6 +271,7 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
     """按门禁逐条证据计算放行状态；任何门禁未签齐即阻断。"""
     gates = list(data.get("gates") or [])
     blockers: list[str] = []
+    gate_blocking_reasons: dict[str, list[str]] = {}
     evidence_hash_checks: dict[str, dict[str, Any]] = {}
     g5_recheck_advised: bool | None = None
     g5_short_interval_warning: str | None = None
@@ -283,23 +288,36 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         )
         hash_status = _evidence_hash_status(gate, config_path)
         evidence_hash_checks[gid] = hash_status
-        # 已绑定哈希的本地可读证据：篡改、覆盖不全或哈希格式错误即阻断；
-        # 未绑定 evidence_sha256 时维持既有受控归档披露口径（evidence_hash_unverified_gates）。
+        # 单一收口：所有阻断原因进入 gate_blocking_reasons / blocking_reasons；
+        # _g5_local_report 的 (True, None) 仅表示「无本地报告可解析」，不独立放行。
+        reasons: list[str] = []
+        if incomplete:
+            reasons.append("INCOMPLETE_SIGNOFF")
         hash_blocking = hash_status["evidence_hash_status"] in {
             "EVIDENCE_TAMPERED", "EVIDENCE_HASH_SCOPE_INCOMPLETE", "EVIDENCE_SHA256_MALFORMED",
             "EVIDENCE_UNREADABLE", "CONTROLLED_ARCHIVE_UNREADABLE",
         }
-        local_ok = not hash_blocking
+        if hash_blocking:
+            reasons.append(f"EVIDENCE_HASH:{hash_status['evidence_hash_status']}")
         if gid == "G-5":
             g5_report_ok, report = _g5_local_report(gate, config_path)
-            local_ok = local_ok and g5_report_ok
+            if not g5_report_ok:
+                reasons.append("G5_LOCAL_REPORT_FAILED")
             if report is not None:
                 g5_recheck_advised = report.get("recheck_advised") is True
                 g5_short_interval_warning = report.get("short_interval_warning")
             recheck_by = str(gate.get("g5_independent_recheck_by") or "").strip()
             g5_independent_recheck_by = recheck_by or None
-        if incomplete or not local_ok or (gid == "G-5" and not _g5_evidence_ok(gate, config_path)):
+            if not _g5_evidence_ok(gate, config_path):
+                reasons.append("G5_EVIDENCE_FAILED")
+        if reasons:
+            gate_blocking_reasons[gid] = reasons
             blockers.append(gid)
+    blocking_reasons = [
+        f"{gid}:{reason}"
+        for gid, reasons in gate_blocking_reasons.items()
+        for reason in reasons
+    ]
     # 第 48 轮 B-3：<60s informational 不改变 release_allowed，但「已复核」须有机器可查凭据，
     # 未填写时持续警告，避免「看到建议」与「完成复核」混为一谈。
     recheck_acknowledged = (
@@ -323,6 +341,8 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         "gate_count": len(gates),
         "signed_count": len(gates) - len(blockers),
         "blockers": blockers,
+        "blocking_reasons": blocking_reasons,
+        "gate_blocking_reasons": gate_blocking_reasons,
         "evidence_hash_checks": evidence_hash_checks,
         "evidence_hash_unverified_gates": [
             gid for gid, st in evidence_hash_checks.items() if not st.get("evidence_hash_verified")
@@ -330,7 +350,7 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         "machine_blockers": machine_blockers,
         "machine_blocker_ids": [str(b.get("id")) for b in machine_blockers],
         "auth_scope": auth,
-        "release_allowed": bool(gates) and not blockers and not machine_blockers,
+        "release_allowed": bool(gates) and not blocking_reasons and not machine_blockers,
         # 第 47 轮 C-3：<60s informational 警示带出至 /release-gate，签字人可见但不阻断
         # None 表示本地无可读复算报告（受控归档路径），签字人须查阅受控报告
         "g5_recheck_advised": g5_recheck_advised,
