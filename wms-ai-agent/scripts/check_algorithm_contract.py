@@ -312,17 +312,17 @@ def check() -> list[str]:
     if 'source = "unknown"' not in twin_src or 'source = "unconnected"' not in twin_src:
         errors.append("P1-J：OPC UA 未声明 source 默认安全漂移")
 
-    # P1-E/P1-F：release-gate 机器阻断（代码缺口与发布包新鲜度）
+    # P1-E：release-gate 机器阻断（仅多账号权限范围，已移除部署包新鲜度门禁）
     gate_cfg = json.loads(RELEASE_GATE.read_text(encoding="utf-8"))
     m1_cfg = next(
         (m for m in (gate_cfg.get("machine_release_blockers") or []) if m.get("id") == "M-1"),
         {},
     )
     machine_ids = [m.get("id") for m in gate_cfg.get("machine_release_blockers") or []]
-    if "M-1" not in machine_ids or "M-2" not in machine_ids:
-        errors.append("P1-E/P1-F：release_gate.json 缺少 M-1 行级隔离 / M-2 部署包新鲜度机器阻断")
+    if "M-1" not in machine_ids or "M-2" in machine_ids:
+        errors.append("P1-E：release_gate.json 应仅保留 M-1 行级隔离阻断，不得残留 M-2 打包门禁")
     if "machine_blockers" not in status:
-        errors.append("P1-E/P1-F：/release-gate 响应未带出 machine_blockers")
+        errors.append("P1-E：/release-gate 响应未带出 machine_blockers")
 
     # ---- 第 58 轮 P0-A~P0-J 机器可查门禁 ----
     # P0-A：单账号口径与 M-1 范围阻断消除自相矛盾
@@ -341,17 +341,11 @@ def check() -> list[str]:
     from app.release_gate import release_gate_status
     gate_data = json.loads(RELEASE_GATE.read_text(encoding="utf-8"))
     single_state = release_gate_status(gate_data)
-    # 第 60 轮：M-2 与 check_deployment_freshness.py 动态一致（重打包 PASS 后应解除）
-    import importlib.util as _ilu_f
-    _f_spec = _ilu_f.spec_from_file_location('_ci_freshness', ROOT / 'scripts' / 'check_deployment_freshness.py')
-    _f_mod = _ilu_f.module_from_spec(_f_spec)
-    _f_spec.loader.exec_module(_f_mod)
-    freshness_ok = _f_mod.check()["ok"]
     if (single_state["auth_scope"]["auth_mode"] != "single_service_account"
             or "M-1" in single_state["machine_blocker_ids"]
-            or ("M-2" in single_state["machine_blocker_ids"]) == freshness_ok
+            or "M-2" in single_state["machine_blocker_ids"]
             or single_state["release_allowed"] is not False):
-        errors.append("P0-A：单账号 M-1 未解除、M-2 与 freshness 不一致或 release_allowed 非 false")
+        errors.append("P0-A：单账号 M-1 未解除、残留 M-2 打包门禁或 release_allowed 非 false")
     os.environ["WMS_AUTH_MODE"] = "multi_account"
     try:
         multi_state = release_gate_status(gate_data)

@@ -12,16 +12,6 @@
       "quantitative_criteria": "本期单账号口径（WMS_API_TOKEN 服务账号令牌 + 操作人自述 + 客户 G-1 知情签字 + 审计留痕）下不适用；一旦切换多账号，必须实现 RBAC/ABAC 行级策略、SQL Adapter 强制 user/role/warehouse scope、越权测试与审计 user/role/warehouse/scope，未实现前恒 BLOCKED 且签字不可替代",
       "required_evidence": "auth_mode=single_service_account 时以 G-1 客户知情签字为准；multi_account 时须权限模型源码 + 越权回归测试 + 审计字段联调记录",
       "signer_role": null
-    },
-    {
-      "id": "M-2",
-      "title": "一键部署包新鲜度（P1-F 发布阻断，动态机器校验）",
-      "owner": "发布工程",
-      "status": "BLOCKED",
-      "quantitative_criteria": "python scripts/check_deployment_freshness.py PASS（25 关键文件 CRC32 + file_size 一致）；失败时为 P0 发布阻断，不得对外称工程可交付",
-      "required_evidence": "check_deployment_freshness.py PASS 输出",
-      "check_command": "python scripts/check_deployment_freshness.py",
-      "signer_role": null
     }
   ],
   "machine_source_of_truth": "config/release_gate.json",

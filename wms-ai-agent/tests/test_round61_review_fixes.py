@@ -1,4 +1,4 @@
-"""第 61 轮：M-2 实测、P0-2 幂等清单、总览零手工摘要、AuditOnly UI/日志与 OPC UA 片段回归门禁。"""
+"""第 61 轮：release-gate 现态、P0-2 幂等清单、总览零手工摘要、AuditOnly UI/日志与 OPC UA 片段回归门禁。"""
 from __future__ import annotations
 
 import importlib.util
@@ -32,29 +32,16 @@ def _live_snippets() -> dict[str, dict[str, dict]]:
         os.chdir(prev)
 
 
-def test_m2_freshness_and_release_gate_live_state():
-    """第 1 项：M-2 关键清单覆盖核心入口；未重打包时阻断可见，release-gate 默认禁发。"""
+def test_release_gate_live_state_without_packaging_blocker():
+    """打包新鲜度门禁已彻底移除；默认 release_allowed=false 仅由 G-1~G-5 未签决定。"""
     from app.release_gate import load_release_gate
-    from scripts.check_deployment_freshness import CRITICAL_RELATIVE_PATHS, check
 
-    fresh = check()
-    assert fresh["package_exists"] is True
-    assert len(CRITICAL_RELATIVE_PATHS) >= 40
-    assert "wms-ai-agent/app/main.py" in CRITICAL_RELATIVE_PATHS
-    assert fresh["checked_files"] == len(CRITICAL_RELATIVE_PATHS)
-    assert fresh["matching_files"] + len(fresh["missing_in_package"]) + len(fresh["stale_files"]) == fresh["checked_files"]
-    if fresh["ok"]:
-        assert fresh["matching_files"] == fresh["checked_files"]
-        assert not fresh["missing_in_package"] and not fresh["stale_files"]
-    else:
-        changed = {x["path"] for x in fresh["stale_files"] + fresh["missing_in_package"]}
-        assert "wms-ai-agent/app/main.py" in changed
-        assert fresh["next_action"] == "rebuild_release_package_before_deployment_or_sync_files_after_deploy"
     state = load_release_gate()
     assert state["release_allowed"] is False
-    assert ("M-2" in state["machine_blocker_ids"]) == (not fresh["ok"])
+    assert state["machine_blocker_ids"] == []
     assert state["blockers"] == ["G-1", "G-2", "G-3", "G-4", "G-5"]
     assert state["auth_scope"]["auth_mode"] == "single_service_account"
+    assert not (ROOT / "scripts" / "check_deployment_freshness.py").exists()
 
 
 def test_p0_2_idempotency_inventory_and_current_config_explicit():

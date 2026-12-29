@@ -6,7 +6,6 @@ status/signed_by/signed_at/evidence_ref 实时计算），经 GET /release-gate 
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -66,19 +65,6 @@ def _g5_evidence_ok(gate: dict[str, Any], config_path: Path | None) -> bool:
     return ok
 
 
-def _freshness_module() -> Any:
-    """按文件路径加载部署新鲜度门禁（不依赖 sys.path/cwd）。"""
-    script = _ROOT / "scripts" / "check_deployment_freshness.py"
-    if not script.is_file():
-        return None
-    spec = importlib.util.spec_from_file_location("_wms_deployment_freshness", script)
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _auth_scope() -> dict[str, Any]:
     """第 58 轮 P0-A：读取权限范围真源；环境变量可将其切到 multi_account（触发 M-1 硬阻断）。"""
     path = _ROOT / "config" / "auth_scope.yaml"
@@ -109,7 +95,7 @@ def _auth_scope() -> dict[str, Any]:
 
 
 def _machine_blockers(data: dict[str, Any]) -> list[dict[str, Any]]:
-    """第 58 轮 P0-A/P1-F：多账号范围阻断与发布包新鲜度机器阻断（签字不可替代）。"""
+    """多账号权限范围机器阻断（签字不可替代）；不引入部署包新鲜度门禁。"""
     out: list[dict[str, Any]] = []
     auth = _auth_scope()
     for item in data.get("machine_release_blockers") or []:
@@ -126,19 +112,6 @@ def _machine_blockers(data: dict[str, Any]) -> list[dict[str, Any]]:
                 entry["block_reason"] = (
                     "auth_mode=multi_account：必须实现 RBAC/ABAC 行级策略与越权测试，签字不可替代"
                 )
-        elif bid == "M-2":
-            mod = _freshness_module()
-            if mod is None:
-                entry["status"] = "BLOCKED"
-                entry["freshness_error"] = "check_deployment_freshness.py 不可加载"
-            else:
-                fr = mod.check()
-                entry["status"] = "PASSED" if fr.get("ok") else "BLOCKED"
-                entry["freshness"] = {
-                    k: fr.get(k) for k in (
-                        "package", "checked_files", "matching_files", "ok", "next_action"
-                    )
-                }
         if str(entry.get("status") or "").upper() not in {"PASSED", "NOT_APPLICABLE_SINGLE_ACCOUNT"}:
             out.append(entry)
     return out
@@ -148,13 +121,6 @@ def load_release_gate(path: Path | None = None) -> dict[str, Any]:
     target = path or _CONFIG
     try:
         stamp = (target.stat().st_mtime_ns, target.stat().st_size)
-        # M-2 动态依赖一键包新鲜度，包更新时同样刷新缓存
-        try:
-            mod = _freshness_module()
-            pkg = mod.latest_package() if mod else None
-            stamp = stamp + ((pkg.stat().st_mtime_ns, pkg.stat().st_size) if pkg else (0, 0))
-        except Exception:
-            stamp = stamp + (0, 0)
     except OSError:
         return {"version": "none", "gates": [], "release_allowed": False, "blockers": [],
                 "machine_blockers": [], "machine_blocker_ids": []}

@@ -494,3 +494,5 @@ FodyWeavers.xsd
 /wms-ai-agent/.pytest_tmp_r50*/
 /wms-ai-agent/.pytest_tmp_r5*/
 /Web/tsconfig.zero-debt.tmp.json
+/wms-ai-agent/acceptance/preflight_report.json
+/wms-ai-agent/acceptance/evidence/

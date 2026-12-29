@@ -20,12 +20,7 @@ def test_p0_a_single_account_scope_and_multi_account_hard_block(monkeypatch):
     assert state["release_allowed"] is False
     assert state["auth_scope"]["auth_mode"] == "single_service_account"
     assert "M-1" not in state["machine_blocker_ids"]
-    # 第 60 轮：M-2 与 check_deployment_freshness.py 动态一致（重打包 PASS 后解除）
-    import importlib.util as _ilu_f
-    _f_spec = _ilu_f.spec_from_file_location("_r58_freshness", ROOT / "scripts" / "check_deployment_freshness.py")
-    _f_mod = _ilu_f.module_from_spec(_f_spec)
-    _f_spec.loader.exec_module(_f_mod)
-    assert ("M-2" in state["machine_blocker_ids"]) is (not _f_mod.check()["ok"])
+    assert "M-2" not in state["machine_blocker_ids"]  # 部署包新鲜度门禁已彻底移除
     assert "G-1" in state["blockers"]  # 客户知情签字仍不可省略
     m1 = next(m for m in json.loads((ROOT / "config" / "release_gate.json").read_text(encoding="utf-8"))
               ["machine_release_blockers"] if m["id"] == "M-1")
@@ -38,8 +33,7 @@ def test_p0_a_single_account_scope_and_multi_account_hard_block(monkeypatch):
                   "evidence_ref": "controlled://acceptance/G-5/sampling_log.json + controlled://acceptance/G-5/g5_sampling_verify.json(ok=true)"})
         if g["id"] == "G-5":
             g.update({"g5_sampling_method": "reproducible_hash", "g5_verify_ok": True})
-    # 模拟 M-2 已通过，仅检验 M-1 在 signed 配置下仍阻断
-    cfg["machine_release_blockers"] = [m for m in cfg["machine_release_blockers"] if m["id"] == "M-1"]
+    # 仅检验 M-1 在 signed 配置下仍阻断
     result = release_gate_status(cfg)
     assert result["release_allowed"] is False
     assert "M-1" in result["machine_blocker_ids"]

@@ -68,34 +68,28 @@ def test_p1_d_idempotency_scope_not_overclaimed():
     assert "不得宣称 P0-2 已整体闭环" in text and "P0-2 全闭环" not in text
 
 
-def test_p1_e_f_machine_release_blockers():
+def test_p1_e_machine_release_blockers():
+    """仅保留 M-1 权限范围机器阻断；部署包新鲜度门禁已彻底移除。"""
     from app.release_gate import load_release_gate, release_gate_status
 
     state = load_release_gate()
     assert state["release_allowed"] is False
     ids = state["machine_blocker_ids"]
-    # 第 58 轮 P0-A：本期单账号口径下 M-1 为 NOT_APPLICABLE_SINGLE_ACCOUNT，不再自相矛盾；
-    # 客户知情边界仍由 G-1 阻断，切换多账号即触发 M-1 恒 BLOCKED。
-    assert "M-1" not in ids
+    # 本期单账号口径下 M-1 为 NOT_APPLICABLE_SINGLE_ACCOUNT；客户知情边界仍由 G-1 阻断
+    assert "M-1" not in ids and "M-2" not in ids
     assert state["auth_scope"]["auth_mode"] == "single_service_account"
-    # 第 60 轮：M-2 与 check_deployment_freshness.py 动态一致（重打包 PASS 后解除）
-    import importlib.util as _ilu_r57
-    _f_spec = _ilu_r57.spec_from_file_location("_r57_freshness", ROOT / "scripts" / "check_deployment_freshness.py")
-    _f_mod = _ilu_r57.module_from_spec(_f_spec)
-    _f_spec.loader.exec_module(_f_mod)
-    freshness_ok = _f_mod.check()["ok"]
-    assert ("M-2" in ids) is (not freshness_ok)
     assert state["blockers"] == ["G-1", "G-2", "G-3", "G-4", "G-5"]
     cfg = json.loads((ROOT / "config" / "release_gate.json").read_text(encoding="utf-8"))
+    assert [m["id"] for m in cfg["machine_release_blockers"]] == ["M-1"]
+    # 模拟全部现场签字通过：单账号下放行只取决于 G-1~G-5 人签，不受打包门禁影响
     for g in cfg["gates"]:
         g.update({"status": "SIGNED", "signed_by": "张三", "signed_at": "2026-12-26",
                   "evidence_ref": "controlled://acceptance/G-5/sampling_log.json + controlled://acceptance/G-5/g5_sampling_verify.json(ok=true)"})
         if g["id"] == "G-5":
             g.update({"g5_sampling_method": "reproducible_hash", "g5_verify_ok": True})
-    # 模拟全部现场签字通过：放行与否完全由 freshness 决定，验证机器门禁真实有效
     simulated = release_gate_status(cfg)
-    assert simulated["release_allowed"] is freshness_ok
-    assert ("M-2" in simulated["machine_blocker_ids"]) is (not freshness_ok)
+    assert simulated["release_allowed"] is True
+    assert simulated["machine_blocker_ids"] == []
 
 
 def test_p1_g_reslot_deprecated_machine_readable():

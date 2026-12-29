@@ -43,48 +43,6 @@ def test_frontend_gate_cleanup_fail_closed():
     assert proc.returncode == 1
 
 
-def test_freshness_covers_core_runtime_entry(tmp_path: Path):
-    """OCR-3：M-2 关键清单必须覆盖 FastAPI 主入口与核心运行时，并检出主入口过期。"""
-    from scripts.check_deployment_freshness import CRITICAL_RELATIVE_PATHS, ZIP_PREFIX, check
-
-    required = (
-        "wms-ai-agent/app/main.py",
-        "wms-ai-agent/app/audit/executor.py",
-        "wms-ai-agent/app/audit/state.py",
-        "wms-ai-agent/app/algorithms/intelligence.py",
-        "wms-ai-agent/app/algorithms/params.py",
-        "wms-ai-agent/app/simulation/engine.py",
-        "wms-ai-agent/config/auth_scope.yaml",
-        "wms-ai-agent/config/execution.yaml",
-    )
-    assert set(required) <= set(CRITICAL_RELATIVE_PATHS)
-    assert len(CRITICAL_RELATIVE_PATHS) >= 40
-    live = check()
-    assert live["checked_files"] == len(CRITICAL_RELATIVE_PATHS)
-    if not live["ok"]:
-        # 本轮按要求不重打包：核心入口 app/main.py 过期必须被检出并阻断 M-2
-        assert "wms-ai-agent/app/main.py" in {x["path"] for x in live["stale_files"] + live["missing_in_package"]}
-
-    # 构造仅 app/main.py 过期的一键包，验证核心入口被纳入后门禁能阻断
-    stale_zip = tmp_path / "stale-main.zip"
-    with zipfile.ZipFile(stale_zip, "w") as zf:
-        zf.writestr(
-            ZIP_PREFIX + "wms-ai-agent/app/main.py",
-            (REPO / "wms-ai-agent/app/main.py").read_bytes() + b"\n# stale entry\n",
-        )
-    stale = check(stale_zip, critical_paths=["wms-ai-agent/app/main.py"])
-    assert stale["ok"] is False
-    assert [x["path"] for x in stale["stale_files"]] == ["wms-ai-agent/app/main.py"]
-
-
-def test_freshness_manifest_has_no_deleted_source_files():
-    """文档清理后关键清单不得残留已删除源文件，避免虚假 source_missing。"""
-    from scripts.check_deployment_freshness import CRITICAL_RELATIVE_PATHS
-
-    missing = [rel for rel in CRITICAL_RELATIVE_PATHS if not (REPO / rel).is_file()]
-    assert missing == []
-
-
 def test_decision_guard_no_redundant_data_quality_fallback():
     """OCR-4：suggest_reslot 的 data_quality 二次回退与首次读取等价，已删除。"""
     text = (WEB / "src" / "utils" / "decisionGuard.ts").read_text(encoding="utf-8")

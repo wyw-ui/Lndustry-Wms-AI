@@ -1,0 +1,49 @@
+{
+  "_instructions": [
+    "G-3 现场真实任务回放模板（空模板；禁止 AI 侧构造样本填入并冒充现场验收）。",
+    "通过标准：>=20 条真实任务，平均绝对误差 <=30%，无单项 >100%；物理约束 blocking 与 asrs_3d 系数（vertical_weight/layer_height_units/layer_direction）经现场实测确认。",
+    "闭环回写前置：按 docs/现场验收checklist.md 14.4.2 六步人工评审 SOP 执行 scripts/import_closure_feedback.py --readiness，禁止自动标定（automatic_calibration_trigger=false）。",
+    "证据归档后，由现场立库工程师人工填写 config/release_gate.json 中 G-3 的 status/signed_by/signed_at/evidence_ref；AI 不得代签。"
+  ],
+  "gate_id": "G-3",
+  "site": "",
+  "captured_at": "",
+  "asrs_3d": {
+    "vertical_weight": null,
+    "layer_height_units": null,
+    "layer_direction": "",
+    "calibrated_by": "",
+    "calibrated_at": ""
+  },
+  "physical_constraints": {
+    "blocking_verified": false,
+    "evidence_ref": ""
+  },
+  "readiness_report": {
+    "path": "data/closure_feedback_readiness.json",
+    "ok": null,
+    "next_action": "",
+    "remaining_samples": null
+  },
+  "replay_count": 0,
+  "mean_absolute_error_pct": null,
+  "max_absolute_error_pct": null,
+  "pass_criteria": "replay_count >= 20 and mean_absolute_error_pct <= 30 and max_absolute_error_pct <= 100",
+  "records": [
+    {
+      "task_id": "",
+      "predicted_value": null,
+      "actual_value": null,
+      "absolute_error_pct": null,
+      "physical_constraint_blocking": null,
+      "operator": "",
+      "observed_at": ""
+    }
+  ],
+  "signoff": {
+    "status": "UNSIGNED",
+    "signed_by": "",
+    "signed_at": "",
+    "evidence_ref": "controlled://acceptance/G-3/replay_report.pdf + controlled://acceptance/G-3/closure_feedback_readiness.json"
+  }
+}

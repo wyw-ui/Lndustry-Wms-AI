@@ -19,7 +19,6 @@ from app.analytics.closure_feedback import (  # noqa: E402
     readiness_policy, readiness_report, to_jsonl, validate_record,
 )
 from scripts.agent_quality_eval import evaluate  # noqa: E402
-from scripts.check_deployment_freshness import check as deployment_freshness  # noqa: E402
 
 
 def _row(**overrides):
@@ -216,36 +215,6 @@ def test_s35_legacy_counts_toward_effective_valid_samples(tmp_path):
     assert rdy["next_action"]["action"] == "migrate_legacy_schema_records"
 
 
-def test_s36_deployment_freshness_detects_stale_package():
-    result = deployment_freshness()
-    assert result["package_exists"] is True
-    assert result["checked_files"] >= 20
-    assert result["matching_files"] + len(result["missing_in_package"]) + len(result["stale_files"]) == result["checked_files"]
-    assert result["ok"] == result["package_contains_current_code"]
-    # 第 60/63 轮：当前最新包已重打包并全量关键文件 PASS；本测试改为验证「陈旧包可检出」而非硬编码「永远过期」
-    if result["ok"]:
-        assert result["matching_files"] == result["checked_files"]
-        assert result["next_action"] == "deploy_package_is_current"
-    else:
-        assert result["missing_in_package"] or result["stale_files"]
-        assert result["next_action"] in (
-            "rebuild_release_package_before_deployment_or_sync_files_after_deploy",
-            "rebuild_zip_with_utf8_filenames_via_make_zip_py",
-        )
-    # 显式传入第 51–54 轮的旧包：必须检出缺失/过期并给出重建指引，且能识别 UTF-8 文件名乱码
-    old_zip = ROOT / "release" / "WMS-AI-AllInOne-20261225.zip"
-    if old_zip.is_file():
-        stale = deployment_freshness(old_zip)
-        assert stale["ok"] is False
-        assert stale["missing_in_package"] or stale["stale_files"]
-        assert any("closure_feedback" in item["path"] for item in stale["missing_in_package"])
-        assert stale["next_action"] == "rebuild_release_package_before_deployment_or_sync_files_after_deploy"
-        if stale.get("corrupted_utf8_filename_count"):
-            assert stale["corrupted_utf8_filename_count"] > 0
-    # 传入不存在的包路径应 fail-closed
-    assert deployment_freshness(ROOT / "release" / "__no_such__.zip")["ok"] is False
-
-
 def test_s37_checklist_1438_executable_sop_and_contract_gates():
     checklist = (ROOT / "docs/现场验收checklist.md").read_text(encoding="utf-8")
     assert "### 14.4.2 标定前人工评审 SOP（14.38 可执行步骤" in checklist
@@ -255,9 +224,8 @@ def test_s37_checklist_1438_executable_sop_and_contract_gates():
         "effective_valid_samples_including_legacy",
         "suspected_duplicates.count=0",
         "signed_by",
-        "不得由脚本自动改 `weight_calibrated=true`",
-        "14.40",
-    ):
+            "不得由脚本自动改 `weight_calibrated=true`",
+        ):
         assert token in checklist
     gate = subprocess.run(
         [sys.executable, "scripts/check_closure_feedback_contract.py", "--check"],

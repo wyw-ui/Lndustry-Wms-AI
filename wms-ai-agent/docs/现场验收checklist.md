@@ -256,7 +256,6 @@
 
 | 编号 | 核验项 | 命令 / 证据 | 通过标准 | 未闭环边界 |
 |---|---|---|---|---|
-| 14.40 | 部署产物新鲜度 | `python scripts/check_deployment_freshness.py` | 44 项关键文件 CRC32 + file_size 一致、`package_contains_current_code=true` | 现有一键包未重打包，M-2 BLOCKED；源码级 PASS 不等于打包产物 PASS |
 | 14.41 | 状态机与写端点副作用契约 | `python scripts/generate_contract_clients.py --check`；`python scripts/check_write_tool_contract.py`；`node scripts/check_frontend_debt_zero.mjs` | 状态机单一真源 `app/audit/state.py`（52 项非法迁移全阻断）；16 个写端点分级；前端报告带 `coverage_boundary` | 不替代 G-2 后端统一幂等、G-1 审计列拆分/单账号知情签字、M-1 多账号行级隔离（单账号 `NOT_APPLICABLE_SINGLE_ACCOUNT`）与现场端到端测试 |
 | 14.42 | 世界模型分层与物理-数字对账 | `python scripts/check_algorithm_contract.py`；`GET /twin/world-model`、`POST /twin/world-model/reconcile` | `[algorithm-contract] PASS` + `[world-model-contract] PASS`（`config/world_model_contract.yaml(1.0.0)` 与源码、`OpcUaSignalAdapter.read_status::is_real` AST 双向一致）；`_blocking_event` 固定阻断字段不可覆盖；只读端点不写业务库、不进建议中心 | `Physical World ≠ Digital Record`；未接真实硬件、预测反馈闭环 `calibrated=false`；不自建 SLAM、不抢 WCS/RCS 调度 |
 | 14.43 | 前端决策护栏 | `node scripts/smoke-decision-guard.mjs`；`node scripts/smoke-blocking-excluded.mjs` | `decision_usable=false`/`unpredicted=true` 强制降级；`interval_display_policy=hide_when_decision_unusable` 默认隐藏区间；**`weight_calibrated=false 必须与 auto_is_best 同时展示`**；阻断红块含「按此原因重新提问」与「标定引导 SOP」双闭环按钮 | 不得靠 LLM 文本或文档约束替代结构化护栏；标定引导须串联 `POST /calibration` 与 G-3 ≥20 条回放 |
@@ -311,7 +310,7 @@
 
 > G-1~G-5 行须同步回填 `config/release_gate.json` 的 `status/signed_by/signed_at/evidence_ref`，并以 `GET /release-gate` 查询结果为准；「证据链接」列必须填写受控归档路径，不得留空。
 > 三件最重的事在本签字栏均有落点：① **G-1~G-5 五项门禁签字**（机器真源 `config/release_gate.json`）；② **55 项假设逐项确认**（汇总索引行指向《算法假设与业务确认清单.md》第 7 节 1–55 逐项签字表，与 G-4 共用 `evidence_ref`）；③ **FE-DEBT-1 90 天清偿**（W1–W13，`2027-03-23` 到期次日自动阻断，属前端负责人清偿签收，**不混入 G-1~G-5 上市门禁机器判定**）。
-> 现场交接须核对：闭环回写 schema 1.2.0 与 `correction_of` 线性修正链；`calibration_ready` 唯一确认消费者为 14.4.2 六步人工评审 SOP（人工触发、无自动标定）；前端门禁报告带 `coverage_boundary`；部署前运行 `check_deployment_freshness.py` 确认一键包与当前代码一致；世界模型差异事件 `blocking=true`、不进建议中心、不可自动审批。
+> 现场交接须核对：闭环回写 schema 1.2.0 与 `correction_of` 线性修正链；`calibration_ready` 唯一确认消费者为 14.4.2 六步人工评审 SOP（人工触发、无自动标定）；前端门禁报告带 `coverage_boundary`；世界模型差异事件 `blocking=true`、不进建议中心、不可自动审批。
 
 |---|---|---|---|---|
 | 0 执行幂等 | 待现场联调 |  |  |  |
