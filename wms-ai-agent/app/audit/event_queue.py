@@ -96,6 +96,7 @@ class PersistentEventQueue:
         counts = {str(row["status"]): int(row["n"]) for row in rows}
         return {
             "pending": counts.get("pending", 0),
+            "processing": counts.get("processing", 0),
             "done": counts.get("done", 0),
             "maxsize": self.maxsize,
             "ttl_hours": self.ttl_hours,
@@ -164,8 +165,18 @@ class PersistentEventQueue:
         return {"queued": True, "duplicate": False, "backpressure": False}
 
     def recover(self) -> int:
-        """服务启动时把持久化 pending 事件重新入内存队列（不重放主动巡检）。"""
+        """服务启动时把持久化 pending/processing 事件重新入内存队列（不重放主动巡检）。
+
+        processing 表示上次消费者在处理中进程中断，未完成审计留痕，必须一并恢复，
+        否则该事件会永久滞留且既不计入 pending 也无法被消费。
+        """
         with self._connect() as conn:
+            # 断点恢复：把上次中断时滞留在 processing 的行回退为 pending，
+            # 否则 process_one 的并发抢占会把它们误判为「正在被其他消费者处理」。
+            conn.execute(
+                "UPDATE event_queue SET status='pending', updated_at=? WHERE status='processing'",
+                (time.time(),),
+            )
             rows = conn.execute(
                 "SELECT event_id FROM event_queue WHERE status='pending' ORDER BY created_at"
             ).fetchall()
@@ -177,21 +188,44 @@ class PersistentEventQueue:
             except asyncio.QueueFull:
                 break
         if restored:
-            logger.info("事件队列恢复 %d 条 pending 事件", restored)
+            logger.info("事件队列恢复 %d 条 pending/processing 事件", restored)
         return restored
 
     def process_one(self, event_id: str, store: Any) -> dict[str, Any]:
-        """消费单条事件并写审计留痕；失败保留 pending 供重试。"""
-        with self._connect() as conn:
+        """消费单条事件并写审计留痕；原子抢占避免并发重复留痕，失败回滚为 pending 供重试。"""
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT payload_json, status FROM event_queue WHERE event_id=?", (event_id,)
             ).fetchone()
-        if row is None:
-            return {"processed": False, "reason": "not_found"}
-        if str(row["status"]) == "done":
-            return {"processed": False, "reason": "already_done"}
-        event = json.loads(row["payload_json"])
+            if row is None:
+                conn.execute("ROLLBACK")
+                return {"processed": False, "reason": "not_found"}
+            status = str(row["status"])
+            if status == "done":
+                conn.execute("ROLLBACK")
+                return {"processed": False, "reason": "already_done"}
+            if status == "processing":
+                conn.execute("ROLLBACK")
+                return {"processed": False, "reason": "already_processing"}
+            # 单写锁事务内抢占：并发调用方至多一个进入审计留痕，杜绝同一 event_id 重复落痕。
+            conn.execute(
+                "UPDATE event_queue SET status='processing', updated_at=? WHERE event_id=?",
+                (time.time(), event_id),
+            )
+            conn.execute("COMMIT")
+            payload = str(row["payload_json"])
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+        finally:
+            conn.close()
         try:
+            event = json.loads(payload)
             recorded = store.record_operation_log(
                 "wms-event-gateway",
                 f"event_{event['event_type']}",
@@ -202,7 +236,7 @@ class PersistentEventQueue:
         except Exception as exc:  # noqa: BLE001
             with self._connect() as conn:
                 conn.execute(
-                    "UPDATE event_queue SET attempts=attempts+1, last_error=?, updated_at=? "
+                    "UPDATE event_queue SET status='pending', attempts=attempts+1, last_error=?, updated_at=? "
                     "WHERE event_id=?",
                     (f"{type(exc).__name__}: {exc}", time.time(), event_id),
                 )
