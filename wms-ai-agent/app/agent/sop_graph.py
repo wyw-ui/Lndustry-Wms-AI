@@ -193,6 +193,20 @@ def validate_sop_graph(
                     f"G3 数据流未闭合：节点 {nid} 的 input {key!r} 未由任何前置节点 outputs 提供"
                 )
 
+    # 命中规则静态校验：高置信度命中不得引用图外工具或空触发词
+    match = graph.get("match") or {}
+    triggers = [str(x).strip() for x in (match.get("explicit_triggers") or []) if str(x).strip()]
+    intent_tools = [str(x).strip() for x in (match.get("intent_tools") or []) if str(x).strip()]
+    graph_tools = {
+        str(node.get("tool") or "").strip()
+        for node in raw_nodes
+        if str(node.get("kind") or "") == "tool"
+    }
+    if not triggers:
+        errors.append("SOP 命中规则缺少 explicit_triggers")
+    if not intent_tools or not set(intent_tools) <= graph_tools:
+        errors.append(f"SOP 命中规则 intent_tools 非法或不在图内工具集合: {intent_tools}")
+
     return {
         "id": gid,
         "valid": not errors,
@@ -204,6 +218,7 @@ def validate_sop_graph(
         "edge_count": len(edges),
         "data_flow_closed": not any("G3" in err for err in errors),
         "pass_criteria_decidable": not any("G4" in err for err in errors),
+        "match_rules": {"explicit_triggers": triggers, "intent_tools": sorted(set(intent_tools))},
         "enforcement_mode": _ENFORCEMENT_MODE,
         "runtime_enforced": False,
     }

@@ -69,6 +69,12 @@ METRIC_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     ("quality", "sse_errors", "counter", "SSE 标准错误帧发送数（P3-5）"),
     ("quality", "forecast_accuracy_checks", "counter", "预测滚动准确率巡检次数（P1-9）"),
     ("quality", "blocking_suggestions_excluded", "counter", "立库物理约束 blocking 波次被排除出建议中心次数（P0-3）"),
+    ("quality", "sop_shadow_matched", "counter", "影子强制：高置信度命中 SOP 的请求数"),
+    ("quality", "sop_shadow_would_block", "counter", "影子强制：若强制将因图外工具阻断的次数"),
+    ("quality", "sop_shadow_required_skipped", "counter", "影子强制：跳过必需节点仅披露的次数"),
+    ("quality", "sop_shadow_would_block_rate", "ratio", "影子强制预计阻断率 = would_block/matched"),
+    ("quality", "sop_enforce_blocked", "counter", "强制模式：因图外工具实际阻断的次数"),
+    ("quality", "behavior_risk_elevated", "counter", "行为分布偏移监控：风险等级 elevated/high 的次数"),
     ("suggestions", "created", "counter", "建议创建数"),
     ("suggestions", "approved", "counter", "建议审批通过数"),
     ("suggestions", "executed", "counter", "建议成功执行数"),
@@ -112,6 +118,11 @@ class Metrics:
         self.approvals = _Counter()
         self.retry_exhausted = _Counter()
         self.blocking_suggestions_excluded = _Counter()
+        self.sop_shadow_matched = _Counter()
+        self.sop_shadow_would_block = _Counter()
+        self.sop_shadow_required_skipped = _Counter()
+        self.sop_enforce_blocked = _Counter()
+        self.behavior_risk_elevated = _Counter()
 
     def observe_request(self, seconds: float, status_code: int) -> None:
         with self.lock:
@@ -184,6 +195,14 @@ class Metrics:
                     "sse_errors": self.sse_errors.value,
                     "forecast_accuracy_checks": self.forecast_accuracy_checks.value,
                     "blocking_suggestions_excluded": self.blocking_suggestions_excluded.value,
+                    "sop_shadow_matched": self.sop_shadow_matched.value,
+                    "sop_shadow_would_block": self.sop_shadow_would_block.value,
+                    "sop_shadow_required_skipped": self.sop_shadow_required_skipped.value,
+                    "sop_shadow_would_block_rate": rate(
+                        self.sop_shadow_would_block.value, self.sop_shadow_matched.value
+                    ),
+                    "sop_enforce_blocked": self.sop_enforce_blocked.value,
+                    "behavior_risk_elevated": self.behavior_risk_elevated.value,
                 },
                 "suggestions": {
                     "created": suggestion_total,
@@ -213,6 +232,8 @@ class Metrics:
         lines: list[str] = []
         for group, values in data.items():
             for key, value in values.items():
+                if isinstance(value, (dict, list)):
+                    continue
                 metric = f"wms_ai_{group}_{key}".replace(".", "_")
                 lines.append(f"# TYPE {metric} gauge")
                 lines.append(f"{metric} {value}")

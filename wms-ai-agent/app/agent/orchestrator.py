@@ -599,10 +599,20 @@ class Orchestrator:
         self,
         question: str,
         on_progress: Callable[[str, str], None] | None = None,
+        tool_call_guard: Callable[
+            [str, list[dict[str, Any]], dict[str, Any] | None], dict[str, Any] | None
+        ] | None = None,
     ) -> dict[str, Any]:
         def emit(stage: str, text: str) -> None:
             if on_progress is not None:
                 on_progress(stage, text)
+
+        intent: dict[str, Any] | None = None
+
+        def _result(answer: str, executed: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+            return _answer_result(
+                answer, executed, intent_tool=(intent or {}).get("tool"), **extra
+            )
 
         emit("intent", "正在理解您的问题…")
         if _COMPOUND_PATTERN.search(question):
@@ -668,6 +678,16 @@ class Orchestrator:
         if len(tool_calls) > MAX_TOOL_CALLS_PER_REQUEST:
             tool_calls = tool_calls[:MAX_TOOL_CALLS_PER_REQUEST]
 
+        # 仅在显式 WMS_SOP_ENFORCEMENT=enforce 且只读 SOP 时传入守卫；默认 shadow 为 None。
+        if tool_call_guard is not None:
+            rejection = tool_call_guard(question, tool_calls, intent)
+            if rejection is not None:
+                return _result(
+                    rejection["answer"], [],
+                    sop_enforcement_blocked=True,
+                    sop_enforcement_probe=rejection["probe"],
+                )
+
         if intent and not intent.get("tool"):
             return {
                 "answer": (
@@ -700,12 +720,12 @@ class Orchestrator:
         hard_failure = guard_tool_execution(executed)
         if hard_failure is not None:
             _GUARD_METRICS.inc("tool_execution_guard_fallback")
-            return _answer_result(hard_failure["answer"], executed,
-                                  hard_failure=True, tool_failure=hard_failure["tool_failure"])
+            return _result(hard_failure["answer"], executed,
+                           hard_failure=True, tool_failure=hard_failure["tool_failure"])
 
         deterministic = render_query_answer(executed)
         if deterministic is not None:
-            return _answer_result(
+            return _result(
                 _sanitize_public_answer(humanize_datetime(deterministic)), executed
             )
 
@@ -760,4 +780,4 @@ class Orchestrator:
 
         answer = humanize_datetime(answer)
         answer = _sanitize_public_answer(answer)
-        return _answer_result(answer, executed)
+        return _result(answer, executed)

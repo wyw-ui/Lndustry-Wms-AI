@@ -47,6 +47,8 @@ from .twin.adapters import (
 from .twin.world_model import evaluate_physical_digital_divergence, world_model_status
 from .twin.validator import validate_suggestion_pre_approval
 from .agent.sop_graph import load_sop_graphs, plan_sop, validate_all_sop_graphs
+from .agent.sop_enforcement import make_enforce_guard, probe_sop_enforcement, shadow_report
+from .agent.behavior_risk import assess_behavior_risk
 from .simulation.engine import (
     ROUTING_STRATEGIES,
     PRODUCTION_WAVE_STRATEGIES,
@@ -160,6 +162,8 @@ async def lifespan(app: FastAPI):
     if not sop_validation["valid"]:
         raise RuntimeError(f"SOP 图静态校验失败，拒绝启动: {sop_validation['errors']}")
     app.state.sop_validation = sop_validation
+    # 路径一中间档：WMS_SOP_ENFORCEMENT=off|shadow|enforce（默认 shadow，不默认强制）
+    app.state.sop_enforce_guard = make_enforce_guard(registry)
 
     # P3-6：21 份配置启动交叉一致性校验（fail-fast，WMS_CONFIG_STRICT=false 可降级告警）
     from .config_validation import enforce_startup_configs
@@ -1063,10 +1067,22 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     wms_backend_tools.wms_base_var.set(settings.wms_backend_base_url)
     sid, history, entities, context_meta = _chat_session_context(request)
     question = await _resolve_chat_context(app.state.client, history, request.message, entities)
+    guard = getattr(app.state, "sop_enforce_guard", None)
+    answer_kwargs: dict[str, Any] = {"tool_call_guard": guard} if guard is not None else {}
     try:
-        result = await orchestrator.answer(question)
+        result = await orchestrator.answer(question, **answer_kwargs)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Agent 执行失败 [{type(exc).__name__}]: {exc or '无错误详情'}") from exc
+    tool_names = [str(item.get("name") or "") for item in (result.get("tool_calls") or [])]
+    probe = probe_sop_enforcement(
+        question, tool_names,
+        intent_tool=result.get("intent_tool"),
+        registry=app.state.registry,
+    )
+    behavior = assess_behavior_risk(
+        question, tool_names, registry=app.state.registry,
+        intent={"tool": result.get("intent_tool")},
+    )
     _chat_session_commit(
         sid, history, request.message, result["answer"], entities, bool(result.get("irrelevant"))
     )
@@ -1083,7 +1099,12 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
         "suggestions": suggestions,
         "context": context_meta,
         "blocking_excluded": result.get("blocking_excluded", []),
+        "behavior_risk": behavior,
     }
+    if probe is not None:
+        response["sop_enforcement_probe"] = probe
+    if result.get("sop_enforcement_blocked"):
+        response["sop_enforcement_blocked"] = True
     if audit_error:
         response["audit_error"] = audit_error
     return response
@@ -1142,7 +1163,21 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
             def emit(stage: str, text: str) -> None:
                 queue.put_nowait({"stage": stage, "text": text})
 
-            result = await orchestrator.answer(question, on_progress=emit)
+            guard = getattr(app.state, "sop_enforce_guard", None)
+            answer_kwargs: dict[str, Any] = {"on_progress": emit}
+            if guard is not None:
+                answer_kwargs["tool_call_guard"] = guard
+            result = await orchestrator.answer(question, **answer_kwargs)
+            tool_names = [str(item.get("name") or "") for item in (result.get("tool_calls") or [])]
+            probe = probe_sop_enforcement(
+                question, tool_names,
+                intent_tool=result.get("intent_tool"),
+                registry=app.state.registry,
+            )
+            behavior = assess_behavior_risk(
+                question, tool_names, registry=app.state.registry,
+                intent={"tool": result.get("intent_tool")},
+            )
             _chat_session_commit(
                 sid, history, request.message, result["answer"], entities,
                 bool(result.get("irrelevant")),
@@ -1160,7 +1195,12 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
                 "suggestions": suggestions,
                 "context": context_meta,
                 "blocking_excluded": result.get("blocking_excluded", []),
+                "behavior_risk": behavior,
             }
+            if probe is not None:
+                payload["sop_enforcement_probe"] = probe
+            if result.get("sop_enforcement_blocked"):
+                payload["sop_enforcement_blocked"] = True
             if audit_error:
                 payload["audit_error"] = audit_error
             queue.put_nowait({"stage": "final", "payload": payload})
@@ -1602,10 +1642,11 @@ async def list_suggestions(
 
 @app.get("/sop/graphs")
 async def sop_graphs() -> dict[str, Any]:
-    """只读返回 SOP DAG 静态校验结果（G1~G4 全门禁；不驱动自主执行）。"""
-    return getattr(app.state, "sop_validation", None) or validate_all_sop_graphs(
+    """只读返回 SOP DAG 静态校验结果（G1~G4 全门禁）与影子强制误拦率统计。"""
+    result = getattr(app.state, "sop_validation", None) or validate_all_sop_graphs(
         app.state.registry.names()
     )
+    return {**result, "shadow_report": shadow_report()}
 
 
 @app.post("/sop/plan")

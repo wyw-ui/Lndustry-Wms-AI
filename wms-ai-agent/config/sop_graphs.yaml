@@ -17,6 +17,11 @@ pass_criteria_predicates:
 sops:
   - id: SHORTAGE_TO_REPLENISHMENT
     name: 缺货预警→补货建议→审批留痕
+    # 高置信度命中规则（影子强制）：显式触发词 + 已解析意图工具同时落在 SOP 声明范围内。
+    # 不伪造意图分类器浮点置信度；两路确定性一致才计入影子统计。
+    match:
+      explicit_triggers: ["缺货", "补货", "安全库存", "库存不足", "预测缺货"]
+      intent_tools: ["suggest_replenishment"]
     required_node_ids:
       - inventory_snapshot
       - movement_evidence
@@ -79,6 +84,10 @@ sops:
 
   - id: WAVE_TO_TWIN_CHECK
     name: 波次建议→数字孪生在线验证→审批留痕
+    # 高置信度命中规则（影子强制）：显式触发词 + 已解析意图工具同时落在 SOP 声明范围内。
+    match:
+      explicit_triggers: ["波次", "生成波次", "波次建议", "数字孪生", "孪生验证"]
+      intent_tools: ["suggest_waves"]
     required_node_ids:
       - inventory_snapshot
       - device_status
