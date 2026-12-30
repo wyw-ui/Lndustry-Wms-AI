@@ -360,6 +360,7 @@ def _auth_scope() -> dict[str, Any]:
         "multi_account_switch_requires": cfg.get("multi_account_switch_requires"),
         "customer_informed_signoff_gate": cfg.get("customer_informed_signoff_gate"),
         "audit_fields": cfg.get("audit_fields") or [],
+        "audit_field_trust_levels": cfg.get("audit_field_trust_levels") or {},
         "scope_boundary_note": cfg.get("scope_boundary_note"),
     }
 
@@ -510,6 +511,7 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         "machine_blocker_ids": [str(b.get("id")) for b in machine_blockers],
         "auth_scope": auth,
         "release_allowed": release_allowed,
+        "hash_forced_block": hash_forced_block,
         # 第 47 轮 C-3：<60s informational 警示带出至 /release-gate，签字人可见但不阻断
         # None 表示本地无可读复算报告（受控归档路径），签字人须查阅受控报告
         "g5_recheck_advised": g5_recheck_advised,

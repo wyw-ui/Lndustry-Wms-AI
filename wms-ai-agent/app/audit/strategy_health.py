@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -21,9 +23,21 @@ _CONTRACT = _ROOT / "config" / "algorithm_contract.yaml"
 _LOG_ENV = "WMS_STRATEGY_HEALTH_LOG"
 _DEFAULT_LOG = _ROOT / "config" / "strategy_health.jsonl"
 _REVIEW_CONFIG = _ROOT / "config" / "savings_demotion_review.yaml"
-# 代码级调用约束（非账号权限）：仅历史回放工具可显式携带历史基线，
-# 防止调试脚本或其他入口误传开关绕过在线基线强制覆盖。
-HISTORICAL_BASELINE_ALLOWED_CALLERS: frozenset[str] = frozenset({"algorithm_backtest"})
+# 代码级入口约束（非账号权限、非自报字符串）：历史基线回放仅允许由真源回测脚本发起，
+# 防止调试脚本通过伪造 caller 字符串绕过在线基线强制覆盖。
+HISTORICAL_BASELINE_ALLOWED_ENTRY = "scripts/algorithm_backtest.py"
+
+__all__ = [
+    "contract_baseline_hash",
+    "health_log_path",
+    "load_observations",
+    "demotion_thresholds",
+    "evaluate_consecutive_demotion",
+    "restored_savings_review",
+    "record_observation",
+    "strategy_health_guard",
+    "HISTORICAL_BASELINE_ALLOWED_ENTRY",
+]
 
 
 def health_log_path() -> Path:
@@ -83,52 +97,85 @@ def contract_baseline_hash() -> str:
     return hashlib.sha256(serialized).hexdigest()
 
 
+def _verified_historical_replay_entry() -> str:
+    """校验当前进程入口或调用栈确实来自真源回测脚本，不接受调用方自报字符串。"""
+    expected = (_ROOT / "scripts" / "algorithm_backtest.py").resolve()
+    try:
+        if Path(sys.argv[0]).resolve() == expected:
+            return HISTORICAL_BASELINE_ALLOWED_ENTRY
+    except (OSError, ValueError):
+        pass
+    for frame in inspect.stack():
+        try:
+            if Path(frame.filename).resolve() == expected:
+                return HISTORICAL_BASELINE_ALLOWED_ENTRY
+        except (OSError, ValueError):
+            continue
+    return ""
+
+
 def record_observation(
     observation: Mapping[str, Any],
     path: Path | None = None,
-    *,
-    allow_historical_baseline: bool = False,
-    historical_baseline_reason: str = "",
-    caller: str = "",
 ) -> dict[str, Any]:
-    """写入一条真实批次观测（调用方负责保证来源真实，不接受合成压测样本）。
+    """写入在线真实批次观测：永远强制当前契约基线，不接受历史基线覆盖开关。
 
-    默认强制写入当前契约基线，禁止在线观测手填 None/旧哈希绕过基线归属；
-    仅白名单回放工具可用 caller 显式设置 allow_historical_baseline=True 并给出理由，
-    此时保留调用方历史基线哈希并写入 baseline_override 审计块。
+    历史批次回放请通过独立入口 record_historical_observation（由真源回测脚本入口校验），
+    避免任何调试脚本通过自报参数绕过在线基线归属。
     """
     if observation.get("basis") == "synthetic_stress_test":
         raise ValueError("禁止把合成压测结果写入在线策略健康观测")
     row = dict(observation)
     current_hash = contract_baseline_hash()
     now = datetime.now(timezone.utc).isoformat()
-    if allow_historical_baseline:
-        caller_name = str(caller or "").strip()
-        if caller_name not in HISTORICAL_BASELINE_ALLOWED_CALLERS:
-            raise ValueError(
-                f"调用方 {caller_name or '(空)'} 不在历史基线白名单 "
-                f"{sorted(HISTORICAL_BASELINE_ALLOWED_CALLERS)} 内，禁止绕过在线基线强制覆盖"
-            )
-        reason = str(historical_baseline_reason or "").strip()
-        if not reason:
-            raise ValueError("历史基线回放必须提供非空 historical_baseline_reason（审计留痕）")
-        hist_hash = str(row.get("baseline_hash") or "").strip()
-        if not hist_hash:
-            raise ValueError("历史基线回放必须提供非空 baseline_hash（与当时实际基线一致）")
-        row.setdefault("baseline_version", f"historical:{hist_hash[:12]}")
-        row["baseline_override"] = {
-            "allowed": True,
-            "mode": "historical_replay",
-            "caller": caller_name,
-            "reason": reason,
-            "current_baseline_hash_at_write": current_hash,
-            "recorded_at": now,
-        }
-    else:
-        row.setdefault("baseline_version", f"contract:{current_hash[:12]}")
-        # 强制覆盖 baseline_hash：禁止调用方传入 None/旧值/手填哈希绕过基线归属，
-        # 保证所有在线写入路径都带非空当前基线哈希。
-        row["baseline_hash"] = current_hash
+    row.setdefault("baseline_version", f"contract:{current_hash[:12]}")
+    # 强制覆盖 baseline_hash：禁止调用方传入 None/旧值/手填哈希绕过基线归属，
+    # 保证所有在线写入路径都带非空当前基线哈希。
+    row["baseline_hash"] = current_hash
+    row.setdefault("recorded_at", now)
+    target = path or health_log_path()
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return row
+
+
+def record_historical_observation(
+    observation: Mapping[str, Any],
+    path: Path | None = None,
+    *,
+    reason: str,
+) -> dict[str, Any]:
+    """历史批次回放专用入口（不在 __all__ 中导出）：仅真源 scripts/algorithm_backtest.py 可调用。
+
+    入口/调用栈必须命中真源回测脚本，不依赖调用方自报 caller 字符串；
+    保留历史基线哈希并写入 baseline_override 审计块，供人工复核与基线归因。
+    """
+    entry = _verified_historical_replay_entry()
+    if not entry:
+        raise ValueError(
+            f"历史基线回放仅允许由 {HISTORICAL_BASELINE_ALLOWED_ENTRY} 入口调用，"
+            "禁止调试脚本通过自报 caller 绕过在线基线强制覆盖"
+        )
+    if observation.get("basis") == "synthetic_stress_test":
+        raise ValueError("禁止把合成压测结果写入在线策略健康观测")
+    note = str(reason or "").strip()
+    if not note:
+        raise ValueError("历史基线回放必须提供非空 reason（审计留痕）")
+    row = dict(observation)
+    hist_hash = str(row.get("baseline_hash") or "").strip()
+    if not hist_hash:
+        raise ValueError("历史基线回放必须提供非空 baseline_hash（与当时实际基线一致）")
+    current_hash = contract_baseline_hash()
+    now = datetime.now(timezone.utc).isoformat()
+    row.setdefault("baseline_version", f"historical:{hist_hash[:12]}")
+    row["baseline_override"] = {
+        "allowed": True,
+        "mode": "historical_replay",
+        "verified_entry": entry,
+        "reason": note,
+        "current_baseline_hash_at_write": current_hash,
+        "recorded_at": now,
+    }
     row.setdefault("recorded_at", now)
     target = path or health_log_path()
     with target.open("a", encoding="utf-8") as handle:

@@ -21,6 +21,18 @@ _JSON_FIELDS = {"input_params", "content", "execution_result", "rows_json"}
 EXECUTION_TRACE_ACTION = "execution_trace"
 EXECUTION_TRACE_STATUSES = frozenset({"approved", "executed"})
 
+# 单账号审计字段级可信边界：自述姓名 ≠ 请求锚点，任何字段均不证明操作人身份。
+# 与 config/auth_scope.yaml::audit_field_trust_levels 保持同口径。
+AUDIT_FIELD_TRUST_ANNOTATIONS: dict[str, str] = {
+    "approver_claimed_trust": "unverified_self_declaration",
+    "session_fingerprint_trust": "request_anchor_not_identity",
+    "identity_evidence_boundary": (
+        "approver_claimed=unverified_self_declaration; "
+        "session_fingerprint_sha256=request_anchor_not_identity; "
+        "no_field_proves_operator_identity_in_single_account_mode"
+    ),
+}
+
 
 def load_retry_policy() -> dict[str, float]:
     """P3-12：执行重试上限与指数退避参数真源 config/execution.yaml。"""
@@ -512,6 +524,7 @@ class AuditStore:
                         "verified" if approver_verified else "unverified_claimed_only"
                     ),
                 }
+                detail.update(AUDIT_FIELD_TRUST_ANNOTATIONS)
                 if session_fingerprint:
                     # 3.2 弱审计增强：不验证身份，仅提供争议交叉比对锚点。
                     detail["session_fingerprint"] = session_fingerprint

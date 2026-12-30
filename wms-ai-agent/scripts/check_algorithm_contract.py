@@ -719,15 +719,25 @@ def _backtest_computation_ast_hash() -> str:
         visit_AsyncFunctionDef = _visit_block
         visit_ClassDef = _visit_block
 
-        def visit_Expr(self, node: ast.Expr) -> ast.Expr | None:
-            # 剔除 Markdown 呈现层 lines.append(...) 文案
+        def visit_Expr(self, node: ast.Expr) -> ast.Expr:
+            # 不整行剔除 lines.append(...)：仅归一化其中的字符串字面量/格式化模板，
+            # 必须保留内嵌的计算调用（如 lines.append(f"WMAPE: {compute_wmape(rows):.2f}")），
+            # 防止计算逻辑写在呈现语句内时被误判为无害格式漂移。
             call = node.value
             if (isinstance(call, ast.Call)
                     and isinstance(call.func, ast.Attribute)
                     and call.func.attr == "append"
                     and isinstance(call.func.value, ast.Name)
                     and call.func.value.id == "lines"):
-                return None
+                _NormalizePresentationStrings().visit(call)
+            return node
+
+    class _NormalizePresentationStrings(ast.NodeTransformer):
+        """把呈现层字符串字面量归一化为占位符，但保留所有 Call/数值/结构节点。"""
+
+        def visit_Constant(self, node: ast.Constant) -> ast.Constant:
+            if isinstance(node.value, str):
+                node.value = ""
             return node
 
     cleaned = _StripPresentation().visit(tree)

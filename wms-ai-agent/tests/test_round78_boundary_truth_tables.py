@@ -3,17 +3,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
 import app.release_gate as rg
-from app.adapters.sql_adapter import AdapterError, _assert_readonly_grants
+from app.adapters.sql_adapter import (
+    AdapterError,
+    _assert_readonly_grants,
+    role_diagnostic_map,
+    role_hash_prefix,
+)
 from app.audit.strategy_health import (
     contract_baseline_hash,
     evaluate_consecutive_demotion,
     load_observations,
+    record_historical_observation,
     record_observation,
 )
 from app.release_gate import EVIDENCE_HASH_BLOCKING_STATUSES, release_gate_status
@@ -184,7 +191,7 @@ def test_split_algorithm_and_backtest_script_hash():
     ))
 
 
-def test_historical_baseline_requires_explicit_opt_in_and_audit(tmp_path):
+def test_historical_baseline_requires_explicit_opt_in_and_audit(tmp_path, monkeypatch):
     obs = tmp_path / "strategy_health.jsonl"
     current = contract_baseline_hash()
     old = "a" * 64
@@ -195,32 +202,38 @@ def test_historical_baseline_requires_explicit_opt_in_and_audit(tmp_path):
     assert row["baseline_hash"] == current
     assert "baseline_override" not in row
 
-    with pytest.raises(ValueError, match="不在历史基线白名单"):
+    # 在线入口不再暴露任何历史基线覆盖开关
+    with pytest.raises(TypeError):
         record_observation({"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old},
-                           path=obs, allow_historical_baseline=True,
-                           historical_baseline_reason="调试脚本", caller="debug_script")
-    with pytest.raises(ValueError, match="不在历史基线白名单"):
-        record_observation({"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old},
-                           path=obs, allow_historical_baseline=True,
-                           historical_baseline_reason="无 caller")
-    with pytest.raises(ValueError, match="historical_baseline_reason"):
-        record_observation({"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old},
-                           path=obs, allow_historical_baseline=True, caller="algorithm_backtest")
-    with pytest.raises(ValueError, match="非空 baseline_hash"):
-        record_observation({"strategy": "SAVINGS", "degradation_pct": 12.0},
-                           path=obs, allow_historical_baseline=True,
-                           historical_baseline_reason="回放历史批次", caller="algorithm_backtest")
+                           path=obs, allow_historical_baseline=True)
+    # 非回测脚本入口：即便伪造 caller 字符串或编写理由也必须拒绝
+    with pytest.raises(ValueError, match="仅允许由 scripts/algorithm_backtest.py 入口调用"):
+        record_historical_observation(
+            {"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old},
+            path=obs, reason="调试脚本伪造 caller",
+        )
 
-    hist = record_observation(
+    # 仅真源 algorithm_backtest.py 进程入口放行；先验证参数校验仍完整
+    monkeypatch.setattr(sys, "argv", [str(ROOT / "scripts" / "algorithm_backtest.py")])
+    with pytest.raises(ValueError, match="非空 reason"):
+        record_historical_observation(
+            {"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old}, path=obs, reason="",
+        )
+    with pytest.raises(ValueError, match="非空 baseline_hash"):
+        record_historical_observation(
+            {"strategy": "SAVINGS", "degradation_pct": 12.0}, path=obs, reason="回放历史批次",
+        )
+
+    hist = record_historical_observation(
         {"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old},
-        path=obs, allow_historical_baseline=True,
-        historical_baseline_reason="历史批次回放验证", caller="algorithm_backtest",
+        path=obs, reason="历史批次回放验证",
     )
     assert hist["baseline_hash"] == old
     assert hist["baseline_version"] == f"historical:{old[:12]}"
     assert hist["baseline_override"]["allowed"] is True
     assert hist["baseline_override"]["mode"] == "historical_replay"
-    assert hist["baseline_override"]["caller"] == "algorithm_backtest"
+    assert hist["baseline_override"]["verified_entry"] == "scripts/algorithm_backtest.py"
+    assert "caller" not in hist["baseline_override"]
     assert hist["baseline_override"]["reason"] == "历史批次回放验证"
     assert hist["baseline_override"]["current_baseline_hash_at_write"] == current
     assert hist["baseline_override"]["recorded_at"]
@@ -305,8 +318,16 @@ def test_show_grants_authorization_form_truth_table(monkeypatch):
         ],
         "SELECT ROLE_NAME FROM information_schema.ENABLED_ROLES": [{"ROLE_NAME": "readonly_role"}],
     }, fail_on=("SHOW GRANTS FOR CURRENT_USER() USING",))
-    with pytest.raises(AdapterError, match=r"角色继承.*无法展开验证.*attempted_roles=\['readonly_role'\]"):
+    expected_hash = role_hash_prefix("readonly_role")
+    with pytest.raises(AdapterError, match=r"角色继承.*无法展开验证.*attempted_role_hashes=") as exc_info:
         _assert_readonly_grants(unexpandable)
+    msg = str(exc_info.value)
+    assert expected_hash in msg
+    assert "readonly_role" not in msg  # 角色命名结构不进入对外响应
+    assert any(
+        e["role_hash_prefix"] == expected_hash and e["role_name_internal"] == "readonly_role"
+        for e in role_diagnostic_map()
+    )
 
     no_select = _RoutingConnection({
         "SHOW GRANTS": [

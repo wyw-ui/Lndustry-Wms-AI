@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
+from pathlib import Path
 from collections import deque
 from contextvars import ContextVar
 from datetime import datetime
@@ -167,11 +170,31 @@ def _allow_privileged_sql_account() -> bool:
     }
 
 
+# 离线样例库豁免的机器强制入口白名单：仅 pytest 与本地回测脚本，不含任何服务启动入口（uvicorn 等）
+_OFFLINE_SAMPLE_ENTRYPOINTS = frozenset({"pytest", "py.test", "algorithm_backtest.py"})
+
+
+def _offline_sample_db_entrypoint() -> str:
+    """返回离线样例库豁免成立的入口标识；任一机器可查条件不满足即返回空串（拒绝豁免）。"""
+    if os.environ.get("WMS_OFFLINE_SAMPLE_DB", "").strip().lower() not in {"1", "true", "yes"}:
+        return ""
+    if os.environ.get("WMS_ENV", "").strip().lower() != "test":
+        return ""
+    entry = Path(sys.argv[0]).name.lower()
+    stem = entry.split(".")[0]
+    if stem in {"pytest", "py.test"}:
+        return "pytest"
+    if stem == "algorithm_backtest":
+        return "algorithm_backtest"
+    # python -m pytest 的入口为 pytest/__main__.py，仅同时存在 pytest 运行标记时放行
+    if stem == "__main__" and "PYTEST_CURRENT_TEST" in os.environ:
+        return "pytest"
+    return ""
+
+
 def _offline_sample_db_mode() -> bool:
-    """离线样例库/测试标记：仅用于本地全权样例库回归，生产严禁设置。"""
-    return os.environ.get("WMS_OFFLINE_SAMPLE_DB", "").strip().lower() in {
-        "1", "true", "yes",
-    }
+    """离线样例库/测试标记：WMS_ENV=test + 白名单入口 + 显式开关三者同时成立才生效。"""
+    return bool(_offline_sample_db_entrypoint())
 
 
 def enforce_single_account_sql_readonly() -> None:
@@ -179,7 +202,8 @@ def enforce_single_account_sql_readonly() -> None:
 
     现场所有人共用同一个数据库凭据，开启 WMS_SQL_ALLOW_PRIVILEGED_ACCOUNT 会让所有查询
     运行在同一提权凭据上，应用层白名单成为唯一防线且无账号级隔离兜底。
-    仅离线样例库/测试通过显式 WMS_OFFLINE_SAMPLE_DB=1 声明后方可豁免。
+    离线样例库豁免不是软约定：必须同时满足 WMS_OFFLINE_SAMPLE_DB=1、WMS_ENV=test、
+    且进程入口为 pytest 或 scripts/algorithm_backtest.py；生产进程误设即拒绝启动。
     """
     if not _allow_privileged_sql_account() or _offline_sample_db_mode():
         return
@@ -188,7 +212,10 @@ def enforce_single_account_sql_readonly() -> None:
     raise RuntimeError(
         f"单账号启动拒绝：auth_mode={mode} 下禁止 WMS_SQL_ALLOW_PRIVILEGED_ACCOUNT=1；"
         "所有人共用唯一数据库凭据，提权豁免将导致应用层白名单成为唯一防线。"
-        "请为唯一账号配置全表 SELECT-only 并关闭该开关（离线样例库须显式 WMS_OFFLINE_SAMPLE_DB=1）"
+        "离线样例库豁免须同时满足 WMS_OFFLINE_SAMPLE_DB=1、WMS_ENV=test 且进程入口为 "
+        f"pytest 或 scripts/algorithm_backtest.py（当前 WMS_ENV="
+        f"{os.environ.get('WMS_ENV', '(未设置)')}, entry={Path(sys.argv[0]).name}）；"
+        "请为唯一账号配置全表 SELECT-only 并关闭该开关"
     )
 
 
@@ -248,6 +275,48 @@ def _assigned_role_names(connection: Any, default_roles: list[str]) -> tuple[lis
     return names, True
 
 
+_ROLE_HASH_PREFIX_LEN = 12
+_ROLE_DIAGNOSTIC_LOCK = threading.Lock()
+_ROLE_DIAGNOSTIC_MAP: list[dict[str, str]] = []
+
+
+def role_hash_prefix(name: str) -> str:
+    """角色名诊断哈希前缀：供现场按候选角色名离线核对，不对外暴露命名结构。"""
+    return hashlib.sha256(f"wms-role:{name}".encode("utf-8")).hexdigest()[:_ROLE_HASH_PREFIX_LEN]
+
+
+def role_diagnostic_map() -> list[dict[str, str]]:
+    """内部诊断映射（仅进程内/可选审计文件，不进入对外错误响应）。"""
+    with _ROLE_DIAGNOSTIC_LOCK:
+        return list(_ROLE_DIAGNOSTIC_MAP)
+
+
+def _diagnose_roles(role_names: list[Any]) -> list[str]:
+    """生成脱敏角色哈希前缀，并把完整角色名仅留存于内部诊断映射。"""
+    clean = [str(name) for name in role_names if re.fullmatch(r"[A-Za-z0-9_]+", str(name))]
+    prefixes: list[str] = []
+    with _ROLE_DIAGNOSTIC_LOCK:
+        for name in clean:
+            prefix = role_hash_prefix(name)
+            prefixes.append(prefix)
+            entry = {"role_hash_prefix": prefix, "role_name_internal": name}
+            if entry not in _ROLE_DIAGNOSTIC_MAP:
+                _ROLE_DIAGNOSTIC_MAP.append(entry)
+    # 服务端日志只写前缀，不把角色命名结构带入对外可见的响应或常规日志
+    logger.warning("角色继承展开失败诊断（内部映射可反查）: attempted_role_hashes=%s", prefixes)
+    audit_path = os.environ.get("WMS_ROLE_DIAGNOSTIC_MAP", "").strip()
+    if audit_path:
+        try:
+            target = Path(audit_path).expanduser()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("a", encoding="utf-8") as handle:
+                for entry in _ROLE_DIAGNOSTIC_MAP:
+                    handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError:
+            logger.warning("角色诊断内部映射落盘失败，仅保留进程内映射")
+    return prefixes
+
+
 def _assert_readonly_grants(connection: Any) -> None:
     """物理只读基线：在连接初始化时执行 SHOW GRANTS，账号非全表 SELECT-only 默认 fail-closed。
 
@@ -263,13 +332,13 @@ def _assert_readonly_grants(connection: Any) -> None:
         raise AdapterError("只读账号校验失败（无授权记录），拒绝连接")
     privilege_lines, assigned_roles = _parse_grant_lines(lines)
     role_expansion_failed = False
-    attempted_roles: list[str] = []
+    attempted_role_names: list[str] = []
     # MySQL 8 SHOW GRANTS 不自动展开角色继承权限：仅在账号无直接 SELECT 时尝试展开，
     # 展开失败保持保守 fail-closed，并明确区分「确实无 SELECT」与「角色权限无法展开验证」。
     if not any(_GRANT_PRIVILEGES_RE.match(ln).group(1).upper().startswith("SELECT") for ln in privilege_lines):
         role_names, roles_readable = _assigned_role_names(connection, assigned_roles) if assigned_roles else ([], True)
-        # 仅披露纯标识符角色名（避免把异常字符串带入错误响应）
-        attempted_roles = [str(name) for name in role_names if re.fullmatch(r"[A-Za-z0-9_]+", str(name))]
+        # 纯标识符筛查：仅用于内部诊断映射，对外只输出哈希前缀
+        attempted_role_names = [str(name) for name in role_names if re.fullmatch(r"[A-Za-z0-9_]+", str(name))]
         if role_names:
             quoted = ", ".join(f"`{name.replace('`', '``')}`" for name in role_names)
             expanded = _grant_lines(connection, f"SHOW GRANTS FOR CURRENT_USER() USING {quoted}")
@@ -302,7 +371,8 @@ def _assert_readonly_grants(connection: Any) -> None:
                     raise AdapterError("只读账号校验失败（连接账号非 SELECT-only），拒绝连接")
                 logger.warning(
                     "只读账号基线已显式豁免：连接账号含 %s 权限，应用层 SQL 白名单为唯一防线，"
-                    "禁止以该账号宣称物理只读或用于生产放行", priv,
+                    "禁止以该账号宣称物理只读或用于生产放行；offline_sample_entrypoint=%s",
+                    priv, _offline_sample_db_entrypoint() or "(none)",
                 )
     if column_level_select and not _allow_privileged_sql_account():
         logger.warning("只读账号校验失败: 检测到列级 SELECT 授权，无法证明全表物理只读")
@@ -312,17 +382,20 @@ def _assert_readonly_grants(connection: Any) -> None:
     if column_level_select:
         logger.warning(
             "只读账号基线已显式豁免：列级 SELECT 仅覆盖部分列，应用层 SQL 白名单为唯一防线，"
-            "禁止以该账号宣称全表物理只读或用于生产放行"
+            "禁止以该账号宣称全表物理只读或用于生产放行；offline_sample_entrypoint=%s",
+            _offline_sample_db_entrypoint() or "(none)",
         )
     # 显式豁免允许已知全权账号连接（已写 WARNING 披露应用层白名单为唯一防线）
     if _allow_privileged_sql_account():
         return
     if not select_priv_present:
         if role_expansion_failed:
-            roles_hint = f"；attempted_roles={attempted_roles}" if attempted_roles else ""
+            role_hashes = _diagnose_roles(attempted_role_names)
+            roles_hint = f"；attempted_role_hashes={role_hashes}" if role_hashes else ""
             raise AdapterError(
                 "只读账号校验失败（权限可能经角色继承获得但无法展开验证，保守拒绝连接；"
-                f"请为账号显式授予全表 SELECT 或可展开的只读角色{roles_hint}）"
+                f"请为账号显式授予全表 SELECT 或可展开的只读角色{roles_hint}；"
+                "完整角色名仅存内部诊断映射，可用 role_hash_prefix() 离线核对）"
             )
         if assigned_roles:
             raise AdapterError(

@@ -15,6 +15,21 @@ audit_fields:
   - warehouse_scope
   - query_scope
   - decision_timezone
+# 字段级可信等级真源：单账号下任何字段都不得作为操作人身份证据。
+# session_fingerprint_sha256 仅是请求级交叉比对锚点，与自述姓名分列，禁止升级为「准身份」。
+audit_field_trust_levels:
+  approver_claimed:
+    trust: unverified_self_declaration
+    proves_identity: false
+    note: 操作人自述，单账号下无法核验，不得作为身份或审批人证据
+  approver_verified:
+    trust: verified_by_independent_account
+    proves_identity: true
+    note: 仅多账号独立凭证写入时非空；本期单账号恒为空
+  session_fingerprint_sha256:
+    trust: request_anchor_not_identity
+    proves_identity: false
+    note: 请求级锚点（X-Request-ID/IP/UA/时间戳哈希），可交叉比对争议请求，不证明操作人身份
 scope_boundary_note: >-
   本期单账号交付不做用户级权限校验，客户须在 G-1 知情签字接受
   approval_identity_trust=unverified_claimed_only 与服务账号令牌 + 审批留痕；

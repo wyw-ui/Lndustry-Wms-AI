@@ -13,12 +13,13 @@ from app.adapters.sql_adapter import (
     AdapterError,
     _assert_readonly_grants,
     enforce_single_account_sql_readonly,
+    role_hash_prefix,
 )
 from app.agent import orchestrator as orch_mod
 from app.agent.orchestrator import Orchestrator
 from app.agent.tool_guard import guard_tool_execution
 from app.audit.api import fingerprint_hash, session_context_var
-from app.audit.strategy_health import HISTORICAL_BASELINE_ALLOWED_CALLERS
+from app.audit.strategy_health import HISTORICAL_BASELINE_ALLOWED_ENTRY
 from app.release_gate import release_gate_status
 from scripts import check_algorithm_contract as contract_gate
 
@@ -60,7 +61,7 @@ def test_single_account_privileged_sql_exemption_refuses_startup(monkeypatch):
 
 
 def test_backtest_presentation_vs_computation_drift(monkeypatch, tmp_path):
-    assert HISTORICAL_BASELINE_ALLOWED_CALLERS == frozenset({"algorithm_backtest"})
+    assert HISTORICAL_BASELINE_ALLOWED_ENTRY == "scripts/algorithm_backtest.py"
     script = (ROOT / "scripts" / "algorithm_backtest.py").read_text(encoding="utf-8")
     assert PRESENTATION_ANCHOR in script and COMPUTATION_ANCHOR in script
     dst = tmp_path / "scripts" / "algorithm_backtest.py"
@@ -198,8 +199,10 @@ def test_role_expansion_failure_discloses_role_names(monkeypatch):
 
     cursor.execute = execute
     cursor.fetchall = fetchall
-    with pytest.raises(AdapterError, match=r"attempted_roles=\['ro_analyst'\]"):
+    with pytest.raises(AdapterError, match=r"attempted_role_hashes=") as exc_info:
         _assert_readonly_grants(type("Conn", (), {"cursor": lambda self: cursor})())
+    assert role_hash_prefix("ro_analyst") in str(exc_info.value)
+    assert "ro_analyst" not in str(exc_info.value)
 
 
 def test_hash_blocking_independent_of_reasons_list(monkeypatch):
