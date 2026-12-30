@@ -67,8 +67,26 @@ def _g5_evidence_ok(gate: dict[str, Any], config_path: Path | None) -> bool:
     return ok
 
 
+def _expand_evidence_item(item: str, config_path: Path | None) -> list[Path]:
+    """将单一声明项展开为本地文件路径：目录递归与 glob 模式；展开为空时保守触发不可读阻断。"""
+    import glob as _glob
+    path = Path(item)
+    if not path.is_absolute() and config_path is not None:
+        path = (config_path.parent / path).resolve()
+    if any(ch in item for ch in ("*", "?", "[")):
+        matched = sorted(
+            Path(p).resolve() for p in _glob.glob(str(path), recursive=True)
+            if Path(p).is_file()
+        )
+        return matched or [path]
+    if path.is_dir():
+        matched = sorted(p for p in path.rglob("*") if p.is_file())
+        return matched or [path / "__EMPTY_EVIDENCE_DIR__"]
+    return [path]
+
+
 def _declared_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> tuple[list[Path], bool]:
-    """解析 evidence_ref / g5_verify_report 声明的全部本地路径（含缺失文件）及是否引用受控 URI。"""
+    """解析 evidence_ref / g5_verify_report 声明的全部本地路径（含目录/glob 展开）及是否引用受控 URI。"""
     refs = [str(gate.get("evidence_ref") or "")]
     if gate.get("g5_verify_report"):
         refs.append(str(gate.get("g5_verify_report")))
@@ -82,12 +100,32 @@ def _declared_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> 
             if item.startswith("controlled://"):
                 has_controlled = True
                 continue
-            path = Path(item)
-            if not path.is_absolute() and config_path is not None:
-                path = (config_path.parent / path).resolve()
-            if path not in out:
-                out.append(path)
+            for path in _expand_evidence_item(item, config_path):
+                if path not in out:
+                    out.append(path)
     return out, has_controlled
+
+
+def _expected_hash_for_path(
+    path: Path,
+    expected_map: dict[str, str],
+    expected: str,
+    paths: list[Path],
+    config_path: Path | None,
+) -> str:
+    """按文件名 / 相对配置目录路径 / 绝对路径匹配签字哈希，保证每个展开文件都有归属。"""
+    if expected_map:
+        candidates = [path.name, str(path)]
+        if config_path is not None:
+            try:
+                candidates.append(path.relative_to(config_path.parent).as_posix())
+            except ValueError:
+                pass
+        for key in candidates:
+            if key in expected_map:
+                return expected_map[key]
+        return ""
+    return expected if len(paths) == 1 else ""
 
 
 def _local_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> list[Path]:
@@ -151,7 +189,7 @@ def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dic
     mismatches: list[str] = []
     uncovered: list[str] = []
     for path in paths:
-        want = expected_map.get(path.name) or (expected if len(paths) == 1 and not expected_map else "")
+        want = _expected_hash_for_path(path, expected_map, expected, paths, config_path)
         if not want:
             uncovered.append(path.name)
             continue

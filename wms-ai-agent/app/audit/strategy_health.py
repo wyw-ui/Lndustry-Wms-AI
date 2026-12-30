@@ -88,8 +88,11 @@ def record_observation(observation: Mapping[str, Any], path: Path | None = None)
     if observation.get("basis") == "synthetic_stress_test":
         raise ValueError("禁止把合成压测结果写入在线策略健康观测")
     row = dict(observation)
-    row.setdefault("baseline_version", f"contract:{contract_baseline_hash()[:12]}")
-    row.setdefault("baseline_hash", contract_baseline_hash())
+    current_hash = contract_baseline_hash()
+    row.setdefault("baseline_version", f"contract:{current_hash[:12]}")
+    # 强制覆盖 baseline_hash：禁止调用方传入 None/旧值/手填哈希绕过基线归属，
+    # 保证所有经由 record_observation 的写入路径都带非空当前基线哈希。
+    row["baseline_hash"] = current_hash
     row.setdefault("recorded_at", datetime.now(timezone.utc).isoformat())
     target = path or health_log_path()
     with target.open("a", encoding="utf-8") as handle:

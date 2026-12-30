@@ -1100,6 +1100,39 @@ def main() -> int:
         "不可外推为普遍结论，不得宣称 residual 显著优于固定包络。"
     )
 
+    # 回放报告归因与统计功效顶层字段（真源：config/algorithm_contract.yaml +
+    # scripts/check_algorithm_contract.py::_algorithm_code_hash），禁止另写一套哈希口径。
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location(
+        "check_algorithm_contract", ROOT / "scripts" / "check_algorithm_contract.py"
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("无法加载算法契约门禁模块，拒绝生成无代码归因的回放报告")
+    contract_gate = module_from_spec(spec)
+    spec.loader.exec_module(contract_gate)
+    algorithm_contract = yaml.safe_load(
+        (ROOT / "config" / "algorithm_contract.yaml").read_text(encoding="utf-8")
+    ) or {}
+    # 留出期真实出库流水标签（SKU @ 日期 # 流水ID:业务单号），与「11 条留出标签」口径一致
+    holdout_labels = sorted({
+        f"{m.sku_code or ''}@{m.occurred_at.date().isoformat()}#{m.id}:{m.biz_no or ''}"
+        for m in test if m.occurred_at
+    })  # type: ignore[union-attr]
+    skus_covered = sorted({str(row[0]) for row in rows})
+    min_samples = int(
+        ((algorithm_contract.get("statistical_thresholds") or {}).get("min_samples_per_metric")) or 30
+    )
+    report.update({
+        "wmape_pct": round(wmape * 100, 4),
+        "mape_pct": round(mape * 100, 4) if mape is not None else None,
+        "sample_size": len(holdout_labels),
+        "skus_covered": skus_covered,
+        "holdout_labels": holdout_labels,
+        "min_samples_per_metric_met": len(holdout_labels) >= min_samples,
+        "algorithm_params_hash": str(algorithm_contract.get("algorithm_params_hash") or ""),
+        "algorithm_code_hash": contract_gate._algorithm_code_hash(),
+    })
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     JSON_OUT.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     MD_OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
