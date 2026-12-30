@@ -122,6 +122,7 @@ def test_replay_report_min_sku_and_holdout_coverage():
         "algorithm_params_hash": cfg["algorithm_params_hash"],
         "algorithm_code_hash": contract_gate._algorithm_code_hash(),
         "backtest_script_hash": contract_gate._backtest_script_hash(),
+        "backtest_metrics_hash": contract_gate._backtest_computation_ast_hash(),
     }
     assert contract_gate.validate_replay_report_schema(good, schema, 30) == []
     one_sku = {**good, "skus_covered": ["SKU-1"]}

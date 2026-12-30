@@ -525,6 +525,10 @@ class Orchestrator:
                         "TOOL_TIMEOUT_SIDE_EFFECT_UNCERTAIN" if side_effect_uncertain
                         else "TOOL_TIMEOUT"
                     )
+                    from ..audit.api import session_context_var
+                    session_ctx = session_context_var.get() or {}
+                    fp_hash = str(session_ctx.get("session_fingerprint_sha256") or "") or None
+                    fp_hint = f"（共享会话指纹 sha256={fp_hash}）" if fp_hash else ""
                     result = {
                         "ok": False,
                         "tool": name,
@@ -532,11 +536,13 @@ class Orchestrator:
                         "error_code": code,
                         "side_effect_free": side_effect_free,
                         "side_effect_uncertain": side_effect_uncertain,
+                        "session_fingerprint": session_ctx.get("session_fingerprint"),
+                        "session_fingerprint_sha256": fp_hash,
                         "error": (
                             f"工具 {name} 执行超时（>{_TOOL_CALL_TIMEOUT:g}s），"
                             "本次未取得完整真实数据，禁止依据部分结果作答，请稍后重试或联系管理员"
                             + ("；该工具存在可观测副作用，超时时刻之后可能继续执行，须人工核对系统状态"
-                               if side_effect_uncertain else "")
+                               f"{fp_hint}" if side_effect_uncertain else "")
                         ),
                     }
                 except Exception as exc:

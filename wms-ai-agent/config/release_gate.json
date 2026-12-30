@@ -16,6 +16,7 @@
   ],
   "machine_source_of_truth": "config/release_gate.json",
   "query_endpoint": "GET /release-gate",
+  "evidence_hash_relative_base": "config_dir（相对路径哈希键以本文件所在目录为基准，不依赖进程工作目录；排除的临时/备份文件在 excluded_temp_files 中披露）",
   "archive_policy": "签字证据以受控文件路径（evidence_ref）归档于客户验收目录；docs/现场验收checklist.md 第 15 节与签字栏为纸质/电子双轨索引，必须引用同一 evidence_ref",
   "gates": [
     {

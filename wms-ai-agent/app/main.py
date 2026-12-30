@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from .adapters.sql_adapter import SqlAdapter, query_scope_var
+from .adapters.sql_adapter import SqlAdapter, enforce_single_account_sql_readonly, query_scope_var
 from .algorithms.params import algorithm_meta, load_algorithm_params
 from .agent.llm_client import create_llm_client
 from .agent.ollama_client import message_content
@@ -119,6 +119,8 @@ async def _suggestion_sweep_loop(sweeper: StalenessSweeper) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # 单账号形态下提权豁免是启动失败项，不是 WARNING（唯一共享凭据不可提权）
+    enforce_single_account_sql_readonly()
     settings = get_settings()
 
     # P2 独立 IO 线程池：默认 0 = 沿用 asyncio 默认池（保持既有行为）。
@@ -361,7 +363,17 @@ async def inject_wms_context(request: Request, call_next: Callable[[Request], Aw
     base_url = getattr(settings, "wms_backend_base_url", "") if settings is not None else ""
     if base_url:
         wms_backend_tools.wms_base_var.set(base_url)
-    return await call_next(request)
+    # 共享会话指纹（与 approval_log.detail_json 同口径），供工具超时副作用归因披露
+    from .audit.api import fingerprint_hash, session_context_var, session_fingerprint
+    fp = session_fingerprint(request, None)
+    ctx_token = session_context_var.set({
+        "session_fingerprint": fp,
+        "session_fingerprint_sha256": fingerprint_hash(fp),
+    })
+    try:
+        return await call_next(request)
+    finally:
+        session_context_var.reset(ctx_token)
 
 
 class ChatRequest(BaseModel):

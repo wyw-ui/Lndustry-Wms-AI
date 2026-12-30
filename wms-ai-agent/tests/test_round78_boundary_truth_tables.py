@@ -94,6 +94,7 @@ def test_glob_excludes_temp_backup_files_and_discloses_explicit_paths(tmp_path):
     st = ok["evidence_hash_checks"]["G-1"]
     assert st["evidence_hash_status"] == "VERIFIED"
     assert set(st["excluded_files"]) == {f"evidence/{name}" for name in ignored}
+    assert st["excluded_temp_files"] == st["excluded_files"]
     assert ok["release_allowed"] is True
 
     # 未覆盖文件与篡改文件均给出可定位路径清单，而非仅文件名
@@ -122,6 +123,7 @@ def test_split_algorithm_and_backtest_script_hash():
     schema = cfg["forecast"]["decision_usable_attestation"]["replay_report_schema"]
     assert "algorithm_code_hash" in schema["required_fields"]
     assert "backtest_script_hash" in schema["required_fields"]
+    assert "backtest_metrics_hash" in schema["required_fields"]
     assert contract_gate.ALGORITHM_CODE_HASH_SCOPE == (
         "app/algorithms/*.py", "app/analytics/objective.py", "app/tools/algorithm_tools.py"
     )
@@ -133,7 +135,9 @@ def test_split_algorithm_and_backtest_script_hash():
 
     code_hash = contract_gate._algorithm_code_hash()
     script_hash = contract_gate._backtest_script_hash()
-    assert len(code_hash) == 64 and len(script_hash) == 64 and code_hash != script_hash
+    metrics_hash = contract_gate._backtest_computation_ast_hash()
+    assert len(code_hash) == 64 and len(script_hash) == 64 and len(metrics_hash) == 64
+    assert code_hash != script_hash and script_hash != metrics_hash
     good = {
         "wmape_pct": 18.7, "mape_pct": 21.5, "sample_size": 30,
         "skus_covered": ["SKU-1", "SKU-2", "SKU-3"],
@@ -142,33 +146,41 @@ def test_split_algorithm_and_backtest_script_hash():
         "algorithm_params_hash": cfg["algorithm_params_hash"],
         "algorithm_code_hash": code_hash,
         "backtest_script_hash": script_hash,
+        "backtest_metrics_hash": metrics_hash,
+    }
+    kwargs = {
+        "expected_params_hash": cfg["algorithm_params_hash"],
+        "expected_code_hash": code_hash,
+        "expected_backtest_script_hash": script_hash,
+        "expected_metrics_hash": metrics_hash,
     }
     warnings: list[str] = []
-    assert contract_gate.validate_replay_report_schema(
-        good, schema, 30, expected_params_hash=cfg["algorithm_params_hash"],
-        expected_code_hash=code_hash, expected_backtest_script_hash=script_hash,
-        warnings=warnings,
-    ) == []
+    assert contract_gate.validate_replay_report_schema(good, schema, 30, warnings=warnings, **kwargs) == []
     assert warnings == []
 
-    # 旧版回测脚本：必填字段存在但漂移 → 显式披露，不阻断
+    # 格式/文案级漂移：全文哈希不一致但计算逻辑 AST 一致 → 披露，不阻断
     drifted_warnings: list[str] = []
     assert contract_gate.validate_replay_report_schema(
         {**good, "backtest_script_hash": "0" * 64}, schema, 30,
-        expected_params_hash=cfg["algorithm_params_hash"],
-        expected_code_hash=code_hash, expected_backtest_script_hash=script_hash,
-        warnings=drifted_warnings,
+        warnings=drifted_warnings, **kwargs,
     ) == []
     assert any("BACKTEST_SCRIPT_DRIFT" in w and "旧版回测脚本" in w for w in drifted_warnings)
 
-    # 算法核心漂移 → 严格阻断；缺 backtest_script_hash → 阻断
+    # 计算逻辑级漂移 → 硬阻断
+    logic_errors = contract_gate.validate_replay_report_schema(
+        {**good, "backtest_metrics_hash": "0" * 64}, schema, 30, **kwargs,
+    )
+    assert any("BACKTEST_METRICS_DRIFT" in msg for msg in logic_errors)
+
+    # 算法核心漂移 → 严格阻断；缺必填哈希 → 阻断
     assert any("algorithm_code_hash" in msg for msg in contract_gate.validate_replay_report_schema(
-        {**good, "algorithm_code_hash": "0" * 64}, schema, 30,
-        expected_params_hash=cfg["algorithm_params_hash"],
-        expected_code_hash=code_hash, expected_backtest_script_hash=script_hash,
+        {**good, "algorithm_code_hash": "0" * 64}, schema, 30, **kwargs,
     ))
     assert any("backtest_script_hash" in msg for msg in contract_gate.validate_replay_report_schema(
         {k: v for k, v in good.items() if k != "backtest_script_hash"}, schema, 30,
+    ))
+    assert any("backtest_metrics_hash" in msg for msg in contract_gate.validate_replay_report_schema(
+        {k: v for k, v in good.items() if k != "backtest_metrics_hash"}, schema, 30,
     ))
 
 
@@ -183,23 +195,32 @@ def test_historical_baseline_requires_explicit_opt_in_and_audit(tmp_path):
     assert row["baseline_hash"] == current
     assert "baseline_override" not in row
 
+    with pytest.raises(ValueError, match="不在历史基线白名单"):
+        record_observation({"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old},
+                           path=obs, allow_historical_baseline=True,
+                           historical_baseline_reason="调试脚本", caller="debug_script")
+    with pytest.raises(ValueError, match="不在历史基线白名单"):
+        record_observation({"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old},
+                           path=obs, allow_historical_baseline=True,
+                           historical_baseline_reason="无 caller")
     with pytest.raises(ValueError, match="historical_baseline_reason"):
         record_observation({"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old},
-                           path=obs, allow_historical_baseline=True)
+                           path=obs, allow_historical_baseline=True, caller="algorithm_backtest")
     with pytest.raises(ValueError, match="非空 baseline_hash"):
         record_observation({"strategy": "SAVINGS", "degradation_pct": 12.0},
                            path=obs, allow_historical_baseline=True,
-                           historical_baseline_reason="回放历史批次")
+                           historical_baseline_reason="回放历史批次", caller="algorithm_backtest")
 
     hist = record_observation(
         {"strategy": "SAVINGS", "degradation_pct": 12.0, "baseline_hash": old},
         path=obs, allow_historical_baseline=True,
-        historical_baseline_reason="历史批次回放验证",
+        historical_baseline_reason="历史批次回放验证", caller="algorithm_backtest",
     )
     assert hist["baseline_hash"] == old
     assert hist["baseline_version"] == f"historical:{old[:12]}"
     assert hist["baseline_override"]["allowed"] is True
     assert hist["baseline_override"]["mode"] == "historical_replay"
+    assert hist["baseline_override"]["caller"] == "algorithm_backtest"
     assert hist["baseline_override"]["reason"] == "历史批次回放验证"
     assert hist["baseline_override"]["current_baseline_hash_at_write"] == current
     assert hist["baseline_override"]["recorded_at"]
@@ -284,7 +305,7 @@ def test_show_grants_authorization_form_truth_table(monkeypatch):
         ],
         "SELECT ROLE_NAME FROM information_schema.ENABLED_ROLES": [{"ROLE_NAME": "readonly_role"}],
     }, fail_on=("SHOW GRANTS FOR CURRENT_USER() USING",))
-    with pytest.raises(AdapterError, match="角色继承.*无法展开验证"):
+    with pytest.raises(AdapterError, match=r"角色继承.*无法展开验证.*attempted_roles=\['readonly_role'\]"):
         _assert_readonly_grants(unexpandable)
 
     no_select = _RoutingConnection({

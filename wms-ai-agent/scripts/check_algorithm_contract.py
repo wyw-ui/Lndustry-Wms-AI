@@ -678,8 +678,61 @@ def _algorithm_code_hash() -> str:
 
 
 def _backtest_script_hash() -> str:
-    """当前回放脚本的规范化 SHA-256（漂移仅披露，允许引用旧版脚本生成的报告）。"""
+    """当前回放脚本全文规范化 SHA-256（格式/文案级漂移仅披露）。"""
     return _scope_sha256(BACKTEST_SCRIPT_HASH_SCOPE)
+
+
+def _backtest_computation_ast_hash() -> str:
+    """回测脚本计算逻辑 AST 归一化 SHA-256：剔除 Markdown 文案/docstring/排版。
+
+    仅覆盖真实计算逻辑（指标公式、阈值、数据切分、报告字段结构）；
+    Markdown 表格列宽、日志文案、注释等呈现层改动不改变该哈希，避免无害改动强制重跑现场回测。
+    计算逻辑级漂移必须阻断 decision_usable=true。
+    """
+    import ast
+    import hashlib
+
+    path = ROOT / "scripts" / "algorithm_backtest.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+    class _StripPresentation(ast.NodeTransformer):
+        @staticmethod
+        def _strip_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
+            if (body and isinstance(body[0], ast.Expr)
+                    and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)):
+                return body[1:]
+            return body
+
+        def visit_Module(self, node: ast.Module) -> ast.Module:
+            self.generic_visit(node)
+            node.body = self._strip_docstring(node.body)
+            return node
+
+        def _visit_block(self, node: ast.AST) -> ast.AST:
+            self.generic_visit(node)
+            if hasattr(node, "body") and isinstance(node.body, list):
+                node.body = self._strip_docstring(node.body)
+            return node
+
+        visit_FunctionDef = _visit_block
+        visit_AsyncFunctionDef = _visit_block
+        visit_ClassDef = _visit_block
+
+        def visit_Expr(self, node: ast.Expr) -> ast.Expr | None:
+            # 剔除 Markdown 呈现层 lines.append(...) 文案
+            call = node.value
+            if (isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr == "append"
+                    and isinstance(call.func.value, ast.Name)
+                    and call.func.value.id == "lines"):
+                return None
+            return node
+
+    cleaned = _StripPresentation().visit(tree)
+    ast.fix_missing_locations(cleaned)
+    return hashlib.sha256(ast.dump(cleaned, include_attributes=False).encode("utf-8")).hexdigest()
 
 
 def validate_replay_report_schema(
@@ -690,6 +743,7 @@ def validate_replay_report_schema(
     expected_params_hash: str | None = None,
     expected_code_hash: str | None = None,
     expected_backtest_script_hash: str | None = None,
+    expected_metrics_hash: str | None = None,
     warnings: list[str] | None = None,
 ) -> list[str]:
     """翻转 decision_usable 前的回放报告统计功效与代码归因门禁。"""
@@ -712,10 +766,19 @@ def validate_replay_report_schema(
             errors.append("回放报告缺少合法 backtest_script_hash（无法追溯生成脚本版本）")
         elif reported_script_hash != expected_backtest_script_hash.strip().lower():
             warning = (
-                "BACKTEST_SCRIPT_DRIFT: 报告由旧版回测脚本生成（backtest_script_hash 与当前脚本不一致）；"
-                "算法核心与包装层归因一致，但如脚本指标口径发生变更须人工复核并重新回放"
+                "BACKTEST_SCRIPT_DRIFT: 报告由旧版回测脚本生成（仅格式/文案级漂移，"
+                "计算逻辑哈希一致）；如涉及统计口径人工确认无变更方可沿用，否则须重新回放"
             )
             (warnings if warnings is not None else _REVIEW_WARNINGS).append(warning)
+    if "backtest_metrics_hash" in required and expected_metrics_hash:
+        reported_metrics_hash = str(report.get("backtest_metrics_hash") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", reported_metrics_hash):
+            errors.append("回放报告缺少合法 backtest_metrics_hash（无法追溯回测计算逻辑）")
+        elif reported_metrics_hash != expected_metrics_hash.strip().lower():
+            errors.append(
+                "BACKTEST_METRICS_DRIFT: 回放脚本计算逻辑已变更（非格式/文案漂移），"
+                "旧报告的统计口径不可归因当前代码，必须重新回放"
+            )
     for field in schema.get("must_be_true") or []:
         if report.get(field) is not True:
             errors.append(f"回放报告 {field} 必须为 true")
@@ -815,6 +878,7 @@ def _deep_review_checks(
                         expected_params_hash=str(c.get("algorithm_params_hash") or ""),
                         expected_code_hash=_algorithm_code_hash(),
                         expected_backtest_script_hash=_backtest_script_hash(),
+                        expected_metrics_hash=_backtest_computation_ast_hash(),
                         warnings=warnings,
                     ):
                         errors.append(f"decision_usable=true 但回放报告统计功效不足（含代码归因）：{msg}")

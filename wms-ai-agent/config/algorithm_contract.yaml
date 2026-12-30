@@ -36,13 +36,13 @@ forecast:
     rule: "G-3/G-4 在 release_gate.json 均为 SIGNED，且 attestation 中每个 gate 的 evidence_sha256 与本地可读证据文件 SHA-256 一致、replay_report_sha256 与回放报告一致；任一缺失或漂移即拒绝 decision_usable=true"
     # 哈希只防篡改，不防「空洞报告通过」：翻转前必须机器校验回放报告的统计功效字段。
     replay_report_schema:
-      required_fields: ["wmape_pct", "mape_pct", "sample_size", "skus_covered", "holdout_labels", "min_samples_per_metric_met", "algorithm_params_hash", "algorithm_code_hash", "backtest_script_hash"]
+      required_fields: ["wmape_pct", "mape_pct", "sample_size", "skus_covered", "holdout_labels", "min_samples_per_metric_met", "algorithm_params_hash", "algorithm_code_hash", "backtest_script_hash", "backtest_metrics_hash"]
       min_samples_per_metric_ref: statistical_thresholds.min_samples_per_metric
       must_be_true: ["min_samples_per_metric_met"]
       non_empty_fields: ["skus_covered", "holdout_labels"]
       min_skus_covered: 3
       min_holdout_labels: 11
-      rule: "回放报告须含上述字段，sample_size >= min_samples_per_metric(30)，min_samples_per_metric_met=true，skus_covered/holdout_labels 非空且分别 >=3 SKU / >=11 留出标签（与本地样例 insufficient_power 声明对齐，防止用极小覆盖凑样本量）；algorithm_params_hash 与 algorithm_code_hash 必须分别等于当前 algorithm_params.yaml 与算法核心+包装层（app/algorithms/*.py、app/analytics/objective.py、app/tools/algorithm_tools.py）的规范化 SHA-256，防止旧算法或旧包装层生成的报告被当前版本引用；backtest_script_hash 必填且对应 scripts/algorithm_backtest.py，与当前脚本不一致时输出 BACKTEST_SCRIPT_DRIFT 披露『报告由旧版回测脚本生成』而不阻断（脚本指标口径变更须人工复核并重跑）；仅算法/参数哈希一致但报告统计功效不足或代码归因不一致时拒绝 decision_usable=true"
+      rule: "回放报告须含上述字段，sample_size >= min_samples_per_metric(30)，min_samples_per_metric_met=true，skus_covered/holdout_labels 非空且分别 >=3 SKU / >=11 留出标签（与本地样例 insufficient_power 声明对齐，防止用极小覆盖凑样本量）；algorithm_params_hash 与 algorithm_code_hash 必须分别等于当前 algorithm_params.yaml 与算法核心+包装层（app/algorithms/*.py、app/analytics/objective.py、app/tools/algorithm_tools.py）的规范化 SHA-256，防止旧算法或旧包装层生成的报告被当前版本引用；backtest_script_hash 必填且对应 scripts/algorithm_backtest.py 全文，不一致时输出 BACKTEST_SCRIPT_DRIFT 披露『仅格式/文案级漂移、报告由旧版脚本生成』而不阻断；backtest_metrics_hash 必填且对应 scripts/algorithm_backtest.py 计算逻辑 AST 归一化哈希（剔除 Markdown 文案/docstring），不一致即 BACKTEST_METRICS_DRIFT 硬阻断并要求重新回放；仅算法/参数/计算逻辑哈希一致但报告统计功效不足或代码归因不一致时拒绝 decision_usable=true"
   # 季节因子「有记录零日保留 0」的下游语义锁定，避免把季节性低谷误判为需求消失/库存充足。
   zero_seasonal_semantics:
     zero_day_meaning: "相位性无需求（季节性低谷），不是当前库存充足，也不是需求预测失效"

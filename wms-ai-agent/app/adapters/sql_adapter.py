@@ -167,6 +167,31 @@ def _allow_privileged_sql_account() -> bool:
     }
 
 
+def _offline_sample_db_mode() -> bool:
+    """离线样例库/测试标记：仅用于本地全权样例库回归，生产严禁设置。"""
+    return os.environ.get("WMS_OFFLINE_SAMPLE_DB", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+
+
+def enforce_single_account_sql_readonly() -> None:
+    """单账号启动硬门禁：唯一共享账号形态下禁止提权豁免，启动即失败而非仅写 WARNING。
+
+    现场所有人共用同一个数据库凭据，开启 WMS_SQL_ALLOW_PRIVILEGED_ACCOUNT 会让所有查询
+    运行在同一提权凭据上，应用层白名单成为唯一防线且无账号级隔离兜底。
+    仅离线样例库/测试通过显式 WMS_OFFLINE_SAMPLE_DB=1 声明后方可豁免。
+    """
+    if not _allow_privileged_sql_account() or _offline_sample_db_mode():
+        return
+    from ..release_gate import _auth_scope
+    mode = str(_auth_scope().get("auth_mode") or "single_service_account").lower()
+    raise RuntimeError(
+        f"单账号启动拒绝：auth_mode={mode} 下禁止 WMS_SQL_ALLOW_PRIVILEGED_ACCOUNT=1；"
+        "所有人共用唯一数据库凭据，提权豁免将导致应用层白名单成为唯一防线。"
+        "请为唯一账号配置全表 SELECT-only 并关闭该开关（离线样例库须显式 WMS_OFFLINE_SAMPLE_DB=1）"
+    )
+
+
 def _grant_lines(connection: Any, sql: str) -> list[str] | None:
     """执行授权查询并返回 GRANT 语句行；不可执行时返回 None（无法验证）。"""
     try:
@@ -238,10 +263,13 @@ def _assert_readonly_grants(connection: Any) -> None:
         raise AdapterError("只读账号校验失败（无授权记录），拒绝连接")
     privilege_lines, assigned_roles = _parse_grant_lines(lines)
     role_expansion_failed = False
+    attempted_roles: list[str] = []
     # MySQL 8 SHOW GRANTS 不自动展开角色继承权限：仅在账号无直接 SELECT 时尝试展开，
     # 展开失败保持保守 fail-closed，并明确区分「确实无 SELECT」与「角色权限无法展开验证」。
     if not any(_GRANT_PRIVILEGES_RE.match(ln).group(1).upper().startswith("SELECT") for ln in privilege_lines):
         role_names, roles_readable = _assigned_role_names(connection, assigned_roles) if assigned_roles else ([], True)
+        # 仅披露纯标识符角色名（避免把异常字符串带入错误响应）
+        attempted_roles = [str(name) for name in role_names if re.fullmatch(r"[A-Za-z0-9_]+", str(name))]
         if role_names:
             quoted = ", ".join(f"`{name.replace('`', '``')}`" for name in role_names)
             expanded = _grant_lines(connection, f"SHOW GRANTS FOR CURRENT_USER() USING {quoted}")
@@ -291,9 +319,10 @@ def _assert_readonly_grants(connection: Any) -> None:
         return
     if not select_priv_present:
         if role_expansion_failed:
+            roles_hint = f"；attempted_roles={attempted_roles}" if attempted_roles else ""
             raise AdapterError(
                 "只读账号校验失败（权限可能经角色继承获得但无法展开验证，保守拒绝连接；"
-                "请为账号显式授予全表 SELECT 或可展开的只读角色）"
+                f"请为账号显式授予全表 SELECT 或可展开的只读角色{roles_hint}）"
             )
         if assigned_roles:
             raise AdapterError(

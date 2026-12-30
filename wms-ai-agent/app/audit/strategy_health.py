@@ -21,6 +21,9 @@ _CONTRACT = _ROOT / "config" / "algorithm_contract.yaml"
 _LOG_ENV = "WMS_STRATEGY_HEALTH_LOG"
 _DEFAULT_LOG = _ROOT / "config" / "strategy_health.jsonl"
 _REVIEW_CONFIG = _ROOT / "config" / "savings_demotion_review.yaml"
+# 代码级调用约束（非账号权限）：仅历史回放工具可显式携带历史基线，
+# 防止调试脚本或其他入口误传开关绕过在线基线强制覆盖。
+HISTORICAL_BASELINE_ALLOWED_CALLERS: frozenset[str] = frozenset({"algorithm_backtest"})
 
 
 def health_log_path() -> Path:
@@ -86,11 +89,12 @@ def record_observation(
     *,
     allow_historical_baseline: bool = False,
     historical_baseline_reason: str = "",
+    caller: str = "",
 ) -> dict[str, Any]:
     """写入一条真实批次观测（调用方负责保证来源真实，不接受合成压测样本）。
 
     默认强制写入当前契约基线，禁止在线观测手填 None/旧哈希绕过基线归属；
-    仅历史回放工具可显式设置 allow_historical_baseline=True 并给出理由，
+    仅白名单回放工具可用 caller 显式设置 allow_historical_baseline=True 并给出理由，
     此时保留调用方历史基线哈希并写入 baseline_override 审计块。
     """
     if observation.get("basis") == "synthetic_stress_test":
@@ -99,6 +103,12 @@ def record_observation(
     current_hash = contract_baseline_hash()
     now = datetime.now(timezone.utc).isoformat()
     if allow_historical_baseline:
+        caller_name = str(caller or "").strip()
+        if caller_name not in HISTORICAL_BASELINE_ALLOWED_CALLERS:
+            raise ValueError(
+                f"调用方 {caller_name or '(空)'} 不在历史基线白名单 "
+                f"{sorted(HISTORICAL_BASELINE_ALLOWED_CALLERS)} 内，禁止绕过在线基线强制覆盖"
+            )
         reason = str(historical_baseline_reason or "").strip()
         if not reason:
             raise ValueError("历史基线回放必须提供非空 historical_baseline_reason（审计留痕）")
@@ -109,6 +119,7 @@ def record_observation(
         row["baseline_override"] = {
             "allowed": True,
             "mode": "historical_replay",
+            "caller": caller_name,
             "reason": reason,
             "current_baseline_hash_at_write": current_hash,
             "recorded_at": now,

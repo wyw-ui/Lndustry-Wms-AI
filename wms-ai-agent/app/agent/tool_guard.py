@@ -43,12 +43,20 @@ def guard_tool_execution(executed: list[dict[str, Any]]) -> dict[str, Any] | Non
             else ("TOOL_EXECUTION_TIMEOUT" if timed_out
                   else ("TOOL_EMPTY_REQUIRED" if empty_required else "TOOL_EXECUTION_FAILED"))
         )
-        _logger.warning("ToolExecutionGuard 硬失败: tool=%s code=%s summary=%s", tool, code, error_summary)
+        # 共享会话上下文指纹（与 approval_log.detail_json 同口径），供现场在共享审计流中定位超时来源
+        fp = result.get("session_fingerprint")
+        fp_hash = str(result.get("session_fingerprint_sha256") or "").strip() or None
+        if fp_hash is None and isinstance(fp, dict) and fp:
+            from ..audit.api import fingerprint_hash
+            fp_hash = fingerprint_hash(fp)
+        fp_hint = f"（共享会话指纹 sha256={fp_hash}）" if fp_hash else ""
+        _logger.warning("ToolExecutionGuard 硬失败: tool=%s code=%s summary=%s%s", tool, code, error_summary, fp_hint)
         return {
             "answer": (
                 f"工具 {tool} 执行{'超时' if timed_out else '失败'}（{code}）：{error_summary}。"
                 "本次未取得完整真实仓储数据，不得依据部分结果或推测做业务决策，请稍后重试或联系管理员。"
-                + ("超时时刻之后可能发生的副作用须人工核对，不得假定系统状态未变更。"
+                + ("超时时刻之后可能发生的副作用须人工核对，不得假定系统状态未变更，"
+                   f"请按共享会话指纹定位本次请求{fp_hint}。"
                    if side_effect_uncertain else "")
             ),
             "hard_failure": True,
@@ -59,6 +67,8 @@ def guard_tool_execution(executed: list[dict[str, Any]]) -> dict[str, Any] | Non
                 "empty_required": empty_required,
                 "timed_out": timed_out,
                 "side_effect_uncertain": side_effect_uncertain,
+                "session_fingerprint": fp,
+                "session_fingerprint_sha256": fp_hash,
                 "bypass_llm_explanation": True,
             },
         }

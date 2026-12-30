@@ -99,6 +99,7 @@ def test_decision_usable_attestation_requires_real_g3_g4_hashes(tmp_path: Path):
             "algorithm_params_hash": c["algorithm_params_hash"],
             "algorithm_code_hash": contract_gate._algorithm_code_hash(),
             "backtest_script_hash": contract_gate._backtest_script_hash(),
+            "backtest_metrics_hash": contract_gate._backtest_computation_ast_hash(),
         }
         evidence.write_text(json.dumps(valid_report, ensure_ascii=False), encoding="utf-8")
         valid_sha = hashlib.sha256(evidence.read_bytes()).hexdigest()

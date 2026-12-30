@@ -67,6 +67,7 @@ def test_replay_report_schema_blocks_hollow_evidence():
         "algorithm_params_hash": "3a228f313ad5bd2c2681ad85684ef2d40576572fa2770073dea596a58e1c5815",
         "algorithm_code_hash": contract_gate._algorithm_code_hash(),
         "backtest_script_hash": contract_gate._backtest_script_hash(),
+        "backtest_metrics_hash": contract_gate._backtest_computation_ast_hash(),
     }
     assert contract_gate.validate_replay_report_schema(good, schema, min_samples) == []
     assert contract_gate.validate_replay_report_schema(

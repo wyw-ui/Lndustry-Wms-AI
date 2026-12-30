@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,13 @@ def session_fingerprint(request: Request, suggestion_id: int) -> dict[str, Any]:
         "confirmed_at": datetime.now(timezone.utc).isoformat(),
         "suggestion_id": suggestion_id,
     }
+
+
+# 共享会话上下文指纹（与 approval_log.detail_json.session_fingerprint 同口径），
+# 由 HTTP 中间件注入，供工具超时等共享审计流场景做归因披露。
+session_context_var: ContextVar[dict[str, Any] | None] = ContextVar(
+    "wms_session_context", default=None
+)
 
 
 def fingerprint_hash(fingerprint: dict[str, Any]) -> str:

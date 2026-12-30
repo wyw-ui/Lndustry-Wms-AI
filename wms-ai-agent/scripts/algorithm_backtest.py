@@ -1132,6 +1132,7 @@ def main() -> int:
         "algorithm_params_hash": str(algorithm_contract.get("algorithm_params_hash") or ""),
         "algorithm_code_hash": contract_gate._algorithm_code_hash(),
         "backtest_script_hash": contract_gate._backtest_script_hash(),
+        "backtest_metrics_hash": contract_gate._backtest_computation_ast_hash(),
     })
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)

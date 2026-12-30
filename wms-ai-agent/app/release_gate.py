@@ -23,6 +23,9 @@ _CACHE: dict[str, Any] = {}
 G5_EVIDENCE_MARKERS = ("sampling_log.json", "g5_sampling_verify.json")
 # 证据哈希任一阻断态都必须进入 blocking_reasons，并在 release_gate_status 终态硬断言中复核，
 # 不依赖 _g5_local_report / _evidence_hash_status 的调用顺序。
+# 证据相对路径哈希键的显式基准：release_gate.json 所在目录（config_dir），绝不使用进程 cwd，
+# 保证从不同工作目录启动服务时同一份证据的相对路径键与哈希判定完全一致。
+EVIDENCE_RELATIVE_BASE = "config_dir"
 EVIDENCE_HASH_BLOCKING_STATUSES: frozenset[str] = frozenset({
     "EVIDENCE_TAMPERED", "EVIDENCE_HASH_SCOPE_INCOMPLETE", "EVIDENCE_SHA256_MALFORMED",
     "EVIDENCE_UNREADABLE", "CONTROLLED_ARCHIVE_UNREADABLE", "EVIDENCE_HASH_KEY_AMBIGUOUS",
@@ -212,7 +215,15 @@ def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dic
     declared, has_controlled, excluded = _declared_evidence_paths(gate, config_path)
     paths = [path for path in declared if path.is_file()]
     unreadable = [_display_path(path, config_path) for path in declared if not path.is_file()]
-    excluded_info = {"excluded_files": excluded} if excluded else {}
+    # 排除清单本身是审计信号（可能有人试图用 .bak 绕过哈希校验），须显式披露而非静默丢弃
+    excluded_info = (
+        {"excluded_files": excluded, "excluded_temp_files": excluded,
+         "relative_path_base": EVIDENCE_RELATIVE_BASE,
+         "relative_path_base_dir": str(config_path.parent) if config_path is not None else None}
+        if excluded else
+        {"relative_path_base": EVIDENCE_RELATIVE_BASE,
+         "relative_path_base_dir": str(config_path.parent) if config_path is not None else None}
+    )
     # 硬断言「本地证据不可读 → BLOCKED」：无论是否绑定哈希，声明的本地证据缺失都不得静默跳过
     if unreadable:
         return {
@@ -467,12 +478,16 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
     )
     machine_blockers = _machine_blockers(data)
     auth = _auth_scope()
-    release_allowed = bool(gates) and not blocking_reasons and not machine_blockers
-    # 终态硬断言：阻断态证据哈希绝不允许算出 release_allowed=true。
-    if release_allowed and any(
+    # 独立终态遍历：不依赖 blocking_reasons 列表的构建顺序，任何门禁证据哈希落入阻断集合
+    # 即强制 release_allowed=False；若最终仍算出 True 则视为不变量破坏并抛异常。
+    hash_forced_block = any(
         st.get("evidence_hash_status") in EVIDENCE_HASH_BLOCKING_STATUSES
         for st in evidence_hash_checks.values()
-    ):
+    )
+    release_allowed = (
+        bool(gates) and not hash_forced_block and not blocking_reasons and not machine_blockers
+    )
+    if hash_forced_block and release_allowed:
         raise RuntimeError("门禁不变量破坏：证据哈希处于阻断态却计算出 release_allowed=true")
     return {
         "version": data.get("version"),
@@ -487,6 +502,7 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         "blocking_reasons": blocking_reasons,
         "gate_blocking_reasons": gate_blocking_reasons,
         "evidence_hash_checks": evidence_hash_checks,
+        "evidence_hash_relative_base": EVIDENCE_RELATIVE_BASE,
         "evidence_hash_unverified_gates": [
             gid for gid, st in evidence_hash_checks.items() if not st.get("evidence_hash_verified")
         ],
