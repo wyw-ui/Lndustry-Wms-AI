@@ -5,7 +5,10 @@
   逐个工具追加类别；一次请求调用 N 个工具就追加 N 个样本，而非只按请求主导类别记 1 个样本。
   因此零假设是「工具调用类别分布与冻结基线一致」，对「每请求工具调用量结构性上升」敏感。
 - 类别真源：config/intent_examples.yaml 的 27 个已注册工具；未登记工具归入 unclassified，
-  显式披露且不纳入卡方检验，绝不猜测类别或伪造统计结论。
+  只计数与披露、不纳入卡方检验，绝不猜测类别或伪造统计结论。
+- 监控层自指盲区：卡方检验只能发现「已知四类」比例变化，对「第五类工具出现」不敏感；
+  因此每次检验均显式披露 coverage_status / blind_spots / unclassified_tools_in_request，
+  长期计数另披露 unclassified_by_tool 与 classified_call_coverage，不把盲区伪装成 NO_SHIFT。
 - 冷启动 vs 稳定期：长期计数 < BASELINE_MIN_SAMPLES 时只报冷启动，不做显著性判定；
   首次达阈值时冻结参考基线（避免自适应基线把漂移学成新常态），长期计数继续独立披露，
   需显式调用 rebaseline() 才会重新学习参考分布。
@@ -64,8 +67,10 @@ _GRANULARITY = "tool_call"
 _DISCLOSURE = (
     "分布偏移检验仅作只读披露：按工具调用级粒度（tool_call）以滚动窗口类别比例对比"
     "冻结基线做 Pearson 卡方检验；冷启动期或期望频数不足时显式不可用，不伪装成通过，"
-    "不阻断执行、不是身份授权。"
+    "不阻断执行、不是身份授权。监控盲区：未登记类别真源的工具被排除出卡方零假设，"
+    "NO_SHIFT 仅代表「已知四类无显著偏移」，不代表新工具引入已被检出。"
 )
+_BLIND_SPOT_UNCLASSIFIED = "UNCLASSIFIED_TOOLS_EXCLUDED_FROM_CHI2"
 
 
 def tool_category(name: str) -> str:
@@ -95,6 +100,8 @@ class _DistributionMonitor:
         self.lifetime: Counter[str] = Counter()   # 长期计数（只披露，不自动重训）
         self.window: deque[str] = deque(maxlen=window_size)
         self.unclassified_count = 0
+        self.unclassified_names: Counter[str] = Counter()
+        self.unclassified_requests = 0
         self.shift_count = 0
         self.requests_observed = 0
         self.started_at = time.monotonic()
@@ -105,6 +112,8 @@ class _DistributionMonitor:
             self.lifetime.clear()
             self.window.clear()
             self.unclassified_count = 0
+            self.unclassified_names.clear()
+            self.unclassified_requests = 0
             self.shift_count = 0
             self.requests_observed = 0
             self.started_at = time.monotonic()
@@ -126,22 +135,42 @@ class _DistributionMonitor:
         """
         del now  # 分布比较基于序列窗口而非时钟，保留参数以统一调用签名
         classified: list[str] = []
-        unclassified = 0
+        unclassified_names: list[str] = []
         for name in names:
-            category = tool_category(name)
+            clean = str(name).strip()
+            category = tool_category(clean)
             if category == "unclassified":
-                unclassified += 1
+                unclassified_names.append(clean)
             else:
                 classified.append(category)
+        unclassified = len(unclassified_names)
         with self.lock:
             self.requests_observed += 1
             self.unclassified_count += unclassified
+            if unclassified:
+                self.unclassified_requests += 1
+                for name in unclassified_names:
+                    self.unclassified_names[name] += 1
             result = self._compare_locked()
             result["calls_in_current_request"] = len(classified)
+            result["unclassified_tools_in_request"] = sorted(set(unclassified_names))
+            result["unclassified_calls_in_request"] = unclassified
+            result["coverage_status"] = (
+                "PARTIAL_COVERAGE_UNCLASSIFIED_EXCLUDED" if unclassified else "FULL_COVERAGE"
+            )
+            result["blind_spots"] = [_BLIND_SPOT_UNCLASSIFIED] if unclassified else []
             for category in classified:
                 self.lifetime[category] += 1
                 self.window.append(category)
+            covered = sum(self.lifetime.values())
+            total_calls = covered + self.unclassified_count
+            result["classified_call_coverage"] = (
+                round(covered / total_calls, 4) if total_calls else 1.0
+            )
             result["window_sample_size_after_request"] = len(self.window)
+            if unclassified:
+                from ..observability import METRICS
+                METRICS.inc("behavior_unclassified_tool_calls", unclassified)
             if result["status"] == "DISTRIBUTION_SHIFT":
                 self.shift_count += 1
                 from ..observability import METRICS
@@ -169,6 +198,9 @@ class _DistributionMonitor:
             "chi2_critical": self.chi2_critical,
             "degrees_of_freedom": len(TOOL_CATEGORIES) - 1,
             "unclassified_count": self.unclassified_count,
+            "unclassified_by_tool": dict(self.unclassified_names),
+            "unclassified_requests": self.unclassified_requests,
+            "blind_spots": [_BLIND_SPOT_UNCLASSIFIED] if self.unclassified_count else [],
             "disclosure": _DISCLOSURE,
         }
         if phase == "cold_start":
@@ -239,6 +271,14 @@ class _DistributionMonitor:
                 "lifetime_sample_size": lifetime_total,
                 "window_sample_size": len(self.window),
                 "unclassified_count": self.unclassified_count,
+                "unclassified_by_tool": dict(self.unclassified_names),
+                "unclassified_requests": self.unclassified_requests,
+                "classified_call_coverage": (
+                    round(lifetime_total / (lifetime_total + self.unclassified_count), 4)
+                    if (lifetime_total + self.unclassified_count)
+                    else 1.0
+                ),
+                "blind_spots": [_BLIND_SPOT_UNCLASSIFIED] if self.unclassified_count else [],
                 "shift_count": self.shift_count,
                 "process_age_seconds": round(max(0.0, time.monotonic() - self.started_at), 3),
             }

@@ -21,6 +21,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
+from .behavior_drift import tool_category
 from .sop_graph import load_sop_graphs
 
 logger = logging.getLogger(__name__)
@@ -49,16 +50,32 @@ class _ShadowStats:
         self.by_sop: Counter[str] = Counter()
         self.by_deviation: Counter[str] = Counter()
         self.by_trigger_source: Counter[str] = Counter()
+        self.near_miss_by_sop: Counter[str] = Counter()
+        self.near_miss_by_intent_tool: Counter[str] = Counter()
+        self.near_miss_by_tool_category: Counter[str] = Counter()
         self.started_at = datetime.now(timezone.utc).isoformat()
 
     def record_coverage(
-        self, *, source: str, near_miss: int, trigger_only: int
+        self,
+        *,
+        source: str,
+        near_miss: int,
+        trigger_only: int,
+        near_miss_details: Iterable[Mapping[str, Any]] = (),
     ) -> None:
         with self.lock:
             self.coverage_observations += 1
             self.by_trigger_source[source] += 1
             self.near_miss += near_miss
             self.trigger_only += trigger_only
+            for item in near_miss_details:
+                sop_id = str(item.get("sop_id") or "")
+                intent_tool = str(item.get("intent_tool") or "")
+                if sop_id:
+                    self.near_miss_by_sop[sop_id] += 1
+                if intent_tool:
+                    self.near_miss_by_intent_tool[intent_tool] += 1
+                self.near_miss_by_tool_category[tool_category(intent_tool)] += 1
 
     def record(self, sop_id: str, *, would_block: bool, required_skipped: bool) -> None:
         with self.lock:
@@ -92,6 +109,9 @@ class _ShadowStats:
                 "near_miss": self.near_miss,
                 "trigger_only": self.trigger_only,
                 "by_trigger_source": dict(self.by_trigger_source),
+                "near_miss_by_sop": dict(self.near_miss_by_sop),
+                "near_miss_by_intent_tool": dict(self.near_miss_by_intent_tool),
+                "near_miss_by_tool_category": dict(self.near_miss_by_tool_category),
             }
 
 
@@ -179,7 +199,10 @@ def probe_match_coverage(
         source = "none"
     if record and configured != "off":
         SHADOW_STATS.record_coverage(
-            source=source, near_miss=len(near_misses), trigger_only=len(trigger_only)
+            source=source,
+            near_miss=len(near_misses),
+            trigger_only=len(trigger_only),
+            near_miss_details=near_misses,
         )
         from ..observability import METRICS
         if near_misses:
@@ -449,6 +472,24 @@ def shadow_report(**readiness_kwargs: Any) -> dict[str, Any]:
         bias_level = "MODERATE"
     else:
         bias_level = "LOW"
+    by_sop = stats["near_miss_by_sop"]
+    by_tool = stats["near_miss_by_intent_tool"]
+    by_category = stats["near_miss_by_tool_category"]
+    category_total = sum(by_category.values())
+    query_like_share = (
+        round(by_category.get("query", 0) / category_total, 4) if category_total else None
+    )
+    quality_breakdown = {
+        "by_sop": by_sop,
+        "by_intent_tool": by_tool,
+        "by_tool_category": by_category,
+        "query_like_share": query_like_share,
+        "quality_note": (
+            "potential_hit_increment_upper_bound 是「若放宽触发词」的潜在命中数量上限，"
+            "不是质量上限：query_like_share 所示的查询类 near_miss 可能只是提及工具名的查询请求，"
+            "而非应强制走图的执行意图；放宽触发词前须人工复核质量构成，不得据数量上限自动放宽。"
+        ),
+    }
     return {
         "window": "process_lifetime",
         "external_aggregation_required": True,
@@ -467,10 +508,11 @@ def shadow_report(**readiness_kwargs: Any) -> dict[str, Any]:
                 "near_miss_share_of_intent_matches": share,
                 "potential_hit_increment_upper_bound": near_miss,
                 "sample_sufficiency_threshold": 50,
+                "near_miss_quality_breakdown": quality_breakdown,
                 "note": (
                     "覆盖偏差量化仅用于升级决策的样本偏差披露：potential_hit_increment_upper_bound "
-                    "是「若放宽触发词」的潜在命中增量上限，不是可自动放宽的规则；"
-                    "matched=0 时比率返回 None，不伪称 0 偏差。"
+                    "是「若放宽触发词」的潜在命中数量上限，不是质量上限也不是可自动放宽的规则；"
+                    "质量构成见 near_miss_quality_breakdown；matched=0 时比率返回 None，不伪称 0 偏差。"
                 ),
             },
             "note": (

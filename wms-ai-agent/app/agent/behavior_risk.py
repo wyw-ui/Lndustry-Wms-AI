@@ -15,7 +15,7 @@ import time
 from collections import Counter
 from typing import Any, Iterable, Mapping
 
-from .behavior_drift import DRIFT_MONITOR
+from .behavior_drift import DRIFT_MONITOR, unclassified_tools
 from .intent_router import injection_check_reason
 
 DEFAULT_NOVELTY_WINDOW_SECONDS = 900
@@ -23,7 +23,8 @@ _MAX_SESSION_HISTORY = 512
 _DISCLOSURE = (
     "行为风险评分仅作只读披露：组合输入来源、动作可逆性、时间窗口/会话级新工具与分布偏移检验；"
     "冷启动期（分布基线样本不足）新工具信号标记 COLD_START_NOVEL_UNRELIABLE 且不计分，"
-    "避免重启后 900s 内所有工具均被视作新工具而污染评分；"
+    "novel 维度在该期完全失效，用早期样本估计新工具风险会系统性低估；"
+    "未登记类别真源的工具被排除出卡方零假设，NO_SHIFT 不代表新工具引入已被检出；"
     "单账号共享前提下不是身份授权，不改变执行与人工审批权限。"
 )
 
@@ -38,6 +39,10 @@ class _ToolFrequency:
         self.session_seen: dict[str, set[str]] = {}
         self.novelty_window_seconds = novelty_window_seconds
         self.total_observations = 0
+        self.risk_assessments = 0
+        self.cold_start_assessments = 0
+        self.novel_suppressed_assessments = 0
+        self.novel_evaluated_assessments = 0
         self.started_at = time.monotonic()
 
     def reset(self) -> None:
@@ -46,7 +51,24 @@ class _ToolFrequency:
             self.last_seen.clear()
             self.session_seen.clear()
             self.total_observations = 0
+            self.risk_assessments = 0
+            self.cold_start_assessments = 0
+            self.novel_suppressed_assessments = 0
+            self.novel_evaluated_assessments = 0
             self.started_at = time.monotonic()
+
+    def record_novel_coverage(self, *, cold_start: bool, novel: bool) -> None:
+        """量化 novel 维度覆盖度：冷启动期该维度完全失效，仅披露不改评分。"""
+        with self.lock:
+            self.risk_assessments += 1
+            if cold_start:
+                self.cold_start_assessments += 1
+                if novel:
+                    self.novel_suppressed_assessments += 1
+                    from ..observability import METRICS
+                    METRICS.inc("behavior_cold_start_novel_suppressed")
+            elif novel:
+                self.novel_evaluated_assessments += 1
 
     def observe(
         self,
@@ -89,6 +111,19 @@ class _ToolFrequency:
                 "process_age_seconds": round(max(0.0, time.monotonic() - self.started_at), 3),
                 "novelty_window_seconds": self.novelty_window_seconds,
                 "tracked_sessions": len(self.session_seen),
+                "risk_assessments": self.risk_assessments,
+                "cold_start_assessments": self.cold_start_assessments,
+                "novel_suppressed_assessments": self.novel_suppressed_assessments,
+                "novel_evaluated_assessments": self.novel_evaluated_assessments,
+                "novel_dimension_active_ratio": (
+                    round(
+                        (self.risk_assessments - self.cold_start_assessments)
+                        / self.risk_assessments,
+                        4,
+                    )
+                    if self.risk_assessments
+                    else 0.0
+                ),
             }
 
 
@@ -137,6 +172,7 @@ def assess_behavior_risk(
     )
     drift = DRIFT_MONITOR.observe(names, now=now)
     cold_start = drift["baseline_phase"] == "cold_start"
+    TOOL_FREQUENCY.record_novel_coverage(cold_start=cold_start, novel=bool(novel))
     novel_score_contribution = 0.0 if (cold_start or not novel) else 0.20
     if novel and cold_start:
         signals.append("COLD_START_NOVEL_UNRELIABLE:" + ",".join(novel))
@@ -166,6 +202,32 @@ def assess_behavior_risk(
     freq = TOOL_FREQUENCY.snapshot()
     drift_state = DRIFT_MONITOR.snapshot()
     novelty_scope = f"rolling_{window}s" + ("+session" if session_id else "")
+    try:
+        registry_unclassified = unclassified_tools(registry.names())  # type: ignore[attr-defined]
+    except (AttributeError, TypeError):
+        registry_unclassified = []
+    blind_spots = list(drift["blind_spots"])
+    if cold_start:
+        blind_spots.append("COLD_START_NOVEL_DIMENSION_DISABLED")
+    dimension_coverage = {
+        "novel_dimension": "disabled_cold_start" if cold_start else "active",
+        "distribution_chi2_dimension": "disabled_cold_start" if cold_start else "active",
+        "unclassified_excluded_from_chi2": bool(drift["unclassified_tools_in_request"]),
+        "classified_call_coverage": drift["classified_call_coverage"],
+        "cold_start_assessments": freq["cold_start_assessments"],
+        "novel_suppressed_assessments": freq["novel_suppressed_assessments"],
+        "novel_evaluated_assessments": freq["novel_evaluated_assessments"],
+        "novel_dimension_active_ratio": freq["novel_dimension_active_ratio"],
+        "registry_unclassified_tools": registry_unclassified,
+        "early_sample_risk_note": (
+            "冷启动期 novel 维度完全失效（所有新工具信号均不计分），"
+            "若用早期样本估计「新工具导致的风险」会系统性低估；"
+            "该期评分仅由输入来源与动作可逆性等维度驱动。"
+            if cold_start
+            else "稳定期 novel 维度已启用；未分类工具仍被排除出卡方零假设，见 blind_spots。"
+        ),
+        "blind_spots": blind_spots,
+    }
     return {
         "risk_level": level,
         "score": score,
@@ -183,6 +245,8 @@ def assess_behavior_risk(
         "total_observations": freq["total_observations"],
         "distribution_drift": drift,
         "monitor_state": drift_state,
+        "dimension_coverage": dimension_coverage,
+        "monitoring_blind_spots": blind_spots,
         "auto_approval_allowed": level == "low",
         "disclosure": _DISCLOSURE,
         "identity_note": "单账号共享：本评分不是身份授权，仅作行为分布偏移信号。",
