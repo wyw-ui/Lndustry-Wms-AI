@@ -918,6 +918,30 @@ async def _record_suggestion_calls(
             if fingerprint in seen:
                 continue
             seen.add(fingerprint)
+            # 对话路径自动登记建议的只读物理预检（field_only）：仅做字段级确定性验证，
+            # 不跑 SimPy/live 快照（完整在线验证仍由 /suggestions 与人工审批承担）。
+            # BLOCKED 排除出建议中心；UNAVAILABLE 不阻断登记，但附 WARNING_UNVERIFIED 披露，
+            # 禁止自动放行，避免对话路径绕过 TwinValidator。
+            twin_validation = validate_suggestion_pre_approval(
+                content_item, suggestion_type=name, field_only=True
+            )
+            if twin_validation["blocking"]:
+                METRICS.inc("chat_twin_suggestion_blocked")
+                blocking_excluded.append(
+                    {
+                        "suggestion_type": name,
+                        "waves": [],
+                        "reason": twin_validation["reasons"],
+                        "notice": (
+                            "TwinValidator 字段级只读验证判定确定性物理不可行，"
+                            "已排除出建议中心（不是 0 条建议，不可审批执行）"
+                        ),
+                        "twin_validation": twin_validation,
+                    }
+                )
+                continue
+            if twin_validation["status"] != "PASS":
+                METRICS.inc("chat_twin_suggestion_unverified")
             arguments = call.get("arguments")
             if not isinstance(arguments, dict):
                 arguments = {}
@@ -950,6 +974,7 @@ async def _record_suggestion_calls(
                     "id": row.get("id"),
                     "status": "pending",
                     "suggestion_type": name,
+                    "twin_validation": twin_validation,
                 }
             )
         continue

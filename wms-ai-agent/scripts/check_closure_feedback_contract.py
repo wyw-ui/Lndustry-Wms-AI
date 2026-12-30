@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 
 from app.analytics.closure_feedback import (  # noqa: E402
     _normalize_record_id, compatibility_policy, contract_fingerprint,
-    coverage_stats, duplicate_detection_rules, feedback_key, load_closure_schema,
+    duplicate_detection_rules, feedback_key, load_closure_schema,
     normalize_records, readiness_policy, readiness_report, read_normalized_jsonl,
     validate_record,
 )

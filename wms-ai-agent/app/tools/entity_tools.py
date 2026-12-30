@@ -18,7 +18,6 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None
 
-from ..adapters.sql_adapter import _ident
 from ..domain.models import ToolResult
 from .registry import ToolDefinition, ToolRegistry
 

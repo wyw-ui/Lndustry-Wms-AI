@@ -28,7 +28,16 @@ def _key(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, sco
                 for m in messages
                 if m.get("role") in {"system", "user"}
             ],
-            "tools": [t.get("function", {}).get("name") for t in (tools or [])],
+            # 缓存键必须包含工具描述与参数 schema：只按工具名缓存会让 schema 变更后的
+            # 旧 tool_calls 在 TTL 内继续命中，导致新必填参数缺失或误调用。
+            "tools": [
+                {
+                    "name": (t.get("function") or {}).get("name"),
+                    "description": (t.get("function") or {}).get("description"),
+                    "parameters": (t.get("function") or {}).get("parameters"),
+                }
+                for t in (tools or []) if isinstance(t, dict)
+            ],
             "scope": scope,
         },
         ensure_ascii=False,

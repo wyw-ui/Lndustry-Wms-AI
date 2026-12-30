@@ -14,7 +14,6 @@ import os
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
 

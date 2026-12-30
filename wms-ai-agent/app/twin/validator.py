@@ -106,7 +106,10 @@ def _snapshot_freshness(
             raise ValueError("unsupported timestamp type")
     except (ValueError, OverflowError, OSError):
         return unknown, "TWIN_SNAPSHOT_AGE_UNVERIFIED: 快照采集时间戳不可解析"
-    age = max(0.0, time.time() - epoch)
+    clock = time.time()
+    if epoch > clock + 5.0:
+        return unknown, "TWIN_SNAPSHOT_FUTURE_TIMESTAMP: 快照采集时间在未来，无法证明新鲜度"
+    age = max(0.0, clock - epoch)
     evidence = {
         "snapshot_freshness": "fresh" if age <= max_age_seconds else "stale",
         "snapshot_age_seconds": round(age, 3),
@@ -267,31 +270,43 @@ def _validate_location(content: Mapping[str, Any], reasons: list[str]) -> dict[s
 
 
 def _validate_replenishment(content: Mapping[str, Any], reasons: list[str]) -> dict[str, Any]:
-    """补货建议：提前期库存轨迹，按此补货若在提前期内缺货则确定性阻断。"""
-    on_hand = content.get("on_hand")
-    qty = content.get("suggested_qty", content.get("replenish_qty"))
-    demand = content.get("projected_demand_during_lead_time")
-    values = [on_hand, qty, demand]
-    if any(not isinstance(v, (int, float)) or isinstance(v, bool) for v in values):
+    """补货建议：提前期库存轨迹，按此补货若在提前期内缺货则确定性阻断。
+
+    字段口径与真实建议中心一致：既支持顶层字段，也支持 data 列表逐行字段。
+    """
+    rows = content.get("data")
+    items = [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+    candidates: list[Mapping[str, Any]] = items if items else [content]
+    checked = 0
+    for item in candidates:
+        on_hand = item.get("on_hand")
+        qty = item.get("suggested_qty", item.get("replenish_qty"))
+        demand = item.get("projected_demand_during_lead_time")
+        values = [on_hand, qty, demand]
+        if any(not isinstance(v, (int, float)) or isinstance(v, bool) for v in values):
+            continue
+        checked += 1
+        supply = float(on_hand) + float(qty)
+        need = float(demand)
+        evidence = {
+            "on_hand": on_hand,
+            "suggested_qty": qty,
+            "projected_demand_during_lead_time": demand,
+            "snapshot_basis": "suggestion_fields_only",
+            "checked_items": checked,
+        }
+        if supply + 1e-6 < need:
+            reasons.append(
+                f"TWIN_REPLENISHMENT_LEADTIME_SHORTAGE: 提前期可用 {supply} < 预计需求 {need}"
+            )
+            return _outcome("BLOCKED", "physical_rules", reasons, evidence)
+    if not checked:
         reasons.append(
             "TWIN_REPLENISHMENT_UNAVAILABLE: 缺少 on_hand / suggested_qty / "
             "projected_demand_during_lead_time 真实数值"
         )
         return _outcome("UNAVAILABLE", "none", reasons, {"snapshot_basis": "suggestion_fields_only"})
-    supply = float(on_hand) + float(qty)
-    need = float(demand)
-    evidence = {
-        "on_hand": on_hand,
-        "suggested_qty": qty,
-        "projected_demand_during_lead_time": demand,
-        "snapshot_basis": "suggestion_fields_only",
-    }
-    if supply + 1e-6 < need:
-        reasons.append(
-            f"TWIN_REPLENISHMENT_LEADTIME_SHORTAGE: 提前期可用 {supply} < 预计需求 {need}"
-        )
-        return _outcome("BLOCKED", "physical_rules", reasons, evidence)
-    return _outcome("PASS", "physical_rules", reasons, evidence)
+    return _outcome("PASS", "physical_rules", reasons, {"checked_items": checked, "snapshot_basis": "suggestion_fields_only"})
 
 
 def validate_suggestion_pre_approval(
@@ -303,6 +318,7 @@ def validate_suggestion_pre_approval(
     snapshot: Mapping[str, Any] | None = None,
     sim_runner: Callable[..., dict[str, Any]] | None = None,
     max_snapshot_age_seconds: float | None = None,
+    field_only: bool = False,
 ) -> dict[str, Any]:
     """建议进入审批/建议中心前的只读物理验证；任何阻断原因均为确定性证据。"""
     body = content if isinstance(content, Mapping) else {}
@@ -315,6 +331,12 @@ def validate_suggestion_pre_approval(
         )
 
     if "wave" in stype or _declared_completion_minutes(body):
+        if field_only:
+            reasons.append(
+                "TWIN_CHAT_FIELD_ONLY_SCOPE: 对话路径自动登记仅执行字段级物理验证，"
+                "不做 SimPy/live 快照验证；完整在线物理验证须经 /suggestions 或人工审批复核"
+            )
+            return _outcome("UNAVAILABLE", "none", reasons, {"snapshot_basis": "field_only_scope"})
         return _validate_wave(
             body, adapter=adapter, snapshot=snapshot, warehouse_code=warehouse_code,
             sim_runner=sim_runner or _default_sim_runner,
@@ -326,7 +348,18 @@ def validate_suggestion_pre_approval(
         )
     if "location" in stype or "reslot" in stype or "from_layer_no" in body or "to_layer_no" in body:
         return _validate_location(body, reasons)
-    if "replenish" in stype or ("on_hand" in body and "projected_demand_during_lead_time" in body):
+    replenishment_fields = (
+        "on_hand" in body and "projected_demand_during_lead_time" in body
+    ) or (
+        isinstance(body.get("data"), list)
+        and any(
+            isinstance(row, Mapping)
+            and "on_hand" in row
+            and "projected_demand_during_lead_time" in row
+            for row in body["data"]
+        )
+    )
+    if "replenish" in stype or replenishment_fields:
         return _validate_replenishment(body, reasons)
 
     reasons.append("TWIN_MODEL_UNAVAILABLE: 该建议类型无对应的在线物理模型，未验证通过")

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
 import re
 import time as _time
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 try:
@@ -635,15 +635,18 @@ class Orchestrator:
         if cached_calls is not None:
             from ..observability import METRICS
             METRICS.inc("cache_hits")
-            response = {"message": {"tool_calls": cached_calls}, "cached": True}
+            # 缓存命中时必须深拷贝：后续 _normalize_arguments / 补 tool_call_id 会原地修改
+            # tool_calls，直接复用缓存引用会污染后续同问题请求。
+            tool_calls = [copy.deepcopy(c) for c in cached_calls if isinstance(c, dict)]
+            response = {"message": {"role": "assistant", "tool_calls": tool_calls}, "cached": True}
             assistant_message = response["message"]
-            tool_calls = cached_calls
         else:
             response = await self._chat_timed(
                 cache_messages, tools=tools, options={"temperature": 0}
             )
-            assistant_message = response.get("message") or {}
-            tool_calls = assistant_message.get("tool_calls") or []
+            assistant_message = dict(response.get("message") or {})
+            assistant_message.setdefault("role", "assistant")
+            tool_calls = list(assistant_message.get("tool_calls") or [])
 
 
         if not tool_calls:
@@ -656,8 +659,9 @@ class Orchestrator:
                 tools=tools,
                 options={"temperature": 0},
             )
-            assistant_message = response.get("message") or {}
-            tool_calls = assistant_message.get("tool_calls") or []
+            assistant_message = dict(response.get("message") or {})
+            assistant_message.setdefault("role", "assistant")
+            tool_calls = list(assistant_message.get("tool_calls") or [])
             user_message = retry_message
 
 
@@ -677,6 +681,10 @@ class Orchestrator:
             llm_cache.put(cache_messages, tools, scope, tool_calls)
         if len(tool_calls) > MAX_TOOL_CALLS_PER_REQUEST:
             tool_calls = tool_calls[:MAX_TOOL_CALLS_PER_REQUEST]
+            # OpenAI 兼容接口要求 assistant.tool_calls 与后续 role=tool 消息一一对应；
+            # 只截断待执行列表而不截 assistant 消息会导致 400 或结果归属错乱。
+            if isinstance(assistant_message, dict):
+                assistant_message["tool_calls"] = list(tool_calls)
 
         # 仅在显式 WMS_SOP_ENFORCEMENT=enforce 且只读 SOP 时传入守卫；默认 shadow 为 None。
         if tool_call_guard is not None:

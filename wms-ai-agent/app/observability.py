@@ -9,7 +9,6 @@ P3-8：所有暴露指标在 METRIC_CATALOG 中公开定义（名称/分组/类�
 from __future__ import annotations
 
 import threading
-import time
 from collections import deque
 from typing import Any
 
@@ -78,6 +77,8 @@ METRIC_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     ("quality", "behavior_distribution_shift", "counter", "行为分布偏移监控：滑动窗口类别分布相对基线卡方检验显著偏离次数"),
     ("quality", "behavior_unclassified_tool_calls", "counter", "行为监控盲区计数：未登记类别真源、被排除出卡方检验的工具调用次数"),
     ("quality", "behavior_cold_start_novel_suppressed", "counter", "行为监控盲区计数：冷启动期 novel 维度失效被抑制计分的新工具信号次数"),
+    ("quality", "chat_twin_suggestion_blocked", "counter", "对话路径自动登记建议：TwinValidator 字段级只读验证判定确定性物理不可行而排除的次数"),
+    ("quality", "chat_twin_suggestion_unverified", "counter", "对话路径自动登记建议：TwinValidator 字段级只读验证 UNAVAILABLE、仅披露未验证的次数"),
     ("quality", "sop_shadow_near_miss", "counter", "影子强制覆盖偏差：意图工具落在 SOP 范围内但显式触发词未命中的疑似漏命中次数"),
     ("quality", "sop_shadow_trigger_only", "counter", "影子强制覆盖偏差：显式触发词命中但意图工具不在 SOP 范围内的次数"),
     ("suggestions", "created", "counter", "建议创建数"),
@@ -131,6 +132,8 @@ class Metrics:
         self.behavior_distribution_shift = _Counter()
         self.behavior_unclassified_tool_calls = _Counter()
         self.behavior_cold_start_novel_suppressed = _Counter()
+        self.chat_twin_suggestion_blocked = _Counter()
+        self.chat_twin_suggestion_unverified = _Counter()
         self.sop_shadow_near_miss = _Counter()
         self.sop_shadow_trigger_only = _Counter()
 
@@ -216,6 +219,8 @@ class Metrics:
                     "behavior_distribution_shift": self.behavior_distribution_shift.value,
                     "behavior_unclassified_tool_calls": self.behavior_unclassified_tool_calls.value,
                     "behavior_cold_start_novel_suppressed": self.behavior_cold_start_novel_suppressed.value,
+                    "chat_twin_suggestion_blocked": self.chat_twin_suggestion_blocked.value,
+                    "chat_twin_suggestion_unverified": self.chat_twin_suggestion_unverified.value,
                     "sop_shadow_near_miss": self.sop_shadow_near_miss.value,
                     "sop_shadow_trigger_only": self.sop_shadow_trigger_only.value,
                 },

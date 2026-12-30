@@ -1,8 +1,6 @@
 """数字孪生仿真 API 请求模型。"""
 from __future__ import annotations
 
-from typing import Any
-
 from pydantic import BaseModel, Field
 
 

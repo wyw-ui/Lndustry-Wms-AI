@@ -13,7 +13,6 @@ from decimal import Decimal
 from pathlib import Path
 
 import pymysql
-import yaml
 from PIL import Image, ImageDraw, ImageFont
 
 BASE_DIR = Path(__file__).resolve().parents[1]
