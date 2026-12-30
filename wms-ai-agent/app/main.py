@@ -672,6 +672,39 @@ class TwinValidateRequest(BaseModel):
     warehouse_code: str = Field("", description="真实仓库编码，可选")
 
 
+def _twin_disclosure(result: dict[str, Any]) -> dict[str, Any]:
+    """把 TwinValidator 结论提升为与 BLOCKED 同级的顶层显著披露，防止 UNAVAILABLE 被忽略。"""
+    status = str(result.get("status") or "UNAVAILABLE")
+    if status == "BLOCKED":
+        headline = "数字孪生只读验证阻断：确定性物理不可行，禁止进入建议中心"
+        severity = "CRITICAL_BLOCKED"
+        eligibility = "blocked"
+    elif status == "UNAVAILABLE":
+        headline = (
+            "数字孪生只读验证未通过（UNAVAILABLE）：未验证通过，"
+            "禁止自动放行进入执行，须人工在知情后审批兜底"
+        )
+        severity = "WARNING_UNVERIFIED"
+        eligibility = "pending_human_review"
+    else:
+        headline = "数字孪生只读验证通过（PASS）：仍须人工审批，禁止自动执行"
+        severity = "INFO_VERIFIED"
+        eligibility = "pending_human_approval"
+    return {
+        "severity": severity,
+        "headline": headline,
+        "status": status,
+        "blocking": bool(result.get("blocking")),
+        "verified": bool(result.get("verified")),
+        "auto_execution_allowed": False,
+        "human_approval_required": True,
+        "execution_eligibility": eligibility,
+        "reasons": list(result.get("reasons") or []),
+        "evidence": dict(result.get("evidence") or {}),
+        "disclosure": result.get("disclosure"),
+    }
+
+
 def _audit_guard() -> None:
     if getattr(app.state, "store", None) is None:
         raise HTTPException(
@@ -1569,7 +1602,7 @@ async def list_suggestions(
 
 @app.get("/sop/graphs")
 async def sop_graphs() -> dict[str, Any]:
-    """只读返回 SOP DAG 静态校验结果（图结构即契约，不驱动自主执行）。"""
+    """只读返回 SOP DAG 静态校验结果（G1~G4 全门禁；不驱动自主执行）。"""
     return getattr(app.state, "sop_validation", None) or validate_all_sop_graphs(
         app.state.registry.names()
     )
@@ -1577,7 +1610,7 @@ async def sop_graphs() -> dict[str, Any]:
 
 @app.post("/sop/plan")
 async def sop_plan(payload: SopPlanRequest) -> dict[str, Any]:
-    """只读覆盖性规划：返回缺失必需节点与当前就绪节点，不执行任何工具。"""
+    """只读覆盖性规划：返回缺失必需节点与当前就绪节点，不执行工具、不强制运行时调用顺序。"""
     _, graphs = load_sop_graphs()
     graph = next((g for g in graphs if str(g.get("id") or "") == payload.sop_id), None)
     if graph is None:
@@ -1588,12 +1621,13 @@ async def sop_plan(payload: SopPlanRequest) -> dict[str, Any]:
 @app.post("/twin/validate-suggestion")
 async def twin_validate_suggestion(payload: TwinValidateRequest) -> dict[str, Any]:
     """建议中心前置只读物理验证预检；证据不足时显式 UNAVAILABLE，不伪称通过。"""
-    return validate_suggestion_pre_approval(
+    result = validate_suggestion_pre_approval(
         payload.content,
         suggestion_type=payload.suggestion_type,
         adapter=getattr(app.state, "adapter", None),
         warehouse_code=payload.warehouse_code,
     )
+    return {**result, "twin_disclosure": _twin_disclosure(result)}
 
 
 @app.post("/suggestions", status_code=201)
@@ -1612,6 +1646,7 @@ async def create_suggestion(payload: CreateSuggestionRequest) -> dict[str, Any]:
                 "error": "TWIN_VALIDATION_BLOCKED",
                 "reasons": twin_validation["reasons"],
                 "twin_validation": twin_validation,
+                "twin_disclosure": _twin_disclosure(twin_validation),
             },
         )
     adapter = payload.adapter or app.state.adapter.config.name
@@ -1629,7 +1664,12 @@ async def create_suggestion(payload: CreateSuggestionRequest) -> dict[str, Any]:
         )
     except Exception as exc:
         raise _audit_http_error(exc) from exc
-    return {"suggestion": row, "twin_validation": twin_validation}
+    return {
+        "suggestion": row,
+        "twin_validation": twin_validation,
+        "twin_disclosure": _twin_disclosure(twin_validation),
+        "execution_policy": "audit_only_human_approval_required",
+    }
 
 
 @app.post("/suggestions/sweep")

@@ -1,8 +1,19 @@
-# SOP 有向无环图真源（路径一）：把关键仓储流程从 prompt 升级为可静态校验的执行契约。
-# 只读验证层：图仅用于事前覆盖性校验与事中节点规划，不驱动自主执行、不扩大单账号权限、
-# 不改变 release_allowed 与 G-1~G-5 现场签字门禁。
-version: "1.0.0"
+# SOP 有向无环图真源（路径一）：把关键仓储流程从 prompt 升级为可静态校验的只读执行契约。
+# 只读验证层：图仅用于事前静态校验与事中覆盖性规划，不驱动自主执行、不强制主 Agent 调用顺序、
+# 不扩大单账号权限、不改变 release_allowed 与 G-1~G-5 现场签字门禁。
+# 静态门禁：G1 依赖无环 / G2 工具存在性 / G3 数据流闭合（inputs 必须来自祖先 outputs）/
+# G4 完成判据可判定（pass_criteria_predicate 必须落在白名单谓词集合内）。
+version: "1.1.0"
 gate_kinds: ["tool", "twin_gate", "audit_gate"]
+pass_criteria_predicates:
+  - real_snapshot_with_timestamp
+  - real_movement_rows_non_empty
+  - forecast_interval_with_power_disclosure
+  - physical_constraints_checked_fail_closed
+  - human_approval_audit_recorded
+  - real_device_status_fail_closed
+  - physical_diagnostics_blocking_false
+  - twin_validation_not_blocked_with_disclosure
 sops:
   - id: SHORTAGE_TO_REPLENISHMENT
     name: 缺货预警→补货建议→审批留痕
@@ -17,6 +28,9 @@ sops:
         kind: tool
         tool: query_inventory
         parallel_group: evidence
+        inputs: []
+        outputs: ["inventory_snapshot"]
+        pass_criteria_predicate: real_snapshot_with_timestamp
         preconditions: "仓库编码来自真实请求，禁止编造"
         pass_criteria: "返回真实库存快照与时间戳"
         failure_branch: "BLOCKED_AUDIT_CLARIFY"
@@ -24,24 +38,36 @@ sops:
         kind: tool
         tool: stock_movements
         parallel_group: evidence
+        inputs: []
+        outputs: ["movement_rows"]
+        pass_criteria_predicate: real_movement_rows_non_empty
         preconditions: "库存快照节点已调度"
         pass_criteria: "返回真实出库流水，可用于趋势与季节基线"
         failure_branch: "BLOCKED_AUDIT_CLARIFY"
       - id: demand_forecast
         kind: tool
         tool: forecast_demand
+        inputs: ["movement_rows"]
+        outputs: ["demand_forecast"]
+        pass_criteria_predicate: forecast_interval_with_power_disclosure
         preconditions: "movement_evidence 完成且不为空"
         pass_criteria: "输出预测区间与统计功效口径，样本不足时诚实披露"
         failure_branch: "BLOCKED_INSUFFICIENT_POWER"
       - id: replenishment_proposal
         kind: tool
         tool: suggest_replenishment
+        inputs: ["inventory_snapshot", "demand_forecast"]
+        outputs: ["replenishment_proposal"]
+        pass_criteria_predicate: physical_constraints_checked_fail_closed
         preconditions: "inventory_snapshot 与 demand_forecast 均完成"
         pass_criteria: "补货量不违反物理约束，缺标定字段 fail-closed"
         failure_branch: "BLOCKED_PHYSICAL_CONSTRAINT"
       - id: approval_audit
         kind: audit_gate
         tool: ""
+        inputs: ["replenishment_proposal"]
+        outputs: ["approval_audit_record"]
+        pass_criteria_predicate: human_approval_audit_recorded
         preconditions: "replenishment_proposal 完成"
         pass_criteria: "人工审批留痕；单账号 approval_identity_trust=unverified_claimed_only"
         failure_branch: "BLOCKED_APPROVAL_REQUIRED"
@@ -64,6 +90,9 @@ sops:
         kind: tool
         tool: query_inventory
         parallel_group: evidence
+        inputs: []
+        outputs: ["inventory_snapshot"]
+        pass_criteria_predicate: real_snapshot_with_timestamp
         preconditions: "仓库编码来自真实请求，禁止编造"
         pass_criteria: "返回真实库存快照与时间戳"
         failure_branch: "BLOCKED_AUDIT_CLARIFY"
@@ -71,24 +100,36 @@ sops:
         kind: tool
         tool: opcua_device_status
         parallel_group: evidence
+        inputs: []
+        outputs: ["device_status"]
+        pass_criteria_predicate: real_device_status_fail_closed
         preconditions: "设备节点来自真实 OPC UA 地址空间"
         pass_criteria: "返回真实设备运行状态，不可用时 fail-closed"
         failure_branch: "BLOCKED_DEVICE_STATUS_UNAVAILABLE"
       - id: wave_candidate
         kind: tool
         tool: suggest_waves
+        inputs: ["inventory_snapshot"]
+        outputs: ["wave_candidate"]
+        pass_criteria_predicate: physical_diagnostics_blocking_false
         preconditions: "inventory_snapshot 完成"
         pass_criteria: "physical_diagnostics.blocking=false 且无未标定字段"
         failure_branch: "BLOCKED_PHYSICAL_DIAGNOSTICS"
       - id: twin_validation
         kind: twin_gate
         tool: ""
+        inputs: ["wave_candidate", "device_status"]
+        outputs: ["twin_validation_result"]
+        pass_criteria_predicate: twin_validation_not_blocked_with_disclosure
         preconditions: "wave_candidate 与 device_status 均完成"
         pass_criteria: "TwinValidator 非 BLOCKED；UNAVAILABLE 须显式披露不得伪称通过"
         failure_branch: "BLOCKED_TWIN_PHYSICAL_INFEASIBLE"
       - id: approval_audit
         kind: audit_gate
         tool: ""
+        inputs: ["twin_validation_result"]
+        outputs: ["approval_audit_record"]
+        pass_criteria_predicate: human_approval_audit_recorded
         preconditions: "twin_validation 完成"
         pass_criteria: "人工审批留痕；数字孪生验证不替代人工审批"
         failure_branch: "BLOCKED_APPROVAL_REQUIRED"

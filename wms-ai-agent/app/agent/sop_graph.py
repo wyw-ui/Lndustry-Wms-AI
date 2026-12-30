@@ -2,7 +2,10 @@
 
 - 真源：config/sop_graphs.yaml；节点工具必须已在 ToolRegistry 注册，禁止虚构节点或工具。
 - 只读：本模块只做图校验与规划，不执行工具、不调用 LLM、不写审计库、不扩大单账号权限。
-- fail-closed：任何环、悬空边、未注册工具、必需节点不可达、声明缺失均判 valid=False。
+- 语义开关：enforcement_mode=planning_reference_only，运行时不强制主 Agent 沿图执行；
+  图是事前静态契约与事中覆盖性规划，不是 Eluna 式 graph-guided 执行骨架。
+- fail-closed：任何环、悬空边、未注册工具、必需节点不可达、G3 数据流未闭合、
+  G4 完成判据不可判定、声明缺失均判 valid=False。
 """
 from __future__ import annotations
 
@@ -14,6 +17,25 @@ import yaml
 
 _ROOT = Path(__file__).resolve().parents[2]
 _GRAPH_PATH = _ROOT / "config" / "sop_graphs.yaml"
+_ENFORCEMENT_MODE = "planning_reference_only"
+_GRAPH_CONTRACT_SCOPE = "static_validation_and_read_only_planning"
+_DEFAULT_PREDICATES = frozenset({
+    "real_snapshot_with_timestamp",
+    "real_movement_rows_non_empty",
+    "forecast_interval_with_power_disclosure",
+    "physical_constraints_checked_fail_closed",
+    "human_approval_audit_recorded",
+    "real_device_status_fail_closed",
+    "physical_diagnostics_blocking_false",
+    "twin_validation_not_blocked_with_disclosure",
+})
+
+
+def _declared_keys(node: Mapping[str, Any], field: str) -> set[str]:
+    raw = node.get(field)
+    if not isinstance(raw, list):
+        return set()
+    return {str(item).strip() for item in raw if str(item).strip()}
 
 
 def load_sop_graphs(path: Path | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -34,10 +56,12 @@ def validate_sop_graph(
     registered_tools: Iterable[str],
     *,
     gate_kinds: Iterable[str] | None = None,
+    predicate_kinds: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """静态证明一个 SOP 图可执行且覆盖全部必需节点；任一不变量破坏即 fail-closed。"""
     tools = set(registered_tools)
     kinds = set(gate_kinds or ("tool", "twin_gate", "audit_gate"))
+    predicates = set(predicate_kinds) if predicate_kinds is not None else set(_DEFAULT_PREDICATES)
     errors: list[str] = []
     gid = str(graph.get("id") or "").strip()
     if not gid:
@@ -67,6 +91,12 @@ def validate_sop_graph(
         for field in ("preconditions", "pass_criteria", "failure_branch"):
             if not str(node.get(field) or "").strip():
                 errors.append(f"节点 {node_id} 缺少 {field} 声明")
+        predicate = str(node.get("pass_criteria_predicate") or "").strip()
+        if predicate not in predicates:
+            errors.append(
+                f"G4 完成判据不可判定：节点 {node_id} predicate={predicate!r} "
+                f"不在白名单 {sorted(predicates)}"
+            )
 
     edges: list[tuple[str, str]] = []
     seen_edges: set[tuple[str, str]] = set()
@@ -132,6 +162,37 @@ def validate_sop_graph(
                 if right in ancestors[left] or left in ancestors[right]:
                     errors.append(f"并行组 {group} 内节点 {left}/{right} 存在依赖，无法并行")
 
+    # G3 数据流闭合：inputs 必须来自严格祖先的 outputs，禁止未声明引用与同名产出歧义
+    predecessors: dict[str, set[str]] = {nid: set() for nid in nodes}
+    for src, dst in edges:
+        predecessors[dst].add(src)
+    produced_by: dict[str, str] = {}
+    for nid, node in nodes.items():
+        outputs = _declared_keys(node, "outputs")
+        if not outputs:
+            errors.append(f"G3 数据流未闭合：节点 {nid} 未声明 outputs")
+        for key in outputs:
+            if key in produced_by:
+                errors.append(f"G3 数据流歧义：产出 {key!r} 同时由 {produced_by[key]} 与 {nid} 声明")
+            else:
+                produced_by[key] = nid
+    for nid, node in nodes.items():
+        if not isinstance(node.get("inputs"), list):
+            errors.append(f"G3 数据流未闭合：节点 {nid} 缺少 inputs 声明")
+        inputs = _declared_keys(node, "inputs")
+        if predecessors[nid] and not inputs:
+            errors.append(f"G3 数据流未闭合：非入口节点 {nid} 未声明 inputs")
+        available = {
+            key
+            for ancestor in ancestors[nid]
+            for key in _declared_keys(nodes[ancestor], "outputs")
+        }
+        for key in inputs:
+            if key not in available:
+                errors.append(
+                    f"G3 数据流未闭合：节点 {nid} 的 input {key!r} 未由任何前置节点 outputs 提供"
+                )
+
     return {
         "id": gid,
         "valid": not errors,
@@ -141,6 +202,10 @@ def validate_sop_graph(
         "parallel_groups": parallel_groups,
         "node_count": len(nodes),
         "edge_count": len(edges),
+        "data_flow_closed": not any("G3" in err for err in errors),
+        "pass_criteria_decidable": not any("G4" in err for err in errors),
+        "enforcement_mode": _ENFORCEMENT_MODE,
+        "runtime_enforced": False,
     }
 
 
@@ -176,6 +241,13 @@ def plan_sop(graph: Mapping[str, Any], executed_nodes: Iterable[str]) -> dict[st
             for group, members in groups.items()
             if any(nid in ready for nid in members)
         },
+        "enforcement_mode": _ENFORCEMENT_MODE,
+        "runtime_enforced": False,
+        "graph_contract_scope": _GRAPH_CONTRACT_SCOPE,
+        "disclosure": (
+            "SOP 图仅做事前静态校验与只读覆盖性规划，运行时不强制主 Agent 沿图执行；"
+            "不替代人工审批，也不改变发布门禁。"
+        ),
     }
 
 
@@ -186,7 +258,11 @@ def validate_all_sop_graphs(
     """启动时校验全部 SOP 图；任一失效即 valid=False（由调用方 fail-closed）。"""
     cfg, graphs = load_sop_graphs(path)
     results = [
-        validate_sop_graph(graph, registered_tools, gate_kinds=cfg.get("gate_kinds"))
+        validate_sop_graph(
+            graph, registered_tools,
+            gate_kinds=cfg.get("gate_kinds"),
+            predicate_kinds=cfg.get("pass_criteria_predicates"),
+        )
         for graph in graphs
     ]
     return {
@@ -194,4 +270,8 @@ def validate_all_sop_graphs(
         "valid": all(item["valid"] for item in results),
         "sops": results,
         "errors": [f"{item['id']}: {err}" for item in results for err in item["errors"]],
+        "enforcement_mode": _ENFORCEMENT_MODE,
+        "runtime_enforced": False,
+        "graph_contract_scope": _GRAPH_CONTRACT_SCOPE,
+        "static_gates": ["G1_dependency_acyclic", "G2_tool_exists", "G3_data_flow_closed", "G4_pass_criteria_decidable"],
     }

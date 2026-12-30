@@ -2,20 +2,42 @@
 
 - 独立于 LLM 核心：用 SimPy 真实快照与物理规则验证建议的可行性，prompt 注入无法改变其判断。
 - 只读：不写审计库、不创建建议、不调用执行工具、不扩大单账号权限、不改 release_allowed。
-- 语义边界：仅在取得确定性物理不可行证据时 status=BLOCKED；证据不足返回 UNAVAILABLE 并显式披露，
-  绝不伪称「已验证通过」。BLOCKED 只阻止进入建议中心，不替代人工审批。
+- 语义边界：仅在取得确定性物理不可行证据时 status=BLOCKED；证据不足或快照新鲜度不可证明时
+  返回 UNAVAILABLE 并显式披露，绝不伪称「已验证通过」。BLOCKED 阻止进入建议中心；
+  UNAVAILABLE 不自动放行进入可执行状态，只能由人工在知情后审批兜底。
+- 快照新鲜度：PASS/BLOCKED 必须基于可证明新鲜的快照；超过最大可接受延迟或缺少采集时间戳
+  一律降级 UNAVAILABLE，防止用过期快照绕过物理下界校验。
 """
 from __future__ import annotations
 
+import os
+import time
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from ..simulation.engine import run_simulation as _default_sim_runner
 
+_DEFAULT_MAX_SNAPSHOT_AGE_SECONDS = 300.0
 _DISCLOSURE = (
     "TwinValidator 只读验证：BLOCKED 表示确定性物理不可行（禁止进入建议中心）；"
-    "UNAVAILABLE 表示缺少真实快照或必要字段，未验证通过，须由人工审批兜底；"
+    "UNAVAILABLE 表示快照/模型/字段不足或新鲜度不可证明，未验证通过，禁止自动放行，"
+    "须人工在知情后审批兜底；PASS 仅表示在新鲜快照下通过物理下界校验，"
     "本验证不替代人工审批，也不改变发布门禁。"
 )
+_SEVERITY = {
+    "BLOCKED": "CRITICAL_BLOCKED",
+    "UNAVAILABLE": "WARNING_UNVERIFIED",
+    "PASS": "INFO_VERIFIED",
+}
+
+
+def _max_snapshot_age_seconds() -> float:
+    """最大可接受快照延迟（秒）；非法配置保守回退默认 300s，禁止 0/负值关闭新鲜度门禁。"""
+    try:
+        raw = float(os.environ.get("WMS_TWIN_MAX_SNAPSHOT_AGE_SECONDS", "300"))
+    except (TypeError, ValueError):
+        return _DEFAULT_MAX_SNAPSHOT_AGE_SECONDS
+    return raw if raw > 0 else _DEFAULT_MAX_SNAPSHOT_AGE_SECONDS
 
 
 def _outcome(
@@ -26,11 +48,15 @@ def _outcome(
 ) -> dict[str, Any]:
     return {
         "status": status,
+        "severity": _SEVERITY.get(status, "WARNING_UNVERIFIED"),
         "blocking": status == "BLOCKED",
         "verified": status == "PASS",
         "engine": engine,
         "reasons": reasons,
         "evidence": evidence or {},
+        "auto_execution_allowed": False,
+        "human_approval_required": True,
+        "unavailable_policy": "disclose_and_require_human_approval",
         "disclosure": _DISCLOSURE,
     }
 
@@ -45,7 +71,55 @@ def _load_snapshot(adapter: Any, warehouse_code: str) -> dict[str, Any]:
             warehouse_code=warehouse_code or None, limit=500
         ),
         "devices": adapter.device_records(),
+        "captured_at": time.time(),
+        "snapshot_source": "live_read",
     }
+
+
+def _snapshot_freshness(
+    snapshot: Mapping[str, Any], *, max_age_seconds: float
+) -> tuple[dict[str, Any], str | None]:
+    """证明快照新鲜度；无时间戳、不可解析或超龄均 fail-closed 为 UNAVAILABLE。"""
+    unknown = {
+        "snapshot_freshness": "unverified",
+        "snapshot_age_seconds": None,
+        "snapshot_captured_at": None,
+        "max_snapshot_age_seconds": max_age_seconds,
+        "snapshot_source": snapshot.get("snapshot_source"),
+    }
+    raw = snapshot.get("captured_at")
+    if raw is None:
+        raw = snapshot.get("snapshot_timestamp")
+    if raw is None or isinstance(raw, bool):
+        return unknown, "TWIN_SNAPSHOT_AGE_UNVERIFIED: 快照缺少采集时间戳，无法证明新鲜度"
+    try:
+        if isinstance(raw, (int, float)):
+            epoch = float(raw)
+            captured = datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
+        elif isinstance(raw, str):
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            epoch = parsed.timestamp()
+            captured = parsed.isoformat()
+        else:
+            raise ValueError("unsupported timestamp type")
+    except (ValueError, OverflowError, OSError):
+        return unknown, "TWIN_SNAPSHOT_AGE_UNVERIFIED: 快照采集时间戳不可解析"
+    age = max(0.0, time.time() - epoch)
+    evidence = {
+        "snapshot_freshness": "fresh" if age <= max_age_seconds else "stale",
+        "snapshot_age_seconds": round(age, 3),
+        "snapshot_captured_at": captured,
+        "max_snapshot_age_seconds": max_age_seconds,
+        "snapshot_source": snapshot.get("snapshot_source") or "caller_supplied",
+    }
+    if age > max_age_seconds:
+        return evidence, (
+            f"TWIN_SNAPSHOT_STALE: 快照年龄 {age:.1f}s 超过最大可接受延迟 "
+            f"{max_age_seconds:g}s，禁止据此判定 PASS/BLOCKED"
+        )
+    return evidence, None
 
 
 def _declared_completion_minutes(content: Mapping[str, Any]) -> list[tuple[str, float]]:
@@ -93,18 +167,27 @@ def _validate_wave(
     snapshot: Mapping[str, Any] | None,
     warehouse_code: str,
     sim_runner: Callable[..., dict[str, Any]],
+    max_snapshot_age_seconds: float,
     reasons: list[str],
 ) -> dict[str, Any]:
-    """用 SimPy 真实快照做在线物理下界校验；无法取得真实快照即 UNAVAILABLE。"""
+    """用 SimPy 真实快照做在线物理下界校验；快照不可得或不新鲜即 UNAVAILABLE。"""
     try:
         snap = dict(snapshot) if snapshot is not None else _load_snapshot(adapter, warehouse_code)
     except Exception as exc:  # noqa: BLE001 - 只读快照不可得必须披露，禁止伪造
         reasons.append(f"TWIN_SNAPSHOT_UNAVAILABLE: 真实快照读取失败（{type(exc).__name__}）")
-        return _outcome("UNAVAILABLE", "none", reasons)
+        return _outcome("UNAVAILABLE", "none", reasons, {"snapshot_basis": "live_snapshot"})
+
+    freshness, freshness_error = _snapshot_freshness(
+        snap, max_age_seconds=max_snapshot_age_seconds
+    )
+    base_evidence = {"snapshot_basis": "live_snapshot", **freshness}
+    if freshness_error:
+        reasons.append(freshness_error)
+        return _outcome("UNAVAILABLE", "none", reasons, base_evidence)
 
     if not snap.get("orders") or not snap.get("devices") or not snap.get("locations"):
         reasons.append("TWIN_SNAPSHOT_UNAVAILABLE: 真实订单/设备/库位快照不完整，SimPy 不造数")
-        return _outcome("UNAVAILABLE", "none", reasons)
+        return _outcome("UNAVAILABLE", "none", reasons, base_evidence)
 
     try:
         sim = sim_runner(
@@ -115,19 +198,20 @@ def _validate_wave(
         )
     except Exception as exc:  # noqa: BLE001 - 模型不可执行不得伪装成 PASS
         reasons.append(f"TWIN_SIMPY_UNAVAILABLE: SimPy 推演失败（{type(exc).__name__}）")
-        return _outcome("UNAVAILABLE", "none", reasons)
+        return _outcome("UNAVAILABLE", "none", reasons, base_evidence)
 
     source = sim.get("data_source") or {}
     metrics = sim.get("metrics") or {}
     if any(source.get(key) != "real_snapshot" for key in ("orders", "locations", "devices")):
         reasons.append("TWIN_SIMPY_UNAVAILABLE: 仿真未确认全量真实快照来源")
-        return _outcome("UNAVAILABLE", "none", reasons)
+        return _outcome("UNAVAILABLE", "none", reasons, base_evidence)
     if int(metrics.get("skipped_orders") or 0) > 0:
         reasons.append("TWIN_SIMPY_INCOMPLETE_SNAPSHOT: 存在无法映射库位而跳过的订单，物理下界不可信")
-        return _outcome("UNAVAILABLE", "none", reasons)
+        return _outcome("UNAVAILABLE", "none", reasons, base_evidence)
 
     makespan = float(metrics.get("makespan_minutes") or 0)
     evidence = {
+        **base_evidence,
         "engine": "simpy",
         "makespan_minutes": makespan,
         "task_count": metrics.get("task_count"),
@@ -169,11 +253,17 @@ def _validate_location(content: Mapping[str, Any], reasons: list[str]) -> dict[s
             reasons.append(
                 f"TWIN_CROSS_LAYER_LIFT_UNAVAILABLE: 跨层 {from_layer}->{to_layer} 但提升设备不可用"
             )
-            return _outcome("BLOCKED", "physical_rules", reasons, {"checked_locations": checked})
+            return _outcome(
+                "BLOCKED", "physical_rules", reasons,
+                {"checked_locations": checked, "snapshot_basis": "suggestion_fields_only"},
+            )
     if not checked:
         reasons.append("TWIN_LOCATION_UNAVAILABLE: 缺少 from_layer/to_layer/lift_available 真实字段")
-        return _outcome("UNAVAILABLE", "none", reasons)
-    return _outcome("PASS", "physical_rules", reasons, {"checked_locations": checked})
+        return _outcome("UNAVAILABLE", "none", reasons, {"snapshot_basis": "suggestion_fields_only"})
+    return _outcome(
+        "PASS", "physical_rules", reasons,
+        {"checked_locations": checked, "snapshot_basis": "suggestion_fields_only"},
+    )
 
 
 def _validate_replenishment(content: Mapping[str, Any], reasons: list[str]) -> dict[str, Any]:
@@ -187,10 +277,15 @@ def _validate_replenishment(content: Mapping[str, Any], reasons: list[str]) -> d
             "TWIN_REPLENISHMENT_UNAVAILABLE: 缺少 on_hand / suggested_qty / "
             "projected_demand_during_lead_time 真实数值"
         )
-        return _outcome("UNAVAILABLE", "none", reasons)
+        return _outcome("UNAVAILABLE", "none", reasons, {"snapshot_basis": "suggestion_fields_only"})
     supply = float(on_hand) + float(qty)
     need = float(demand)
-    evidence = {"on_hand": on_hand, "suggested_qty": qty, "projected_demand_during_lead_time": demand}
+    evidence = {
+        "on_hand": on_hand,
+        "suggested_qty": qty,
+        "projected_demand_during_lead_time": demand,
+        "snapshot_basis": "suggestion_fields_only",
+    }
     if supply + 1e-6 < need:
         reasons.append(
             f"TWIN_REPLENISHMENT_LEADTIME_SHORTAGE: 提前期可用 {supply} < 预计需求 {need}"
@@ -207,18 +302,27 @@ def validate_suggestion_pre_approval(
     warehouse_code: str = "",
     snapshot: Mapping[str, Any] | None = None,
     sim_runner: Callable[..., dict[str, Any]] | None = None,
+    max_snapshot_age_seconds: float | None = None,
 ) -> dict[str, Any]:
     """建议进入审批/建议中心前的只读物理验证；任何阻断原因均为确定性证据。"""
     body = content if isinstance(content, Mapping) else {}
     stype = str(suggestion_type or "").lower()
     reasons = _physical_diagnostics_blocked(body)
     if reasons:
-        return _outcome("BLOCKED", "physical_rules", reasons, {"blocked_waves": len(reasons)})
+        return _outcome(
+            "BLOCKED", "physical_rules", reasons,
+            {"blocked_waves": len(reasons), "snapshot_basis": "suggestion_fields_only"},
+        )
 
     if "wave" in stype or _declared_completion_minutes(body):
         return _validate_wave(
             body, adapter=adapter, snapshot=snapshot, warehouse_code=warehouse_code,
-            sim_runner=sim_runner or _default_sim_runner, reasons=reasons,
+            sim_runner=sim_runner or _default_sim_runner,
+            max_snapshot_age_seconds=(
+                max_snapshot_age_seconds
+                if max_snapshot_age_seconds is not None else _max_snapshot_age_seconds()
+            ),
+            reasons=reasons,
         )
     if "location" in stype or "reslot" in stype or "from_layer_no" in body or "to_layer_no" in body:
         return _validate_location(body, reasons)
@@ -226,4 +330,4 @@ def validate_suggestion_pre_approval(
         return _validate_replenishment(body, reasons)
 
     reasons.append("TWIN_MODEL_UNAVAILABLE: 该建议类型无对应的在线物理模型，未验证通过")
-    return _outcome("UNAVAILABLE", "none", reasons)
+    return _outcome("UNAVAILABLE", "none", reasons, {"snapshot_basis": "not_applicable"})
