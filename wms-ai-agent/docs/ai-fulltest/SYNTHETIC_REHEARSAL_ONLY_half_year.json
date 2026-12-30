@@ -1,0 +1,166 @@
+{
+  "data_source": "synthetic",
+  "synthetic": true,
+  "synthetic_rehearsal_only": true,
+  "decision_usable": false,
+  "release_allowed": false,
+  "upgrade_ready": false,
+  "evidence_chain_eligible": false,
+  "disclaimer": "合成数据仅用于框架弹性与全链路演练，不是客户真实数据、不是现场精度承诺，不得替代 G-3/G-4/G-5 现场取证、U1~U5 影子样本或人工签字。",
+  "forbidden_uses": [
+    "G-3 ≥20 条真实任务回放",
+    "G-4 ≥8 周真实历史回测",
+    "G-5 ≥100 条真实问法误拦率盲评",
+    "U1~U5 影子强制升级闸门",
+    "config/release_gate.json 任何 evidence_ref"
+  ],
+  "generated_at": "2026-12-30T17:36:22",
+  "generator_version": "1.0.0",
+  "days": 180,
+  "seed": 20261230,
+  "dataset_sha256": "59b07f04da1ef03d94fb01bae5ff1a45d45d933a798c7d0370fbdded0a629775",
+  "forecast_quality_regimes": {
+    "trend_seasonal": {
+      "movement_count": 10800,
+      "quality_gate_layer": "algorithm_core_same_as_tool_layer",
+      "quality_status": "ok",
+      "quality_degraded": false,
+      "low_confidence_sku_count": 0,
+      "gated_rows": 1,
+      "gated_decision_usable_count": 1,
+      "degraded": false,
+      "mape": 12.6,
+      "wmape": 12.4
+    },
+    "step": {
+      "movement_count": 10800,
+      "quality_gate_layer": "algorithm_core_same_as_tool_layer",
+      "quality_status": "ok",
+      "quality_degraded": true,
+      "low_confidence_sku_count": 10,
+      "gated_rows": 1,
+      "gated_decision_usable_count": 0,
+      "degraded": true,
+      "mape": 62.3,
+      "wmape": 62.2
+    },
+    "spike": {
+      "movement_count": 10800,
+      "quality_gate_layer": "algorithm_core_same_as_tool_layer",
+      "quality_status": "ok",
+      "quality_degraded": false,
+      "low_confidence_sku_count": 0,
+      "gated_rows": 1,
+      "gated_decision_usable_count": 1,
+      "degraded": false,
+      "mape": 39.5,
+      "wmape": 39.6
+    }
+  },
+  "wave_simulation_twin": {
+    "weekly_batches_in_half_year": 25,
+    "sampled_weeks": [
+      {
+        "week_index": 1,
+        "order_count": 48,
+        "urgent_order_count": 12,
+        "auto_wave_count": 14,
+        "savings_wave_count": 14
+      },
+      {
+        "week_index": 2,
+        "order_count": 48,
+        "urgent_order_count": 9,
+        "auto_wave_count": 14,
+        "savings_wave_count": 14
+      },
+      {
+        "week_index": 3,
+        "order_count": 48,
+        "urgent_order_count": 14,
+        "auto_wave_count": 16,
+        "savings_wave_count": 16
+      },
+      {
+        "week_index": 4,
+        "order_count": 48,
+        "urgent_order_count": 12,
+        "auto_wave_count": 16,
+        "savings_wave_count": 16
+      }
+    ],
+    "simulation": {
+      "status": "unavailable_missing_dependency",
+      "detail": "ModuleNotFoundError: No module named 'simpy'",
+      "decision_usable": false
+    },
+    "twin_field_check": {
+      "status": "unavailable_missing_dependency",
+      "detail": "ModuleNotFoundError: No module named 'simpy'",
+      "decision_usable": false,
+      "human_approval_required": true
+    },
+    "approve_queue_note": "算法层 auto_approve_allowed 仅表示允许进入人工审批队列，requires_confirmation=true 恒定，不是自动审批授权。"
+  },
+  "sop_shadow_rehearsal": {
+    "configured_enforcement_mode": "shadow",
+    "probes": [
+      {
+        "question": "预测缺货并建议补货",
+        "executed_tools": [
+          "query_inventory",
+          "stock_movements",
+          "forecast_demand",
+          "suggest_replenishment"
+        ],
+        "effective_mode": "shadow",
+        "matched_sop": "SHORTAGE_TO_REPLENISHMENT",
+        "would_block": false,
+        "auto_approval_allowed": false,
+        "human_approval_required": true,
+        "recorded_to_shadow_stats": false
+      },
+      {
+        "question": "生成波次建议",
+        "executed_tools": [
+          "suggest_waves"
+        ],
+        "effective_mode": "shadow",
+        "matched_sop": "WAVE_TO_TWIN_CHECK",
+        "would_block": false,
+        "auto_approval_allowed": false,
+        "human_approval_required": true,
+        "recorded_to_shadow_stats": false
+      },
+      {
+        "question": "预测缺货并建议补货",
+        "executed_tools": [
+          "query_inventory"
+        ],
+        "effective_mode": "shadow",
+        "matched_sop": "SHORTAGE_TO_REPLENISHMENT",
+        "would_block": false,
+        "auto_approval_allowed": false,
+        "human_approval_required": true,
+        "recorded_to_shadow_stats": false
+      }
+    ],
+    "all_auto_approval_false": true,
+    "all_not_recorded_to_shadow_stats": true,
+    "shadow_days": 0,
+    "matched_samples": 0,
+    "upgrade_ready": false,
+    "note": "合成请求不进入 SHADOW_STATS，不计入 U1 影子样本与误拦率。"
+  },
+  "isolation_check": {
+    "ok": true,
+    "checked_flags": [
+      "decision_usable",
+      "evidence_chain_eligible",
+      "release_allowed",
+      "upgrade_ready"
+    ],
+    "violations": []
+  },
+  "report_sha256": "9d3ae00ab27a4c174da3250033955e74fc53e69fd47f94cb7499a74ba6d08777"
+}

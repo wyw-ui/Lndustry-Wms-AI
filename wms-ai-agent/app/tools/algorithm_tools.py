@@ -342,7 +342,9 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                     ),
                     cross_batch_score_comparison_forbidden=True,
                     synthetic_evidence_notice="合成数据只证明框架弹性，不是客户精度承诺",
-                    # SAVINGS 被证伪 + blocking 波次：禁止自动审批；其余策略保留人工确认。
+                    # 语义限定：本字段仅表示「允许进入人工审批队列」，绝不是自动审批/自动执行授权；
+                    # requires_confirmation=true 恒定，行为层 auto_approval_allowed 亦恒为 false。
+                    # SAVINGS 被证伪或 blocking 波次时连审批队列也不进入。
                     auto_approve_allowed=effective_strategy != "SAVINGS" and not blocking_waves and not health["force_demote"],
                     strategy_health_guard=health,
                     as_of=as_of.isoformat(),

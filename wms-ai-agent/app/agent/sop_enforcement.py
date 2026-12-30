@@ -347,8 +347,13 @@ def probe_sop_enforcement(
     *,
     intent_tool: str | None = None,
     registry: Any = None,
+    record: bool = True,
 ) -> dict[str, Any] | None:
-    """只读影子探测：返回 sop_enforcement_probe 或 None（未命中 / off）。"""
+    """只读影子探测：返回 sop_enforcement_probe 或 None（未命中 / off）。
+
+    record=False 专供合成演练/回放使用：绝不写入 SHADOW_STATS 与 METRICS，
+    防止合成样本污染 U1 影子运行天数与 ≥50 条真实命中样本口径。
+    """
     configured = enforcement_mode()
     if configured == "off":
         return None
@@ -375,7 +380,7 @@ def probe_sop_enforcement(
         deviation = "TOOL_OUTSIDE_GRAPH" if outside else ("REQUIRED_NODE_SKIPPED" if missing else None)
         would_block = bool(outside)
         required_skipped = bool(missing)
-        if effective == "shadow":
+        if effective == "shadow" and record:
             SHADOW_STATS.record(sop_id, would_block=would_block, required_skipped=required_skipped)
             from ..observability import METRICS
             METRICS.inc("sop_shadow_matched")
@@ -398,6 +403,7 @@ def probe_sop_enforcement(
             "would_disclose": required_skipped,
             "auto_approval_allowed": False,
             "human_approval_required": True,
+            "recorded_to_shadow_stats": bool(effective == "shadow" and record),
             "sop_node": (
                 f"{sop_id}/outside_tool" if outside
                 else (f"{sop_id}/{missing[0]}" if missing else None)

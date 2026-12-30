@@ -307,6 +307,7 @@ def asrs_distance_guard(cfg: dict[str, Any], locations: list[Any]) -> dict[str, 
         "fail_closed": fail_closed,
         "blocking": blocking,
         "suggestion_center_whitelisted": not blocking,
+        # 仅表示允许进入人工审批队列，不是自动审批授权；requires_confirmation=true 恒定。
         "auto_approve_allowed": not blocking,
         "warnings": warnings,
         "notes": notes,
