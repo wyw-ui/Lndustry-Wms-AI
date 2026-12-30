@@ -4,6 +4,9 @@
   因此默认 WMS_SOP_ENFORCEMENT=shadow（只探测不阻断），不默认强制。
 - 高置信度命中：显式触发词 + 已解析意图工具同时落在 SOP 声明范围内；
   不伪造意图分类器浮点置信度，两路确定性一致才计入影子统计。
+- 覆盖偏差披露：输出 trigger_hit_source 与 unmatched_near_miss（意图工具落在 SOP 范围内
+  但显式触发词未命中的疑似漏命中负样本），让「标准措辞偏差」可在统计中可见；
+  负样本不进入 matched/would_block，也不放宽五条升级闸门。
 - 偏离口径：TOOL_OUTSIDE_GRAPH 计入 would_block（强制模式会硬拒绝的类型）；
   REQUIRED_NODE_SKIPPED 只强制披露并设 auto_approval_allowed=false，不硬拒绝；
   并行/串行分组无法从单轮执行轨迹判定，显式标注 not_evaluated，不伪造结论。
@@ -40,9 +43,22 @@ class _ShadowStats:
         self.would_block = 0
         self.required_skipped = 0
         self.enforce_blocked = 0
+        self.coverage_observations = 0
+        self.near_miss = 0
+        self.trigger_only = 0
         self.by_sop: Counter[str] = Counter()
         self.by_deviation: Counter[str] = Counter()
+        self.by_trigger_source: Counter[str] = Counter()
         self.started_at = datetime.now(timezone.utc).isoformat()
+
+    def record_coverage(
+        self, *, source: str, near_miss: int, trigger_only: int
+    ) -> None:
+        with self.lock:
+            self.coverage_observations += 1
+            self.by_trigger_source[source] += 1
+            self.near_miss += near_miss
+            self.trigger_only += trigger_only
 
     def record(self, sop_id: str, *, would_block: bool, required_skipped: bool) -> None:
         with self.lock:
@@ -72,6 +88,10 @@ class _ShadowStats:
                 "would_block_rate": round(self.would_block / self.matched, 4) if self.matched else 0.0,
                 "by_sop": dict(self.by_sop),
                 "by_deviation": dict(self.by_deviation),
+                "coverage_observations": self.coverage_observations,
+                "near_miss": self.near_miss,
+                "trigger_only": self.trigger_only,
+                "by_trigger_source": dict(self.by_trigger_source),
             }
 
 
@@ -84,13 +104,99 @@ def enforcement_mode() -> str:
     return raw if raw in _MODES else _DEFAULT_MODE
 
 
-def _high_confidence_match(graph: Mapping[str, Any], question: str, intent_tool: str | None) -> bool:
+def classify_match(
+    graph: Mapping[str, Any], question: str, intent_tool: str | None
+) -> tuple[bool, bool]:
+    """返回 (显式触发词命中, 意图工具落在 SOP 声明范围内)；两路均不伪造置信度。"""
     match = graph.get("match") or {}
     triggers = [str(x).strip() for x in (match.get("explicit_triggers") or []) if str(x).strip()]
     intent_tools = {str(x).strip() for x in (match.get("intent_tools") or [])}
-    if not triggers or not intent_tool:
-        return False
-    return any(trigger in str(question or "") for trigger in triggers) and intent_tool in intent_tools
+    text = str(question or "")
+    trigger_hit = any(trigger in text for trigger in triggers)
+    intent_hit = bool(intent_tool) and str(intent_tool).strip() in intent_tools
+    return trigger_hit, intent_hit
+
+
+def _high_confidence_match(graph: Mapping[str, Any], question: str, intent_tool: str | None) -> bool:
+    trigger_hit, intent_hit = classify_match(graph, question, intent_tool)
+    return trigger_hit and intent_hit
+
+
+def probe_match_coverage(
+    question: str,
+    intent_tool: str | None,
+    *,
+    record: bool = True,
+    graphs: Any = None,
+) -> dict[str, Any]:
+    """披露命中覆盖偏差：trigger_hit_source 与 unmatched_near_miss 负样本。
+
+    - unmatched_near_miss：意图工具落在 SOP 范围内但显式触发词未命中（疑似措辞漏命中）。
+    - trigger_only_sops：显式触发词命中但意图工具不在该 SOP 范围内（宽触发词信号）。
+    - 仅统计与披露，不改变影子强制的 would_block 与五条升级闸门。
+    """
+    configured = enforcement_mode()
+    if graphs is None:
+        _, graphs = load_sop_graphs()
+    near_misses: list[dict[str, Any]] = []
+    trigger_only: list[dict[str, Any]] = []
+    matched_sop: str | None = None
+    any_trigger = False
+    any_intent_scope = False
+    for graph in graphs:
+        sop_id = str(graph.get("id") or "")
+        triggers = [
+            str(x).strip()
+            for x in ((graph.get("match") or {}).get("explicit_triggers") or [])
+            if str(x).strip()
+        ]
+        trigger_hit, intent_hit = classify_match(graph, question, intent_tool)
+        any_trigger = any_trigger or trigger_hit
+        any_intent_scope = any_intent_scope or intent_hit
+        if trigger_hit and intent_hit:
+            matched_sop = sop_id
+        elif intent_hit and not trigger_hit:
+            near_misses.append({
+                "sop_id": sop_id,
+                "reason": "TRIGGER_NOT_HIT",
+                "intent_tool": str(intent_tool or ""),
+                "explicit_trigger_count": len(triggers),
+            })
+        elif trigger_hit and not intent_hit:
+            trigger_only.append({
+                "sop_id": sop_id,
+                "reason": "INTENT_TOOL_NOT_IN_SOP",
+                "matched_triggers": [t for t in triggers if t in str(question or "")],
+                "intent_tool": str(intent_tool or ""),
+            })
+    if matched_sop is not None:
+        source = "explicit_keyword_and_intent_tool"
+    elif any_trigger:
+        source = "explicit_keyword_only"
+    elif any_intent_scope:
+        source = "intent_tool_match_only"
+    else:
+        source = "none"
+    if record and configured != "off":
+        SHADOW_STATS.record_coverage(
+            source=source, near_miss=len(near_misses), trigger_only=len(trigger_only)
+        )
+        from ..observability import METRICS
+        if near_misses:
+            METRICS.inc("sop_shadow_near_miss")
+        if trigger_only:
+            METRICS.inc("sop_shadow_trigger_only")
+    return {
+        "configured_mode": configured,
+        "trigger_hit_source": source,
+        "matched_sop": matched_sop,
+        "unmatched_near_miss": near_misses,
+        "trigger_only_sops": trigger_only,
+        "disclosure": (
+            "覆盖偏差只读披露：负样本不进入 matched/would_block，也不放宽五条升级闸门；"
+            "off 模式不统计覆盖偏差。"
+        ),
+    }
 
 
 def _graph_tool_nodes(graph: Mapping[str, Any]) -> dict[str, str]:
@@ -167,6 +273,7 @@ def enforce_tool_call_guard(
         if isinstance(call, dict)
     ]
     _, graphs = load_sop_graphs()
+    coverage = probe_match_coverage(question, intent_tool, record=False, graphs=graphs)
     for graph in graphs:
         if not _high_confidence_match(graph, question, intent_tool):
             continue
@@ -189,6 +296,8 @@ def enforce_tool_call_guard(
                 "effective_mode": "enforce",
                 "enforcement_mode": "enforce",
                 "match_basis": "explicit_trigger_and_intent_tool_agreement",
+                "trigger_hit_source": coverage["trigger_hit_source"],
+                "unmatched_near_miss": coverage["unmatched_near_miss"],
                 "matched_sop": sop_id,
                 "deviation_type": "TOOL_OUTSIDE_GRAPH",
                 "would_block": True,
@@ -219,6 +328,7 @@ def probe_sop_enforcement(
     writes = _effective_write_tools(registry)
     effective = "shadow" if (configured == "enforce" and writes) else configured
     _, graphs = load_sop_graphs()
+    coverage = probe_match_coverage(question, intent_tool, record=False, graphs=graphs)
     called = [str(name) for name in executed_tools if str(name)]
     for graph in graphs:
         if not _high_confidence_match(graph, question, intent_tool):
@@ -251,6 +361,8 @@ def probe_sop_enforcement(
             "effective_mode": effective,
             "enforcement_mode": "shadow",
             "match_basis": "explicit_trigger_and_intent_tool_agreement",
+            "trigger_hit_source": coverage["trigger_hit_source"],
+            "unmatched_near_miss": coverage["unmatched_near_miss"],
             "matched_sop": sop_id,
             "deviation_type": deviation,
             "would_block": would_block,
@@ -323,11 +435,27 @@ def upgrade_readiness(
 
 def shadow_report(**readiness_kwargs: Any) -> dict[str, Any]:
     """按周误拦率报告的进程内真值源；长期留档由外部采集系统汇总。"""
+    stats = SHADOW_STATS.snapshot()
+    intent_scope_total = stats["matched"] + stats["near_miss"]
     return {
         "window": "process_lifetime",
         "external_aggregation_required": True,
         "configured_mode": enforcement_mode(),
-        "stats": SHADOW_STATS.snapshot(),
+        "stats": stats,
+        "match_coverage": {
+            "coverage_observations": stats["coverage_observations"],
+            "near_miss": stats["near_miss"],
+            "trigger_only": stats["trigger_only"],
+            "by_trigger_source": stats["by_trigger_source"],
+            "near_miss_share_of_intent_matches": (
+                round(stats["near_miss"] / intent_scope_total, 4) if intent_scope_total else 0.0
+            ),
+            "note": (
+                "覆盖偏差由 /chat 与 /chat/stream 的 sop_match_coverage 累计；"
+                "near_miss 是意图工具落在 SOP 范围内但显式触发词未命中的疑似漏命中负样本，"
+                "不进入 matched/would_block，也不放宽五条升级闸门。"
+            ),
+        },
         "upgrade_readiness": upgrade_readiness(**readiness_kwargs),
         "note": (
             "进程内聚合，重启清零；按周影子强制误拦率须由外部采集系统按 7 天窗口汇总，"

@@ -75,6 +75,9 @@ METRIC_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     ("quality", "sop_shadow_would_block_rate", "ratio", "影子强制预计阻断率 = would_block/matched"),
     ("quality", "sop_enforce_blocked", "counter", "强制模式：因图外工具实际阻断的次数"),
     ("quality", "behavior_risk_elevated", "counter", "行为分布偏移监控：风险等级 elevated/high 的次数"),
+    ("quality", "behavior_distribution_shift", "counter", "行为分布偏移监控：滑动窗口类别分布相对基线卡方检验显著偏离次数"),
+    ("quality", "sop_shadow_near_miss", "counter", "影子强制覆盖偏差：意图工具落在 SOP 范围内但显式触发词未命中的疑似漏命中次数"),
+    ("quality", "sop_shadow_trigger_only", "counter", "影子强制覆盖偏差：显式触发词命中但意图工具不在 SOP 范围内的次数"),
     ("suggestions", "created", "counter", "建议创建数"),
     ("suggestions", "approved", "counter", "建议审批通过数"),
     ("suggestions", "executed", "counter", "建议成功执行数"),
@@ -123,6 +126,9 @@ class Metrics:
         self.sop_shadow_required_skipped = _Counter()
         self.sop_enforce_blocked = _Counter()
         self.behavior_risk_elevated = _Counter()
+        self.behavior_distribution_shift = _Counter()
+        self.sop_shadow_near_miss = _Counter()
+        self.sop_shadow_trigger_only = _Counter()
 
     def observe_request(self, seconds: float, status_code: int) -> None:
         with self.lock:
@@ -203,6 +209,9 @@ class Metrics:
                     ),
                     "sop_enforce_blocked": self.sop_enforce_blocked.value,
                     "behavior_risk_elevated": self.behavior_risk_elevated.value,
+                    "behavior_distribution_shift": self.behavior_distribution_shift.value,
+                    "sop_shadow_near_miss": self.sop_shadow_near_miss.value,
+                    "sop_shadow_trigger_only": self.sop_shadow_trigger_only.value,
                 },
                 "suggestions": {
                     "created": suggestion_total,

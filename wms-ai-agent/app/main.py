@@ -47,7 +47,12 @@ from .twin.adapters import (
 from .twin.world_model import evaluate_physical_digital_divergence, world_model_status
 from .twin.validator import validate_suggestion_pre_approval
 from .agent.sop_graph import load_sop_graphs, plan_sop, validate_all_sop_graphs
-from .agent.sop_enforcement import make_enforce_guard, probe_sop_enforcement, shadow_report
+from .agent.sop_enforcement import (
+    make_enforce_guard,
+    probe_match_coverage,
+    probe_sop_enforcement,
+    shadow_report,
+)
 from .agent.behavior_risk import assess_behavior_risk
 from .simulation.engine import (
     ROUTING_STRATEGIES,
@@ -1079,9 +1084,10 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
         intent_tool=result.get("intent_tool"),
         registry=app.state.registry,
     )
+    match_coverage = probe_match_coverage(question, result.get("intent_tool"))
     behavior = assess_behavior_risk(
         question, tool_names, registry=app.state.registry,
-        intent={"tool": result.get("intent_tool")},
+        intent={"tool": result.get("intent_tool")}, session_id=sid,
     )
     _chat_session_commit(
         sid, history, request.message, result["answer"], entities, bool(result.get("irrelevant"))
@@ -1100,6 +1106,7 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
         "context": context_meta,
         "blocking_excluded": result.get("blocking_excluded", []),
         "behavior_risk": behavior,
+        "sop_match_coverage": match_coverage,
     }
     if probe is not None:
         response["sop_enforcement_probe"] = probe
@@ -1174,9 +1181,10 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
                 intent_tool=result.get("intent_tool"),
                 registry=app.state.registry,
             )
+            match_coverage = probe_match_coverage(question, result.get("intent_tool"))
             behavior = assess_behavior_risk(
                 question, tool_names, registry=app.state.registry,
-                intent={"tool": result.get("intent_tool")},
+                intent={"tool": result.get("intent_tool")}, session_id=sid,
             )
             _chat_session_commit(
                 sid, history, request.message, result["answer"], entities,
@@ -1196,6 +1204,7 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
                 "context": context_meta,
                 "blocking_excluded": result.get("blocking_excluded", []),
                 "behavior_risk": behavior,
+                "sop_match_coverage": match_coverage,
             }
             if probe is not None:
                 payload["sop_enforcement_probe"] = probe
