@@ -226,31 +226,29 @@ def apply_degradation(
         ]
     # 第 36 轮：主评估按 sku_id 聚合，降级分支原按 sku_code 字符串聚合会在
     # 同码多 SKU 或空码兜底时混算；现优先按 sku_id，仅对无 sku_id 的旧结果行退回 code。
+    # 第 91 轮 D4：窗口锚点必须统一为 as_of.date() 往前 28 天。旧实现用「遍历到的首条
+    # 出库日」当窗口末端，若首条出库远早于 as_of（如按时间升序的流水），会把陈年
+    # 出库计入「近 28 天历史日均」，与 method_display 口径严重不符。
+    as_of_day = as_of.date()
+    window = [as_of_day - timedelta(days=offset) for offset in range(28)]
+    day_index = {day: index for index, day in enumerate(window)}
     daily_by_sku: dict[int, list[Decimal]] = {}
     daily_by_code: dict[str, list[Decimal]] = {}
     for movement in movements:
-        if not _is_outbound(movement) or not movement.occurred_at or movement.occurred_at.date() > as_of.date():
+        if not _is_outbound(movement) or not movement.occurred_at:
+            continue
+        moved_day = movement.occurred_at.date()
+        index = day_index.get(moved_day)
+        if index is None:
             continue
         sid = movement.sku_id
         if sid not in daily_by_sku:
-            window = [movement.occurred_at.date() - timedelta(days=offset) for offset in range(28)]
-            daily_by_sku[sid] = [
-                sum((abs(item.quantity) for item in movements
-                     if item.sku_id == sid
-                     and item.occurred_at and item.occurred_at.date() == day and _is_outbound(item)),
-                    Decimal("0"))
-                for day in window
-            ]
+            daily_by_sku[sid] = [Decimal("0")] * 28
+        daily_by_sku[sid][index] += abs(movement.quantity)
         code = movement.sku_code or movement.sku_name or str(sid)
         if code not in daily_by_code:
-            window = [movement.occurred_at.date() - timedelta(days=offset) for offset in range(28)]
-            daily_by_code[code] = [
-                sum((abs(item.quantity) for item in movements
-                     if (item.sku_code or item.sku_name or str(item.sku_id)) == code
-                     and item.occurred_at and item.occurred_at.date() == day and _is_outbound(item)),
-                    Decimal("0"))
-                for day in window
-            ]
+            daily_by_code[code] = [Decimal("0")] * 28
+        daily_by_code[code][index] += abs(movement.quantity)
     if no_label and not degraded:
         return [
             {

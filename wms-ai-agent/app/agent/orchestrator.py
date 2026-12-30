@@ -611,7 +611,12 @@ class Orchestrator:
 
         def _result(answer: str, executed: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
             return _answer_result(
-                answer, executed, intent_tool=(intent or {}).get("tool"), **extra
+                answer, executed,
+                intent_tool=(intent or {}).get("tool"),
+                # 第 91 轮 D8：把一致性分歧信号透出给 /chat 的行为风险评分，
+                # 否则 behavior_risk.assess_behavior_risk 的 INTENT_DISAGREEMENT 永不触发。
+                intent_disagreement=bool((intent or {}).get("disagreement")),
+                **extra,
             )
 
         emit("intent", "正在理解您的问题…")
@@ -668,6 +673,10 @@ class Orchestrator:
 
 
         tool_calls, intent = await _route_by_meaning(question, tool_calls, self.registry, self.client)
+        # 第 91 轮 D7：语义纠正/合成调用必须与 follow_up 送回 LLM 的 assistant 消息同步；
+        # 否则 assistant.tool_calls 仍指向被丢弃的未注册工具，而 role=tool 返回纠正后的名称。
+        if isinstance(assistant_message, dict):
+            assistant_message["tool_calls"] = list(tool_calls)
         # 只缓存首轮模型直接给出的合法工具调用；经分类器纠正的结果不缓存，避免固化误判。
         if (
             cached_calls is None

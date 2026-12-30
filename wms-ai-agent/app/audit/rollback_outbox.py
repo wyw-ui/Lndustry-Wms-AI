@@ -82,6 +82,24 @@ def claim_rollback(
     return outbox_id
 
 
+def update_outbox_payload(
+    cursor: Any,
+    execution_config: Any,
+    outbox_id: int,
+    payload: Mapping[str, Any],
+) -> None:
+    """在同一业务库本地事务内补全 outbox payload（如实际回写的 applied 清单）。
+
+    占位先于快照回写写入，因此 applied 只能在回写完成后补写；
+    补写与回写同事务提交，保证崩溃后中继补投能拿到与同步投递一致的审计明细。
+    """
+    cursor.execute(
+        f"UPDATE {outbox_table_name(execution_config)} SET `payload_json` = %s "
+        "WHERE `id` = %s AND `status` = %s",
+        (json.dumps(dict(payload), ensure_ascii=False, default=str), outbox_id, STATUS_PENDING),
+    )
+
+
 def mark_outbox_attempt(
     cursor: Any,
     execution_config: Any,

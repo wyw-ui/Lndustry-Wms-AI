@@ -54,7 +54,7 @@ def evaluate_savings_demotion(
     try:
         import yaml
         review_cfg = yaml.safe_load(review_cfg_path.read_text(encoding="utf-8")) or {}
-    except (OSError, ValueError, ImportError):
+    except Exception:  # noqa: BLE001 - YAML 损坏/解析异常时保守回退空配置，不影响健康接口
         review_cfg = {}
     if not isinstance(review_cfg, dict):
         review_cfg = {}

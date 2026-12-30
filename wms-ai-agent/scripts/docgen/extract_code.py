@@ -15,7 +15,7 @@ KEEP_FULL_LINES = {
 # 生成器与 CI 共用同一份真源；anchor 用于检测行号漂移，漂移即报错而非输出错段。
 LINE_SPANS = {
     ('app/algorithms/intelligence.py', 'cross_warehouse_shortage_consumption'): (
-        1160, 1171, 'shortage_details = _warehouse_shortage_details',
+        1162, 1173, 'shortage_details = _warehouse_shortage_details',
     ),
     ('app/twin/adapters.py', 'opc_ua_read_status_unknown'): (
         268, 299, 'def read_status(',

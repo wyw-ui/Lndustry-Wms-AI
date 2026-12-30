@@ -105,26 +105,25 @@ class ToolRegistry:
             raise ValueError("该能力不接受参数，请直接提问或按表单填写后再提交。")
         # P3-3：软边界统一 clamp + warnings；硬边界 minimum/maximum 仍严格报错不静默改值。
         coercion_warnings: list[str] = []
-        normalized_args: dict[str, Any] = {}
+        # 第 91 轮 D1：先按 schema 强转，再执行软边界 clamp。
+        # 旧实现只对原始 int/float 做 clamp，LLM 传字符串数字（如 "999"）会绕过
+        # soft_maximum 直接进入 handler，造成参数校验绕过；强转后再 clamp 消除该缝隙。
+        args: dict[str, Any] = {}
         for key, value in raw_args.items():
             if key not in properties:
                 continue
             schema = properties.get(key) or {}
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
+            coerced = _coerce_value(key, value, schema)
+            if isinstance(coerced, (int, float)) and not isinstance(coerced, bool):
                 soft_min = schema.get("soft_minimum")
                 soft_max = schema.get("soft_maximum")
-                if soft_min is not None and value < soft_min:
-                    coercion_warnings.append(f"参数 {key}={value} 低于软下限 {soft_min}，已 clamp 到 {soft_min}")
-                    value = soft_min
-                if soft_max is not None and value > soft_max:
-                    coercion_warnings.append(f"参数 {key}={value} 高于软上限 {soft_max}，已 clamp 到 {soft_max}")
-                    value = soft_max
-            normalized_args[key] = value
-        # LLM 偶尔会补出不存在的参数或把数字写成字符串；先按声明收敛，再校验必填。
-        args = {
-            key: _coerce_value(key, value, properties.get(key) or {})
-            for key, value in normalized_args.items()
-        }
+                if soft_min is not None and coerced < soft_min:
+                    coercion_warnings.append(f"参数 {key}={coerced} 低于软下限 {soft_min}，已 clamp 到 {soft_min}")
+                    coerced = soft_min
+                if soft_max is not None and coerced > soft_max:
+                    coercion_warnings.append(f"参数 {key}={coerced} 高于软上限 {soft_max}，已 clamp 到 {soft_max}")
+                    coerced = soft_max
+            args[key] = coerced
         missing: list[str] = []
         for key in required:
             value = args.get(key)

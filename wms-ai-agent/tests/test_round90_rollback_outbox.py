@@ -159,6 +159,11 @@ class FakeConnection:
         if sql.startswith("UPDATE `wms_inventory` SET"):
             state["inventory"][str(params[-1])] = params[0]
             return
+        if sql.startswith("UPDATE `wms_ai_rollback_outbox` SET `payload_json` = %s"):
+            for row in state["outbox"]:
+                if row["id"] == params[1] and row["status"] == params[2]:
+                    row["payload_json"] = params[0]
+            return
         if sql.startswith("UPDATE `wms_ai_rollback_outbox` SET `status`=%s"):
             for row in state["outbox"]:
                 if row["id"] == params[1]:
@@ -321,6 +326,11 @@ class TestRollbackOutbox(unittest.TestCase):
         self.assertEqual(relay["delivered"], [1])
         self.assertEqual(self.db.audit["suggestion"][1]["status"], "rolled_back")
         self.assertEqual(len(self.db.audit["approval_log"]), 1)
+        # 第 91 轮 D6：中继补投的审计明细必须保留实际回写清单，与同步投递一致
+        self.assertEqual(
+            json.loads(self.db.audit["approval_log"][0]["detail"])["applied"],
+            [{"table": "wms_inventory", "key": 10}],
+        )
         self.assertEqual(self.db.business["outbox"][0]["status"], "delivered")
         self.assertEqual(store.drain_rollback_outbox(config)["scanned"], 0)
 

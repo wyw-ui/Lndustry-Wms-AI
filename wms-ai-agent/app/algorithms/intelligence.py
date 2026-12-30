@@ -325,7 +325,7 @@ def forecast_demand(
             else:
                 method_core = (
                     "按完整日期窗口补零 + 前后半段移动平均 + 平滑趋势"
-                    f"（分母 max(early, early_floor={early_floor})，钳制 [{trend_min},{trend_max}]，区间 [{low_pct},{high_pct}]）"
+                    f"（分母 max(early, early_floor={early_floor})，钳制 [{trend_min},{trend_max}]）"
                 )
                 if early <= early_floor:
                     method_core += f"；历史基线过低，趋势已钳制到 {trend_max}，可能低估新品爆发"
@@ -429,7 +429,10 @@ def forecast_demand(
                 )
         low = forecast * low_pct
         high = forecast * high_pct
+        # 第 91 轮 D5：倍率回显必须反映最终生效的 low_pct/high_pct，
+        # 残差分位数模式下不能继续回显配置里已被覆盖的经验包络倍率。
         method_core += (
+            f"；区间倍率 [{low_pct},{high_pct}]"
             f"；区间来源={interval_source}"
             + (
                 "（基于训练期残差分位数，仍需现场留出回测标定）"

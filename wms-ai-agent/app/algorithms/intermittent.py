@@ -269,7 +269,7 @@ def method_comparison_matrix(
             key=lambda name: rows[name]["mase"],
         )
         best_mase = mase_ranked[0] if mase_ranked else None
-        configured = cfg.get("method_route", {}).get(cls, _DEFAULT_ROUTE.get(cls, "mean"))
+        configured = (cfg.get("method_route") or {}).get(cls, _DEFAULT_ROUTE.get(cls, "mean"))
         configured_row = rows.get(configured) or {}
         comparison[cls] = {
             "sku_count": class_counts.get(cls, 0),

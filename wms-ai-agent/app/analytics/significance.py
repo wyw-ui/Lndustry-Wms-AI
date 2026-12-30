@@ -113,12 +113,14 @@ def paired_ab_test(
     boot_means: list[float] = []
     boot_pct: list[float] = []
     for _ in range(max(100, int(bootstrap_iterations))):
-        sample = [diffs[rng.randrange(n)] for _ in range(n)]
-        m = sum(sample) / n
+        # 第 91 轮 D3：分子（成对差值均值）与分母（基线均值）必须来自同一次
+        # bootstrap 重采样索引；旧实现各抽一次独立样本，导致改善率 CI 口径失真。
+        indices = [rng.randrange(n) for _ in range(n)]
+        m = sum(diffs[i] for i in indices) / n
         boot_means.append(m)
-        base_sum = sum(pairs[rng.randrange(n)][0] for _ in range(n))
-        if base_sum != 0:
-            boot_pct.append(m / abs(base_sum / n) * 100)
+        boot_base_mean = sum(pairs[i][0] for i in indices) / n
+        if boot_base_mean != 0:
+            boot_pct.append(m / abs(boot_base_mean) * 100)
     boot_means.sort()
     boot_pct.sort()
 
@@ -152,7 +154,10 @@ def paired_ab_test(
         "p_value": round(p_value, 6),
         "cohen_d": round(cohen_d, 6),
         "ci95_mean_diff": [percentile(boot_means, 0.025), percentile(boot_means, 0.975)],
-        "ci95_improvement_pct": [percentile(boot_pct, 0.025), percentile(boot_pct, 0.975)],
+        # 基线均值恒为 0 时改善率无定义，返回 None 而不是伪 0 区间。
+        "ci95_improvement_pct": (
+            [percentile(boot_pct, 0.025), percentile(boot_pct, 0.975)] if boot_pct else None
+        ),
         "significant": significant,
         "statistical_conclusion_allowed": adequate,
         # P3-C：明确输出统计功效状态，避免真实执行小样本被误读为"A/B 已验证"。

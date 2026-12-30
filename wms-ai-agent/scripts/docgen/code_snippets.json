@@ -73,11 +73,11 @@
   },
   "app/adapters/sql_adapter.py": {
     "SqlAdapter": {
-      "start": 229,
-      "end": 904,
+      "start": 499,
+      "end": 1176,
       "shown": [
-        229,
-        248
+        499,
+        518
       ],
       "truncated": true,
       "text": "class SqlAdapter(WmsAdapter):\n\n    def __init__(self, config: AdapterConfig, connection_kwargs: Mapping[str, Any] | None = None):\n        self.config = config\n        self.connection_kwargs: dict[str, Any] = dict(\n            connection_kwargs if connection_kwargs is not None else config.connection_kwargs(os.environ)\n        )\n\n\n    def _alias(self, entity: str) -> str:\n        return f\"t_{entity}\"\n\n    def _qualified_table(self, entity: str) -> str:\n        table = self.config.tables.get(entity)\n        if not table:\n            raise AdapterError(f\"适配器 {self.config.name} 未映射实体 {entity!r}\")\n        return f\"{_ident(self.config.database)}.{_ident(table)}\"\n\n    def _column(self, entity: str, field: str) -> str:\n        columns = self.config.columns.get(entity, {})"
@@ -116,7 +116,7 @@
     },
     "SampleVisionAdapter": {
       "start": 320,
-      "end": 368,
+      "end": 372,
       "shown": [
         320,
         339
@@ -257,11 +257,11 @@
   },
   "app/agent/orchestrator.py": {
     "_route_by_meaning": {
-      "start": 167,
-      "end": 274,
+      "start": 170,
+      "end": 277,
       "shown": [
-        167,
-        186
+        170,
+        189
       ],
       "truncated": true,
       "text": "async def _route_by_meaning(\n    question: str,\n    tool_calls: list[dict[str, Any]],\n    registry: ToolRegistry,\n    client: OllamaClient,\n) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:\n    \"\"\"主模型优先；分类器只在低置信度时兜底，且逐个调用纠正、不去重掉其他意图。\"\"\"\n    valid_names = set(registry.names())\n    calls = [call for call in tool_calls if isinstance(call, dict)]\n    # P0-5 / P0-B（第 39 轮）：疑似 Prompt 注入时禁用分类器兜底，且与非注入路径同构地\n    # 只保留已注册工具调用——绝不能因为「注入路径」反而放宽到未注册工具。\n    # 决策点披露：注入疑似时 intent.tool=None，上层 answer() 走 irrelevant=True 拒答，\n    # 不执行任何工具调用（含被劫持的 unknown 工具），也不回退到主模型原始 tool_calls。\n    if suspects_injection(question):\n        from ..observability import METRICS\n        METRICS.inc(\"intent_injection_suspected\")\n        known_only = [\n            call for call in calls\n            if str((call.get(\"function\") or {}).get(\"name\") or \"\") in valid_names\n        ]"
@@ -269,11 +269,11 @@
   },
   "app/tools/registry.py": {
     "ToolRegistry": {
-      "start": 68,
-      "end": 175,
+      "start": 72,
+      "end": 179,
       "shown": [
-        68,
-        87
+        72,
+        91
       ],
       "truncated": true,
       "text": "class ToolRegistry:\n    def __init__(self) -> None:\n        self._definitions: dict[str, ToolDefinition] = {}\n        self._handlers: dict[str, Callable[..., Any]] = {}\n\n    def register(self, definition: ToolDefinition, handler: Callable[..., Any]) -> None:\n        if definition.name in self._definitions:\n            raise ValueError(f\"工具重复注册: {definition.name}\")\n        self._definitions[definition.name] = definition\n        self._handlers[definition.name] = handler\n\n    def names(self) -> list[str]:\n        return sorted(self._definitions)\n\n    def definitions(self) -> list[ToolDefinition]:\n        return [self._definitions[name] for name in self.names()]\n\n    def get(self, name: str) -> ToolDefinition:\n        return self._definitions[name]\n"
@@ -306,7 +306,7 @@
   "app/simulation/engine.py": {
     "run_simulation": {
       "start": 74,
-      "end": 622,
+      "end": 643,
       "shown": [
         74,
         93
@@ -318,7 +318,7 @@
   "app/algorithms/intelligence.py": {
     "forecast_demand": {
       "start": 90,
-      "end": 511,
+      "end": 514,
       "shown": [
         90,
         109
@@ -327,94 +327,94 @@
       "text": "def forecast_demand(\n    movements: list[StockMovement],\n    sku_code: str | None = None,\n    days: int = 7,\n    params: dict[str, Any] | None = None,\n    as_of: datetime | None = None,\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    early_floor = _dec(cfg.get(\"early_floor\", cfg.get(\"trend_smoothing\", 1.0)))\n    trend_min = _dec(cfg.get(\"trend_min\", -0.9))\n    trend_max = _dec(cfg.get(\"trend_max\", 2.0))\n    low_pct = _dec(cfg.get(\"confidence_low_pct\", 0.8))\n    high_pct = _dec(cfg.get(\"confidence_high_pct\", 20.0))\n    season_period = max(1, int(cfg.get(\"seasonal_period_days\", 7) or 7))\n    min_season_samples = max(2, int(cfg.get(\"min_seasonal_samples\", 14) or 14))\n    seasonal_blend = _dec(cfg.get(\"seasonal_blend\", 0.4))\n    seasonal_blend = max(Decimal(\"0\"), min(seasonal_blend, Decimal(\"1\")))\n    # P1-2：interval_mode 默认 auto——有足量历史样本（≥min_season_samples）时自动用\n    # 训练期滚动留出残差 τ 经验分位数区间（非参数化统计置信区间）；样本不足时才降级固定包络并明确披露。\n    # 显式 envelope/residual 可覆盖自动选择；short_window_weight>0 令短窗斜率参与趋势。"
     },
     "predict_stockout": {
-      "start": 708,
-      "end": 857,
+      "start": 711,
+      "end": 860,
       "shown": [
-        708,
-        727
+        711,
+        730
       ],
       "truncated": true,
       "text": "def predict_stockout(\n    forecasts: list[dict[str, Any]],\n    inventory: list[InventoryItem],\n    warnings: list[StockWarning],\n    horizon_days: int = 14,\n    receipts: list[InboundReceipt] | None = None,\n    params: dict[str, Any] | None = None,\n    as_of: datetime | None = None,\n) -> list[dict[str, Any]]:\n    horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))\n    cfg = params or {}\n    risk_high_days = Decimal(str(cfg.get(\"risk_high_days\", 7)))\n    risk_medium_days = Decimal(str(cfg.get(\"risk_medium_days\", 14)))\n    warning_by_sku: dict[int, list[StockWarning]] = defaultdict(list)\n    for warning in warnings:\n        warning_by_sku[warning.sku_id].append(warning)\n    stock_by_sku: dict[int, Decimal] = defaultdict(lambda: Decimal(\"0\"))\n    for item in inventory:\n        stock_by_sku[item.sku_id] += item.available_qty\n    transit = _in_transit_summary(receipts, params, as_of=as_of)"
     },
     "suggest_replenishment": {
-      "start": 860,
-      "end": 1254,
+      "start": 863,
+      "end": 1257,
       "shown": [
-        860,
-        879
+        863,
+        882
       ],
       "truncated": true,
       "text": "def suggest_replenishment(\n    forecasts: list[dict[str, Any]],\n    inventory: list[InventoryItem],\n    warnings: list[StockWarning],\n    lead_time_days: int = 3,\n    horizon_days: int = 14,\n    receipts: list[InboundReceipt] | None = None,\n    params: dict[str, Any] | None = None,\n    as_of: datetime | None = None,\n) -> list[dict[str, Any]]:\n    horizon_days = max(1, int(horizon_days if horizon_days is not None else 14))\n    lead_time_days = max(0, int(lead_time_days if lead_time_days is not None else 0))\n    stock_by_sku: dict[int, Decimal] = defaultdict(lambda: Decimal(\"0\"))\n    for item in inventory:\n        stock_by_sku[item.sku_id] += item.available_qty\n    warning_by_sku: dict[int, StockWarning] = {}\n    warning_by_sku_warehouse: dict[tuple[int, str], StockWarning] = {}\n    for warning in warnings:\n        warning_by_sku.setdefault(warning.sku_id, warning)\n        if warning.warehouse_code:"
     },
     "suggest_transfer": {
-      "start": 1257,
-      "end": 1428,
+      "start": 1260,
+      "end": 1431,
       "shown": [
-        1257,
-        1276
+        1260,
+        1279
       ],
       "truncated": true,
       "text": "def suggest_transfer(\n    inventory: list[InventoryItem],\n    tasks: list[TaskRecord],\n    warnings: list[StockWarning],\n    sku_code: str | None = None,\n    forecasts: list[dict[str, Any]] | None = None,\n    params: dict[str, Any] | None = None,\n    receipts: list[InboundReceipt] | None = None,\n    as_of: datetime | None = None,\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    inbound_cfg = cfg.get(\"inbound\") if isinstance(cfg.get(\"inbound\"), dict) else cfg\n    transit = _in_transit_by_warehouse(receipts, inbound_cfg, as_of=as_of)\n    max_out_ratio = _dec(cfg.get(\"max_out_ratio\", 0.3))\n    raw_lead_time = cfg.get(\"lead_time_days\", 3)\n    try:\n        lead_time_days = max(1, int(raw_lead_time))\n    except (TypeError, ValueError):\n        lead_time_days = 3\n    stock: dict[tuple[int, str], Decimal] = defaultdict(lambda: Decimal(\"0\"))"
     },
     "forecast_labor": {
-      "start": 1431,
-      "end": 1527,
+      "start": 1434,
+      "end": 1530,
       "shown": [
-        1431,
-        1450
+        1434,
+        1453
       ],
       "truncated": true,
       "text": "def forecast_labor(\n    orders: list[FulfillmentOrder],\n    tasks: list[TaskRecord],\n    warehouse_code: str | None = None,\n    days: int = 7,\n    params: dict[str, Any] | None = None,\n    as_of: datetime | None = None,\n) -> dict[str, Any]:\n    cfg = params or {}\n    w_order = float(cfg.get(\"weight_per_order\", 0.35))\n    w_task = float(cfg.get(\"weight_per_task\", 0.5))\n    w_line = float(cfg.get(\"weight_per_pick_line\", 0))\n    shift_hours = float(cfg.get(\"shift_hours\", 8))\n    horizon = max(1, min(int(days if days is not None else 7), 90))\n    cutoff = as_of.date() if as_of else None\n    filtered_orders = [\n        order for order in orders\n        if (not warehouse_code or order.warehouse_code == warehouse_code)\n        and (cutoff is None or not order.created_at or order.created_at.date() <= cutoff)\n    ]"
     },
     "detect_anomalies": {
-      "start": 1530,
-      "end": 1743,
+      "start": 1533,
+      "end": 1746,
       "shown": [
-        1530,
-        1549
+        1533,
+        1552
       ],
       "truncated": true,
       "text": "def detect_anomalies(\n    receipts: list[InboundReceipt],\n    checks: list[CheckResult],\n    tasks: list[TaskRecord],\n    params: dict[str, Any] | None = None,\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    abnormal_statuses = {\n        int(value)\n        for value in cfg.get(\"task_abnormal_statuses\", [5, 6, 7, 8, 9])\n        if str(value).strip() != \"\"\n    }\n    inbound_cfg = cfg.get(\"inbound\") if isinstance(cfg.get(\"inbound\"), dict) else cfg\n    transit_statuses = {\n        int(value)\n        for value in inbound_cfg.get(\"in_transit_statuses\", [1, 2])\n        if str(value).strip() != \"\"\n    }\n    known_statuses = {\n        int(value)"
     },
     "predict_fulfillment_risk": {
-      "start": 1746,
-      "end": 1858,
+      "start": 1749,
+      "end": 1861,
       "shown": [
-        1746,
-        1765
+        1749,
+        1768
       ],
       "truncated": true,
       "text": "def predict_fulfillment_risk(\n    orders: list[FulfillmentOrder], params: dict[str, Any] | None = None\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    high_delay_hours = float(cfg.get(\"high_delay_hours\", 24))\n    cancel_statuses = {\n        int(value)\n        for value in cfg.get(\"cancel_statuses\", [0])\n        if str(value).strip() != \"\"\n    }\n    # 单据状态与任务状态必须分开判定：9=已出库是订单正常终态，不能当异常。\n    # 兼容旧配置：新键缺失时回退 abnormal_statuses，且订单口径剔除终态 9。\n    legacy = cfg.get(\"abnormal_statuses\")\n    order_raw = cfg.get(\"order_abnormal_statuses\", legacy if legacy is not None else [5, 6, 8])\n    task_raw = cfg.get(\"task_abnormal_statuses\", legacy if legacy is not None else [5, 6, 7, 8, 9])\n    order_abnormal_statuses = {\n        int(value) for value in order_raw or [] if str(value).strip() != \"\"\n    }\n    task_abnormal_statuses = {\n        int(value) for value in task_raw or [] if str(value).strip() != \"\""
     },
     "predict_maintenance": {
-      "start": 1861,
-      "end": 2003,
+      "start": 1864,
+      "end": 2006,
       "shown": [
-        1861,
-        1880
+        1864,
+        1883
       ],
       "truncated": true,
       "text": "def predict_maintenance(\n    devices: list[Device],\n    records: list[MaintenanceRecord],\n    as_of: datetime | None = None,\n    params: dict[str, Any] | None = None,\n) -> list[dict[str, Any]]:\n    cfg = params or {}\n    high_ratio = float(cfg.get(\"high_risk_interval_ratio\", 1.2))\n    medium_ratio = float(cfg.get(\"medium_risk_cycle_ratio\", 0.8))\n    by_device: dict[int, list[MaintenanceRecord]] = defaultdict(list)\n    for record in records:\n        by_device[record.device_id].append(record)\n    results: list[dict[str, Any]] = []\n    for device in devices:\n        items = by_device.get(device.id, [])\n        if not items:\n            continue\n        # 无 report_time 的记录不参与排序、间隔、“近 N 次”文案和平均值，单独披露。\n        dated_items = [record for record in items if record.report_time]\n        # P2-6 / P2-A：重复 report_time 会产生 0 天间隔拉低均值，先按时间去重。"
     },
     "suggest_pick_path": {
-      "start": 2026,
-      "end": 2197,
+      "start": 2029,
+      "end": 2206,
       "shown": [
-        2026,
-        2045
+        2029,
+        2048
       ],
       "truncated": true,
       "text": "def suggest_pick_path(\n    wave_no: str | None,\n    locations: list[Location],\n    pick_codes: list[str],\n    tasks: list[TaskRecord],\n    devices: list[Device] | None = None,\n    routing_strategy: str = \"NEAREST\",\n    params: dict[str, Any] | None = None,\n) -> dict[str, Any]:\n    cfg = params or {}\n    active_filter_note = \"\"\n    raw_active = cfg.get(\"active_task_statuses\")\n    if raw_active is not None:\n        active_statuses: set[int] = set()\n        for value in raw_active or []:\n            try:\n                active_statuses.add(int(value))\n            except (TypeError, ValueError):\n                continue\n        filtered = [task for task in tasks if task.status in active_statuses]"
     },
     "cross_warehouse_shortage_consumption": {
-      "start": 1160,
-      "end": 1171,
+      "start": 1162,
+      "end": 1173,
       "shown": [
-        1160,
-        1171
+        1162,
+        1173
       ],
       "truncated": false,
-      "text": "        shortage_details = _warehouse_shortage_details(sku_id, inventory, warnings)\n        shortages = [text for text, _gap in shortage_details]\n        if shortages and single_warehouse is None:\n            # 跨仓全局聚合掩盖单仓缺口：trigger 升级。\n            # 口径开关 cross_warehouse_shortage_policy:\n            #   max_gap（默认，兼容既有验收）= 补货量抬到最大单仓缺口，保守但可能过量；\n            #   net_gap = 补货量按「总缺口 - 可调拨富余」的净缺口，要求先调拨后补货。\n            # 现场确认「先调拨后补货」流程后改为 net_gap，可避免总库存过剩。\n            trigger = \"单仓缺口（全局聚合掩盖）\"\n            max_gap = max((gap for _text, gap in shortage_details), default=Decimal(\"0\"))\n            policy_cfg = params or {}\n            policy = str("
+      "text": "            transit_note = \"无在途入库单据\"\n        shortage_details = _warehouse_shortage_details(sku_id, inventory, warnings)\n        shortages = [text for text, _gap in shortage_details]\n        if shortages and single_warehouse is None:\n            # 跨仓全局聚合掩盖单仓缺口：trigger 升级。\n            # 口径开关 cross_warehouse_shortage_policy:\n            #   max_gap（默认，兼容既有验收）= 补货量抬到最大单仓缺口，保守但可能过量；\n            #   net_gap = 补货量按「总缺口 - 可调拨富余」的净缺口，要求先调拨后补货。\n            # 现场确认「先调拨后补货」流程后改为 net_gap，可避免总库存过剩。\n            trigger = \"单仓缺口（全局聚合掩盖）\"\n            max_gap = max((gap for _text, gap in shortage_details), default=Decimal(\"0\"))\n            policy_cfg = params or {}"
     }
   },
   "app/algorithms/reslot.py": {
@@ -465,51 +465,51 @@
   },
   "app/main.py": {
     "build_context_window": {
-      "start": 450,
-      "end": 472,
+      "start": 479,
+      "end": 501,
       "shown": [
-        450,
-        469
+        479,
+        498
       ],
       "truncated": true,
       "text": "def build_context_window(\n    history: list[dict[str, Any]],\n    token_budget: int = CHAT_CONTEXT_TOKEN_BUDGET,\n    recent_turns: int = CHAT_CONTEXT_RECENT_TURNS,\n) -> tuple[list[dict[str, Any]], str, bool]:\n    \"\"\"按 token 预算从最近一轮向前裁剪，返回 (选中轮次, 早期摘要, 是否裁剪)。\"\"\"\n    selected: list[dict[str, Any]] = []\n    used = 0\n    for turn in list(history[-recent_turns:])[::-1]:\n        q = str(turn.get(\"q\") or \"\")[:300]\n        a = str(turn.get(\"a\") or \"\")[:300]\n        cost = estimate_tokens(f\"用户：{q}\\n助手：{a}\")\n        if selected and used + cost > token_budget:\n            break\n        selected.append({\"q\": q, \"a\": a})\n        used += cost\n        if used >= token_budget:\n            break\n    selected.reverse()\n    truncated = len(selected) < min(len(history), recent_turns)"
     },
     "_blocking_suggestion_items": {
-      "start": 761,
-      "end": 778,
+      "start": 834,
+      "end": 851,
       "shown": [
-        761,
-        778
+        834,
+        851
       ],
       "truncated": false,
       "text": "def _blocking_suggestion_items(content: dict[str, Any]) -> list[int]:\n    \"\"\"P0-3：返回建议内容中因立库物理约束超限/未标定而阻断进入建议中心的波次号。\"\"\"\n    if not isinstance(content, dict):\n        return []\n    rows = content.get(\"data\")\n    if not isinstance(rows, list):\n        return []\n    blocked: list[int] = []\n    for row in rows:\n        if not isinstance(row, dict):\n            continue\n        diagnostics = row.get(\"physical_diagnostics\")\n        if isinstance(diagnostics, dict) and (\n            diagnostics.get(\"blocking\") is True\n            or diagnostics.get(\"suggestion_center_whitelisted\") is False\n        ):\n            blocked.append(int(row.get(\"wave_index\") or len(blocked) + 1))\n    return blocked"
     },
     "_sse_error_frame": {
-      "start": 1039,
-      "end": 1058,
+      "start": 1161,
+      "end": 1182,
       "shown": [
-        1039,
-        1058
+        1161,
+        1180
       ],
-      "truncated": false,
-      "text": "def _sse_error_frame(exc: Exception) -> dict[str, Any]:\n    \"\"\"P3-5 SSE 标准错误帧：{code, message, recoverable}，前端按帧处理而非断流。\"\"\"\n    name = type(exc).__name__\n    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or \"timeout\" in name.lower():\n        code, recoverable = \"AGENT_TIMEOUT\", True\n    elif isinstance(exc, (ValueError, KeyError, TypeError)):\n        code, recoverable = \"AGENT_BAD_REQUEST\", False\n    elif isinstance(exc, PermissionError):\n        code, recoverable = \"AGENT_FORBIDDEN\", False\n    else:\n        code, recoverable = \"AGENT_INTERNAL_ERROR\", True\n    message = f\"Agent 执行失败 [{name}]: {exc or '无错误详情'}\"\n    return {\n        \"stage\": \"error\",\n        \"code\": code,\n        \"message\": message,\n        \"recoverable\": recoverable,\n        # 兼容旧前端读取 text 字段\n        \"text\": message,\n    }"
+      "truncated": true,
+      "text": "def _sse_error_frame(exc: Exception) -> dict[str, Any]:\n    \"\"\"P3-5 SSE 标准错误帧：{code, message, recoverable}，前端按帧处理而非断流。\"\"\"\n    name = type(exc).__name__\n    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or \"timeout\" in name.lower():\n        code, recoverable = \"AGENT_TIMEOUT\", True\n    elif isinstance(exc, (ValueError, KeyError, TypeError)):\n        code, recoverable = \"AGENT_BAD_REQUEST\", False\n    elif isinstance(exc, PermissionError):\n        code, recoverable = \"AGENT_FORBIDDEN\", False\n    else:\n        code, recoverable = \"AGENT_INTERNAL_ERROR\", True\n    # 与同步 /chat 和工具层一致：异常原文只进日志，避免经 SSE 暴露表名/路径/配置。\n    logger.exception(\"流式 Agent 执行失败\")\n    message = f\"Agent 执行失败 [{name}]：详细原因已记录日志，请稍后重试或联系管理员\"\n    return {\n        \"stage\": \"error\",\n        \"code\": code,\n        \"message\": message,\n        \"recoverable\": recoverable,\n        # 兼容旧前端读取 text 字段"
     },
     "_stale_info": {
-      "start": 1470,
-      "end": 1484,
+      "start": 1626,
+      "end": 1640,
       "shown": [
-        1470,
-        1484
+        1626,
+        1640
       ],
       "truncated": false,
       "text": "def _stale_info(row: Mapping[str, Any] | None) -> dict[str, Any] | None:\n    \"\"\"P3-10：从 reject_reason 识别过期建议，给出标红/禁止确认/重新生成口径。\"\"\"\n    if not isinstance(row, Mapping):\n        return None\n    reason = str(row.get(\"reject_reason\") or \"\")\n    if not reason.startswith(STALE_PREFIX):\n        return None\n    return {\n        \"expired\": True,\n        \"display\": \"mark_red\",\n        \"hide_from_confirm\": True,\n        \"recalculation_required\": True,\n        \"reason\": reason,\n        \"user_guidance\": \"业务对象状态已变化，建议已失效并标红；请重新提问生成最新建议，勿直接执行旧建议。\",\n    }"
     },
     "_ocr_manual_entry_payload": {
-      "start": 2226,
-      "end": 2245,
+      "start": 2434,
+      "end": 2453,
       "shown": [
-        2226,
-        2245
+        2434,
+        2453
       ],
       "truncated": false,
       "text": "def _ocr_manual_entry_payload(error: str) -> dict[str, Any]:\n    \"\"\"P3-13：OCR 失败的人工降级入口，明确要求人工录入文本再核对，绝不自动写库。\"\"\"\n    return {\n        \"ok\": False,\n        \"degraded\": True,\n        \"manual_entry_required\": True,\n        \"code\": \"OCR_MANUAL_ENTRY_REQUIRED\",\n        \"message\": \"OCR 识别失败或未完成，已转人工录入单据文本再核对；本次不写业务库。\",\n        \"error\": error,\n        \"manual_entry_template\": {\n            \"receipt\": {\"text\": \"\"},\n            \"shipment\": {\"text\": \"\"},\n            \"invoice\": {\"text\": \"\"},\n        },\n        \"next_step\": (\n            \"人工按收货单/发货单/发票原文填写 receipt/shipment/invoice 的 text 字段后\"\n            \"重新调用 /ocr/reconcile；若存在 blocking 差异可设 create_suggestion=true 登记审计建议\"\n        ),\n        \"business_write\": False,\n    }"
@@ -540,7 +540,7 @@
   "app/analytics/significance.py": {
     "paired_ab_test": {
       "start": 73,
-      "end": 170,
+      "end": 175,
       "shown": [
         73,
         92
@@ -549,11 +549,11 @@
       "text": "def paired_ab_test(\n    baseline: Sequence[float],\n    candidate: Sequence[float],\n    *,\n    alpha: float = 0.05,\n    min_samples: int = 10,\n    recommended_samples: int = 30,\n    higher_is_better: bool = False,\n    bootstrap_iterations: int = 2000,\n    seed: int = 42,\n) -> dict[str, Any]:\n    \"\"\"配对样本显著性检验：candidate - baseline 的均值差与改进方向。\"\"\"\n    if len(baseline) != len(candidate):\n        raise ValueError(\"A/B 成对样本长度必须一致\")\n    pairs = [\n        (float(a), float(b)) for a, b in zip(baseline, candidate)\n        if a is not None and b is not None and math.isfinite(float(a)) and math.isfinite(float(b))\n    ]\n    n = len(pairs)\n    if n < 2:"
     },
     "analyze_baseline_significance": {
-      "start": 173,
-      "end": 225,
+      "start": 178,
+      "end": 230,
       "shown": [
-        173,
-        192
+        178,
+        197
       ],
       "truncated": true,
       "text": "def analyze_baseline_significance(\n    pairs: Sequence[Mapping[str, Any]],\n    *,\n    metric_map: Mapping[str, str] | None = None,\n    higher_is_better: frozenset[str] = frozenset({\"slotting_turnover\"}),\n    min_samples: int = 10,\n) -> dict[str, Any]:\n    \"\"\"按 (metric, source) 分组做配对显著性；simulation 与 real_execution 永不混算。\"\"\"\n    metric_map = metric_map or {\n        \"pick_path_distance\": \"pick_path_saving_pct\",\n        \"pick_path_minutes\": \"pick_path_saving_pct\",\n        \"wave_distance\": \"wave_distance_saving_pct\",\n        \"wave_minutes\": \"wave_distance_saving_pct\",\n        \"slotting_turnover\": \"slotting_gain\",\n    }\n    grouped: dict[tuple[str, str], list[tuple[float, float]]] = {}\n    for row in pairs:\n        metric = str(row.get(\"metric\") or \"\")\n        source = str(row.get(\"source\") or \"manual\")\n        try:"
@@ -617,11 +617,11 @@
   },
   "app/observability.py": {
     "METRIC_CATALOG": {
-      "start": 46,
-      "end": 82,
+      "start": 45,
+      "end": 94,
       "shown": [
-        46,
-        65
+        45,
+        64
       ],
       "truncated": true,
       "text": "METRIC_CATALOG: tuple[tuple[str, str, str, str], ...] = (\n    (\"request\", \"total\", \"counter\", \"HTTP 请求总数\"),\n    (\"request\", \"errors_5xx\", \"counter\", \"HTTP 5xx 响应数\"),\n    (\"request\", \"p50\", \"histogram_seconds\", \"HTTP 请求延迟 P50（秒）\"),\n    (\"request\", \"p95\", \"histogram_seconds\", \"HTTP 请求延迟 P95（秒）\"),\n    (\"request\", \"avg\", \"histogram_seconds\", \"HTTP 请求平均延迟（秒）\"),\n    (\"llm\", \"count\", \"counter\", \"LLM 调用次数（含分类与总结）\"),\n    (\"llm\", \"p50\", \"histogram_seconds\", \"LLM 延迟 P50（秒）\"),\n    (\"llm\", \"p95\", \"histogram_seconds\", \"LLM 延迟 P95（秒）\"),\n    (\"llm\", \"avg\", \"histogram_seconds\", \"LLM 平均延迟（秒）\"),\n    (\"tool\", \"total\", \"counter\", \"工具调用总数\"),\n    (\"tool\", \"failures\", \"counter\", \"工具调用失败数\"),\n    (\"tool\", \"success_rate\", \"ratio\", \"工具成功率 = (total-failures)/total\"),\n    (\"tool\", \"p95\", \"histogram_seconds\", \"工具延迟 P95（秒）\"),\n    (\"quality\", \"hallucination_fallbacks\", \"counter\", \"防幻觉命中后走确定性兜底总数\"),\n    (\"quality\", \"hallucination_layer1_number\", \"counter\", \"第一层数字白名单拦截数\"),\n    (\"quality\", \"hallucination_layer2_entity\", \"counter\", \"第二层实体/词表拦截数\"),\n    (\"quality\", \"hallucination_layer3_status\", \"counter\", \"第三层状态枚举冲突拦截数\"),\n    (\"quality\", \"hallucination_layer4_binding\", \"counter\", \"第四层上下文/实体-数值-仓名绑定拦截数\"),\n    (\"quality\", \"llm_cache_hits\", \"counter\", \"LLM 工具调用缓存命中数\"),"
@@ -629,11 +629,11 @@
   },
   "app/audit/store.py": {
     "load_retry_policy": {
-      "start": 25,
-      "end": 51,
+      "start": 46,
+      "end": 72,
       "shown": [
-        25,
-        44
+        46,
+        65
       ],
       "truncated": true,
       "text": "def load_retry_policy() -> dict[str, float]:\n    \"\"\"P3-12：执行重试上限与指数退避参数真源 config/execution.yaml。\"\"\"\n    path = Path(__file__).resolve().parents[2] / \"config\" / \"execution.yaml\"\n    raw: dict[str, Any] = {}\n    try:\n        loaded = yaml.safe_load(path.read_text(encoding=\"utf-8\")) or {}\n        if isinstance(loaded, dict) and isinstance(loaded.get(\"retry_policy\"), dict):\n            raw = loaded[\"retry_policy\"]\n    except Exception:  # noqa: BLE001\n        raw = {}\n    try:\n        max_retries = int(os.environ.get(\"AI_RETRY_MAX\", raw.get(\"max_retries\", 3)))\n    except (TypeError, ValueError):\n        max_retries = 3\n    try:\n        base = float(os.environ.get(\"AI_RETRY_BACKOFF_BASE_SECONDS\", raw.get(\"backoff_base_seconds\", 30)))\n    except (TypeError, ValueError):\n        base = 30.0\n    try:\n        ceiling = float(os.environ.get(\"AI_RETRY_BACKOFF_MAX_SECONDS\", raw.get(\"backoff_max_seconds\", 600)))"
@@ -642,7 +642,7 @@
   "app/algorithms/params.py": {
     "asrs_distance_guard": {
       "start": 179,
-      "end": 313,
+      "end": 314,
       "shown": [
         179,
         223
@@ -651,31 +651,31 @@
       "text": "def asrs_distance_guard(cfg: dict[str, Any], locations: list[Any]) -> dict[str, Any]:\n    \"\"\"P0-2：AS/RS 多层库位距离模型的标定护栏（slotting / reslot 共用真源）。\n\n    立库中「1 层高度 = 1 水平坐标单位」不成立。若检测到多层且垂直代价未标定，\n    绝不静默按 vertical_weight=layer_height_units=1.0 计算：\n      - 默认 asrs_uncalibrated_policy=fail_closed：直接拒绝生成建议（不是 0 候选）；\n      - 若显式回退 warn：降级 flat 平面参考并标 data_source=uncalibrated，\n        同时强制 blocking=true / suggestion_center_whitelisted=false /\n        auto_approve_allowed=false，禁止进入建议中心或审批。\n    标定口径：vertical_weight = (层高米 / 提升机速度 m/s) / (格距米 / 水平速度 m/s)，\n    layer_height_units = 层高米 / 格距米；两者须由现场设备参数实测得出。\n    \"\"\"\n    requested = str(cfg.get(\"distance_model\", \"flat\")).strip().lower()\n    if requested not in {\"flat\", \"asrs_3d\"}:\n        requested = \"flat\"\n    raw_vw = cfg.get(\"vertical_weight\")\n    raw_lh = cfg.get(\"layer_height_units\")\n    try:\n        vertical_weight = float(raw_vw) if raw_vw is not None else None\n    except (TypeError, ValueError):\n        vertical_weight = None\n    try:\n        layer_height_units = float(raw_lh) if raw_lh is not None else None\n    except (TypeError, ValueError):\n        layer_height_units = None\n    explicit = cfg.get(\"distance_calibrated\")\n    calibrated = (\n        bool(explicit)\n        if explicit is not None\n        else (\n            (vertical_weight is not None and abs(vertical_weight - 1.0) > 1e-9)\n            or (layer_height_units is not None and abs(layer_height_units - 1.0) > 1e-9)\n        )\n    )\n    layers = {\n        int(loc.layer_no)\n        for loc in locations\n        if getattr(loc, \"layer_no\", None) is not None\n    }\n    multilayer = len(layers) >= 2 or any(layer > 1 for layer in layers)\n    # 第 58 轮 P0-C：多层立库未标定默认 fail_closed；warn 仅作显式诊断回退且强制不可审批。\n    policy = str(cfg.get(\"asrs_uncalibrated_policy\", \"fail_closed\")).strip().lower()\n    if policy not in {\"warn\", \"fail_closed\"}:\n        policy = \"fail_closed\"\n"
     },
     "asrs_layer_direction": {
-      "start": 316,
-      "end": 322,
+      "start": 317,
+      "end": 323,
       "shown": [
-        316,
-        322
+        317,
+        323
       ],
       "truncated": false,
       "text": "def asrs_layer_direction(cfg: dict[str, Any]) -> str:\n    \"\"\"D-1：层号方向约定。higher_is_farther=层号越大访问代价越大（默认）；\n    lower_is_farther=反向编号（层号越小越高、访问代价越大，某些 AS/RS 存在）。\n    未知值安全回落到 higher_is_farther，禁止静默按错误方向做保守近似。\n    \"\"\"\n    direction = str((cfg or {}).get(\"layer_direction\") or \"higher_is_farther\").strip().lower()\n    return direction if direction in {\"higher_is_farther\", \"lower_is_farther\"} else \"higher_is_farther\""
     },
     "asrs_worst_layer": {
-      "start": 325,
-      "end": 338,
+      "start": 326,
+      "end": 339,
       "shown": [
-        325,
-        338
+        326,
+        339
       ],
       "truncated": false,
       "text": "def asrs_worst_layer(cfg: dict[str, Any], locations: list[Any]) -> int | None:\n    \"\"\"D-1：按「访问代价更大」的方向取已知层号极值，而非机械取 max。\n\n    higher_is_farther → max(layers)；lower_is_farther → min(layers)。\n    用于 asrs_missing_layer_policy=worst_case 的缺层号保守近似。\n    \"\"\"\n    layers = [\n        int(loc.layer_no)\n        for loc in locations\n        if getattr(loc, \"layer_no\", None) is not None\n    ]\n    if not layers:\n        return None\n    return max(layers) if asrs_layer_direction(cfg) == \"higher_is_farther\" else min(layers)"
     },
     "asrs_layer_cost": {
-      "start": 341,
-      "end": 355,
+      "start": 342,
+      "end": 356,
       "shown": [
-        341,
-        355
+        342,
+        356
       ],
       "truncated": false,
       "text": "def asrs_layer_cost(\n    cfg: dict[str, Any], layer_no: int | None, max_known_layer: int | None = None,\n) -> float | None:\n    \"\"\"D-1：把物理层号归一为「离代价最低层的级数」，供 asrs_3d 垂直代价与重货层惩罚共用。\n\n    - higher_is_farther：归一值 = layer_no（与既有公式完全兼容）；\n    - lower_is_farther：归一值 = max_known_layer - layer_no（地面层代价 0，最高层代价最大）。\n    这样反向编号立库的已知层号距离与缺层号 worst_case 方向一致，不会把最高层误判成地面层。\n    \"\"\"\n    if layer_no is None:\n        return None\n    if asrs_layer_direction(cfg) == \"lower_is_farther\":\n        top = max_known_layer if max_known_layer is not None else layer_no\n        return float(max(0, top - int(layer_no)))\n    return float(layer_no)"

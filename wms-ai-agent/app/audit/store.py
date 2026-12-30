@@ -20,6 +20,7 @@ from .rollback_outbox import (
     load_outbox_payload,
     mark_outbox_attempt,
     outbox_table_name,
+    update_outbox_payload,
 )
 from .state import ROLLED_BACK, AuditConflict, AuditNotFound, RetryExhausted, transition
 
@@ -1280,18 +1281,20 @@ class AuditStore:
                         # 幂等占位必须与快照回写处于同一业务库本地事务：
                         # 两库间崩溃后重放回滚由 uk_suggestion_action 唯一键挡住，
                         # 不会覆盖期间发生的新业务变更。
+                        payload = {
+                            "suggestion_id": suggestion_id,
+                            "actor": actor,
+                            "note": note,
+                            "from_status": current.get("status"),
+                            "outbox_table": outbox_table_name(execution_config),
+                            "applied": [],
+                        }
                         try:
                             outbox_id = claim_rollback(
                                 business_cursor,
                                 execution_config,
                                 suggestion_id,
-                                {
-                                    "suggestion_id": suggestion_id,
-                                    "actor": actor,
-                                    "note": note,
-                                    "from_status": current.get("status"),
-                                    "outbox_table": outbox_table_name(execution_config),
-                                },
+                                payload,
                             )
                         except Exception as exc:
                             if is_duplicate_key(exc):
@@ -1348,6 +1351,14 @@ class AuditStore:
                                         "无法确认由本次执行创建，拒绝回滚删除"
                                     )
                                 applied.append({"table": physical, "key": key})
+                        # 第 91 轮 D6：把实际回写清单补进 outbox payload；
+                        # 与回写同事务提交，保证中继补投的审计日志不丢 applied 明细。
+                        update_outbox_payload(
+                            business_cursor,
+                            execution_config,
+                            outbox_id,
+                            {**payload, "applied": applied},
+                        )
                     business.commit()
                 except Exception:
                     business.rollback()

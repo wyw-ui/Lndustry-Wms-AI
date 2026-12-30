@@ -43,7 +43,7 @@ from ..domain.ports import AdapterError, WmsAdapter
 logger = logging.getLogger(__name__)
 
 # 由 /chat 请求注入的数据范围；未注入时保持现有服务级查询口径。
-query_scope_var: ContextVar[dict[str, Any]] = ContextVar("wms_query_scope", default={})
+query_scope_var: ContextVar[dict[str, Any] | None] = ContextVar("wms_query_scope", default=None)
 
 _TOKEN_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\}")
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")

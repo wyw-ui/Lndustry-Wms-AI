@@ -37,7 +37,7 @@ from .ocr.engine import ocr_available, reconcile_documents
 from .config import get_settings, load_adapter
 from .security import auth_middleware, merge_query_scope, acl_snapshot
 from .observability import METRICS
-from .simulation.api_models import SimulationCompareRequest, SimulationRunRequest
+from .simulation.api_models import SimulationCompareRequest, SimulationRunRequest, SimulationScenario
 from .simulation.history import SimulationHistory
 from .simulation.mapf import plan_mapf
 from .simulation.jobasrp import solve_jobasrp
@@ -1117,7 +1117,7 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     match_coverage = probe_match_coverage(question, result.get("intent_tool"))
     behavior = assess_behavior_risk(
         question, tool_names, registry=app.state.registry,
-        intent={"tool": result.get("intent_tool")}, session_id=sid,
+        intent={"tool": result.get("intent_tool"), "disagreement": result.get("intent_disagreement")}, session_id=sid,
     )
     _chat_session_commit(
         sid, history, request.message, result["answer"], entities, bool(result.get("irrelevant"))
@@ -1220,7 +1220,7 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
             match_coverage = probe_match_coverage(question, result.get("intent_tool"))
             behavior = assess_behavior_risk(
                 question, tool_names, registry=app.state.registry,
-                intent={"tool": result.get("intent_tool")}, session_id=sid,
+                intent={"tool": result.get("intent_tool"), "disagreement": result.get("intent_disagreement")}, session_id=sid,
             )
             _chat_session_commit(
                 sid, history, request.message, result["answer"], entities,

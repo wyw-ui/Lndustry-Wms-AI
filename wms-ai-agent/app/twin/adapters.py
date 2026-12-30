@@ -341,7 +341,11 @@ class SampleVisionAdapter(VisionAdapter):
             "note": "样例验证：非现场摄像头，不代表真实场景识别准确率；结果必须人工复核",
         }
         if not ocr_available():
-            base.update(recognized=False, reason="OCR 引擎不可用，未做识别；链路已验证到接口层")
+            base.update(
+                recognized=False,
+                reason="OCR 引擎不可用，未做识别；链路已验证到接口层",
+                scene_fields=self._scene_fields(scene, {}),
+            )
             return base
         extracted = image_to_text(image_path)
         base.update(
