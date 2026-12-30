@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,13 @@ P0_2_EXTERNAL_RISK_SENTENCE = (
     "`api.execution_requires_backend_idempotency=false` 期间，addWave/issue/createTask "
     "多实例重复下发风险由客户知情签字接受，或开启 true 后由后端唯一键兜底。"
 )
+# 非阻断披露告警（例如回放报告由旧版回测脚本生成）：与 errors 分离，避免静默丢失。
+_REVIEW_WARNINGS: list[str] = []
+
+
+def deep_review_warnings() -> list[str]:
+    """返回最近一次契约检查产生的非阻断披露告警（机器可读）。"""
+    return list(_REVIEW_WARNINGS)
 
 
 def check() -> list[str]:
@@ -619,7 +627,8 @@ def check() -> list[str]:
     for token in wm.get("doc_anchors") or []:
         if token not in overview and token not in review:
             errors.append(f"第64轮：world_model_contract.yaml 口径锚点未落入核心文档：{token}")
-    errors.extend(_deep_review_checks(c, p))
+    _REVIEW_WARNINGS.clear()
+    errors.extend(_deep_review_checks(c, p, _REVIEW_WARNINGS))
     return errors
 
 
@@ -634,24 +643,25 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-# 回放报告代码归因哈希的显式覆盖范围：算法核心 + 策略比较口径 +
-# 生产工具包装层（参数注入/后处理）+ 回放脚本本身，避免只绑定裸算法而漏掉包装层漂移。
+# 回放报告代码归因哈希的显式覆盖范围（严格阻断）：算法核心 + 策略比较口径 +
+# 生产工具包装层（参数注入/后处理），不包含回测脚本，避免脚本排版改动误判算法漂移。
 ALGORITHM_CODE_HASH_SCOPE: tuple[str, ...] = (
     "app/algorithms/*.py",
     "app/analytics/objective.py",
     "app/tools/algorithm_tools.py",
-    "scripts/algorithm_backtest.py",
 )
+# 回放脚本单独绑定：必填且报告须声明其生成时的脚本哈希；漂移时显式披露而非静默失效。
+BACKTEST_SCRIPT_HASH_SCOPE: tuple[str, ...] = ("scripts/algorithm_backtest.py",)
 
 
-def _algorithm_code_hash() -> str:
-    """当前运行算法核心及包装层的规范化 SHA-256，用于回放报告代码归因。"""
+def _scope_sha256(scope: tuple[str, ...]) -> str:
+    """按显式文件集合计算规范化 SHA-256，用于回放报告代码归因。"""
     import hashlib
     files: list[Path] = []
-    for pattern in ALGORITHM_CODE_HASH_SCOPE:
+    for pattern in scope:
         matched = sorted(ROOT.glob(pattern))
         if not matched:
-            raise RuntimeError(f"算法代码归因哈希范围缺少文件：{pattern}")
+            raise RuntimeError(f"代码归因哈希范围缺少文件：{pattern}")
         files.extend(matched)
     digest = hashlib.sha256()
     for path in sorted(set(files)):
@@ -662,6 +672,16 @@ def _algorithm_code_hash() -> str:
     return digest.hexdigest()
 
 
+def _algorithm_code_hash() -> str:
+    """当前运行算法核心及包装层的规范化 SHA-256，用于回放报告代码归因（严格比对）。"""
+    return _scope_sha256(ALGORITHM_CODE_HASH_SCOPE)
+
+
+def _backtest_script_hash() -> str:
+    """当前回放脚本的规范化 SHA-256（漂移仅披露，允许引用旧版脚本生成的报告）。"""
+    return _scope_sha256(BACKTEST_SCRIPT_HASH_SCOPE)
+
+
 def validate_replay_report_schema(
     report: Any,
     schema: dict[str, Any],
@@ -669,6 +689,8 @@ def validate_replay_report_schema(
     *,
     expected_params_hash: str | None = None,
     expected_code_hash: str | None = None,
+    expected_backtest_script_hash: str | None = None,
+    warnings: list[str] | None = None,
 ) -> list[str]:
     """翻转 decision_usable 前的回放报告统计功效与代码归因门禁。"""
     errors: list[str] = []
@@ -684,6 +706,16 @@ def validate_replay_report_schema(
     if "algorithm_code_hash" in required and expected_code_hash:
         if str(report.get("algorithm_code_hash") or "").strip().lower() != expected_code_hash.strip().lower():
             errors.append("回放报告 algorithm_code_hash 与当前算法源码不一致（旧代码报告不得归因当前代码）")
+    if "backtest_script_hash" in required and expected_backtest_script_hash:
+        reported_script_hash = str(report.get("backtest_script_hash") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", reported_script_hash):
+            errors.append("回放报告缺少合法 backtest_script_hash（无法追溯生成脚本版本）")
+        elif reported_script_hash != expected_backtest_script_hash.strip().lower():
+            warning = (
+                "BACKTEST_SCRIPT_DRIFT: 报告由旧版回测脚本生成（backtest_script_hash 与当前脚本不一致）；"
+                "算法核心与包装层归因一致，但如脚本指标口径发生变更须人工复核并重新回放"
+            )
+            (warnings if warnings is not None else _REVIEW_WARNINGS).append(warning)
     for field in schema.get("must_be_true") or []:
         if report.get(field) is not True:
             errors.append(f"回放报告 {field} 必须为 true")
@@ -710,7 +742,9 @@ def validate_replay_report_schema(
     return errors
 
 
-def _deep_review_checks(c: dict[str, Any], p: dict[str, Any]) -> list[str]:
+def _deep_review_checks(
+    c: dict[str, Any], p: dict[str, Any], warnings: list[str] | None = None
+) -> list[str]:
     """深度审查闭环：输入契约快照、decision_usable 现场证据 attestation、零日语义、逐字段 fail-closed。"""
     errors: list[str] = []
     # P1 输入契约快照：algorithm_params.yaml 规范化哈希锁定，任何语义漂移即阻断
@@ -780,6 +814,8 @@ def _deep_review_checks(c: dict[str, Any], p: dict[str, Any]) -> list[str]:
                         replay, report_schema, min_samples,
                         expected_params_hash=str(c.get("algorithm_params_hash") or ""),
                         expected_code_hash=_algorithm_code_hash(),
+                        expected_backtest_script_hash=_backtest_script_hash(),
+                        warnings=warnings,
                     ):
                         errors.append(f"decision_usable=true 但回放报告统计功效不足（含代码归因）：{msg}")
 
@@ -814,6 +850,8 @@ def main() -> int:
             print(f"  - {err}")
         return 1
     print(f"[algorithm-contract] PASS: {CONTRACT.name} 与参数、源码常量、总览口径锚点一致")
+    for warning in deep_review_warnings():
+        print(f"[algorithm-contract] WARN: {warning}")
     wm_ver = yaml.safe_load((ROOT / "config" / "world_model_contract.yaml").read_text(encoding="utf-8")).get("contract_version")
     print(
         f"[world-model-contract] PASS: world_model_contract.yaml({wm_ver}) 与 app/twin/world_model.py、"

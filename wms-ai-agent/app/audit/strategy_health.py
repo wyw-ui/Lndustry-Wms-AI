@@ -80,20 +80,45 @@ def contract_baseline_hash() -> str:
     return hashlib.sha256(serialized).hexdigest()
 
 
-def record_observation(observation: Mapping[str, Any], path: Path | None = None) -> dict[str, Any]:
+def record_observation(
+    observation: Mapping[str, Any],
+    path: Path | None = None,
+    *,
+    allow_historical_baseline: bool = False,
+    historical_baseline_reason: str = "",
+) -> dict[str, Any]:
     """写入一条真实批次观测（调用方负责保证来源真实，不接受合成压测样本）。
 
-    基线版本/哈希由算法参数契约哈希自动生成，不允许无基线观测混入连续劣化计数。
+    默认强制写入当前契约基线，禁止在线观测手填 None/旧哈希绕过基线归属；
+    仅历史回放工具可显式设置 allow_historical_baseline=True 并给出理由，
+    此时保留调用方历史基线哈希并写入 baseline_override 审计块。
     """
     if observation.get("basis") == "synthetic_stress_test":
         raise ValueError("禁止把合成压测结果写入在线策略健康观测")
     row = dict(observation)
     current_hash = contract_baseline_hash()
-    row.setdefault("baseline_version", f"contract:{current_hash[:12]}")
-    # 强制覆盖 baseline_hash：禁止调用方传入 None/旧值/手填哈希绕过基线归属，
-    # 保证所有经由 record_observation 的写入路径都带非空当前基线哈希。
-    row["baseline_hash"] = current_hash
-    row.setdefault("recorded_at", datetime.now(timezone.utc).isoformat())
+    now = datetime.now(timezone.utc).isoformat()
+    if allow_historical_baseline:
+        reason = str(historical_baseline_reason or "").strip()
+        if not reason:
+            raise ValueError("历史基线回放必须提供非空 historical_baseline_reason（审计留痕）")
+        hist_hash = str(row.get("baseline_hash") or "").strip()
+        if not hist_hash:
+            raise ValueError("历史基线回放必须提供非空 baseline_hash（与当时实际基线一致）")
+        row.setdefault("baseline_version", f"historical:{hist_hash[:12]}")
+        row["baseline_override"] = {
+            "allowed": True,
+            "mode": "historical_replay",
+            "reason": reason,
+            "current_baseline_hash_at_write": current_hash,
+            "recorded_at": now,
+        }
+    else:
+        row.setdefault("baseline_version", f"contract:{current_hash[:12]}")
+        # 强制覆盖 baseline_hash：禁止调用方传入 None/旧值/手填哈希绕过基线归属，
+        # 保证所有在线写入路径都带非空当前基线哈希。
+        row["baseline_hash"] = current_hash
+    row.setdefault("recorded_at", now)
     target = path or health_log_path()
     with target.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(row, ensure_ascii=False) + "\n")

@@ -21,6 +21,22 @@ _CONFIG = _ROOT / "config" / "release_gate.json"
 _LOCK = threading.Lock()
 _CACHE: dict[str, Any] = {}
 G5_EVIDENCE_MARKERS = ("sampling_log.json", "g5_sampling_verify.json")
+# 证据哈希任一阻断态都必须进入 blocking_reasons，并在 release_gate_status 终态硬断言中复核，
+# 不依赖 _g5_local_report / _evidence_hash_status 的调用顺序。
+EVIDENCE_HASH_BLOCKING_STATUSES: frozenset[str] = frozenset({
+    "EVIDENCE_TAMPERED", "EVIDENCE_HASH_SCOPE_INCOMPLETE", "EVIDENCE_SHA256_MALFORMED",
+    "EVIDENCE_UNREADABLE", "CONTROLLED_ARCHIVE_UNREADABLE", "EVIDENCE_HASH_KEY_AMBIGUOUS",
+})
+# 目录递归/glob 展开时排除常见临时与备份文件，避免无关文件触发 EVIDENCE_TAMPERED 误阻断。
+_EVIDENCE_TEMP_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\.bak(?:\..*)?$", re.IGNORECASE),
+    re.compile(r"\.(?:tmp|temp|swp|part|crdownload)$", re.IGNORECASE),
+    re.compile(r"~$"),
+    re.compile(r"^~"),
+    re.compile(r"^\."),
+    re.compile(r"^#.*#$"),
+    re.compile(r"^(?:Thumbs\.db|desktop\.ini)$", re.IGNORECASE),
+)
 
 
 def _g5_local_report(gate: dict[str, Any], config_path: Path | None) -> tuple[bool, dict[str, Any] | None]:
@@ -67,30 +83,57 @@ def _g5_evidence_ok(gate: dict[str, Any], config_path: Path | None) -> bool:
     return ok
 
 
-def _expand_evidence_item(item: str, config_path: Path | None) -> list[Path]:
-    """将单一声明项展开为本地文件路径：目录递归与 glob 模式；展开为空时保守触发不可读阻断。"""
+def _is_ignored_evidence_file(path: Path) -> bool:
+    """识别临时/备份文件（*.bak、*.tmp、*~、~*、点文件、#*# 等）。"""
+    return any(pattern.search(path.name) for pattern in _EVIDENCE_TEMP_PATTERNS)
+
+
+def _display_path(path: Path, config_path: Path | None) -> str:
+    """输出可定位的证据路径：优先相对配置目录的路径，其次绝对路径，便于现场核对。"""
+    if config_path is not None:
+        try:
+            return path.relative_to(config_path.parent).as_posix()
+        except ValueError:
+            pass
+    return str(path)
+
+
+def _expand_evidence_item(
+    item: str, config_path: Path | None
+) -> tuple[list[Path], list[str]]:
+    """将单一声明项展开为 (参与哈希的文件, 被排除的临时/备份文件)；展开为空时保守触发不可读阻断。"""
     import glob as _glob
     path = Path(item)
     if not path.is_absolute() and config_path is not None:
         path = (config_path.parent / path).resolve()
+
+    def split_files(candidates: list[Path]) -> tuple[list[Path], list[str]]:
+        matched = sorted(p.resolve() for p in candidates if p.is_file())
+        ignored = sorted({
+            _display_path(p, config_path) for p in candidates
+            if p.is_file() and _is_ignored_evidence_file(p)
+        })
+        return [p for p in matched if not _is_ignored_evidence_file(p)], ignored
+
     if any(ch in item for ch in ("*", "?", "[")):
-        matched = sorted(
-            Path(p).resolve() for p in _glob.glob(str(path), recursive=True)
-            if Path(p).is_file()
-        )
-        return matched or [path]
+        matched, ignored = split_files([Path(p) for p in _glob.glob(str(path), recursive=True)])
+        return (matched or [path]), ignored
     if path.is_dir():
-        matched = sorted(p for p in path.rglob("*") if p.is_file())
-        return matched or [path / "__EMPTY_EVIDENCE_DIR__"]
-    return [path]
+        candidates = list(path.rglob("*"))
+        matched, ignored = split_files(candidates)
+        return (matched or [path / "__EMPTY_EVIDENCE_DIR__"]), ignored
+    return [path], []
 
 
-def _declared_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> tuple[list[Path], bool]:
-    """解析 evidence_ref / g5_verify_report 声明的全部本地路径（含目录/glob 展开）及是否引用受控 URI。"""
+def _declared_evidence_paths(
+    gate: dict[str, Any], config_path: Path | None
+) -> tuple[list[Path], bool, list[str]]:
+    """解析 evidence_ref / g5_verify_report 声明的全部本地路径（含目录/glob 展开）、受控 URI 与排除清单。"""
     refs = [str(gate.get("evidence_ref") or "")]
     if gate.get("g5_verify_report"):
         refs.append(str(gate.get("g5_verify_report")))
     out: list[Path] = []
+    excluded: list[str] = []
     has_controlled = False
     for raw in refs:
         for part in re.split(r"\s+\+\s+|;", raw):
@@ -100,10 +143,32 @@ def _declared_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> 
             if item.startswith("controlled://"):
                 has_controlled = True
                 continue
-            for path in _expand_evidence_item(item, config_path):
+            paths, ignored = _expand_evidence_item(item, config_path)
+            for name in ignored:
+                if name not in excluded:
+                    excluded.append(name)
+            for path in paths:
                 if path not in out:
                     out.append(path)
-    return out, has_controlled
+    return out, has_controlled, excluded
+
+
+def _hash_key_for_path(
+    path: Path, expected_map: dict[str, str], config_path: Path | None
+) -> str | None:
+    """候选键顺序：相对配置目录路径 → 绝对路径 → 文件名（仅作最后兜底）。"""
+    candidates: list[str] = []
+    if config_path is not None:
+        try:
+            candidates.append(path.relative_to(config_path.parent).as_posix())
+        except ValueError:
+            pass
+    candidates.append(str(path))
+    candidates.append(path.name)
+    for key in candidates:
+        if key in expected_map:
+            return key
+    return None
 
 
 def _expected_hash_for_path(
@@ -113,24 +178,28 @@ def _expected_hash_for_path(
     paths: list[Path],
     config_path: Path | None,
 ) -> str:
-    """按文件名 / 相对配置目录路径 / 绝对路径匹配签字哈希，保证每个展开文件都有归属。"""
+    """按相对路径优先、绝对路径次之、文件名最后的顺序匹配签字哈希，保证每个展开文件都有归属。"""
     if expected_map:
-        candidates = [path.name, str(path)]
-        if config_path is not None:
-            try:
-                candidates.append(path.relative_to(config_path.parent).as_posix())
-            except ValueError:
-                pass
-        for key in candidates:
-            if key in expected_map:
-                return expected_map[key]
-        return ""
+        key = _hash_key_for_path(path, expected_map, config_path)
+        return expected_map[key] if key is not None else ""
     return expected if len(paths) == 1 else ""
+
+
+def _ambiguous_hash_keys(
+    paths: list[Path], expected_map: dict[str, str], config_path: Path | None
+) -> dict[str, list[str]]:
+    """检测多个不同文件命中同一个签字哈希键（同名不同目录按文件名登记时暴露冲突）。"""
+    groups: dict[str, list[str]] = {}
+    for path in paths:
+        key = _hash_key_for_path(path, expected_map, config_path)
+        if key is not None:
+            groups.setdefault(key, []).append(_display_path(path, config_path))
+    return {key: items for key, items in groups.items() if len(items) > 1}
 
 
 def _local_evidence_paths(gate: dict[str, Any], config_path: Path | None) -> list[Path]:
     """解析 evidence_ref / g5_verify_report 中本机可读的证据文件路径。"""
-    declared, _ = _declared_evidence_paths(gate, config_path)
+    declared, _, _ = _declared_evidence_paths(gate, config_path)
     return [path for path in declared if path.is_file()]
 
 
@@ -140,15 +209,17 @@ def _sha256_file(path: Path) -> str:
 
 def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dict[str, Any]:
     """P0：签字证据哈希运行时校验；任何证据不可读或篡改即阻断对应门禁。"""
-    declared, has_controlled = _declared_evidence_paths(gate, config_path)
+    declared, has_controlled, excluded = _declared_evidence_paths(gate, config_path)
     paths = [path for path in declared if path.is_file()]
-    unreadable = [path.name for path in declared if not path.is_file()]
+    unreadable = [_display_path(path, config_path) for path in declared if not path.is_file()]
+    excluded_info = {"excluded_files": excluded} if excluded else {}
     # 硬断言「本地证据不可读 → BLOCKED」：无论是否绑定哈希，声明的本地证据缺失都不得静默跳过
     if unreadable:
         return {
             "evidence_hash_verified": False,
             "evidence_hash_status": "EVIDENCE_UNREADABLE",
             "unreadable_files": unreadable,
+            **excluded_info,
         }
     expected = str(gate.get("evidence_sha256") or "").strip().lower()
     if not expected:
@@ -158,17 +229,20 @@ def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dic
             "evidence_hash_status": (
                 "CONTROLLED_ARCHIVE_UNVERIFIED" if has_controlled else "MISSING_EVIDENCE_SHA256"
             ),
+            **excluded_info,
         }
     if not paths and has_controlled:
         # 已绑定哈希的受控 URI 本机不可读：无法重算哈希，不得因回填字段放行
         return {
             "evidence_hash_verified": False,
             "evidence_hash_status": "CONTROLLED_ARCHIVE_UNREADABLE",
+            **excluded_info,
         }
     if not paths:
         return {
             "evidence_hash_verified": False,
             "evidence_hash_status": "EVIDENCE_HASH_SCOPE_INCOMPLETE",
+            **excluded_info,
         }
     expected_map: dict[str, str] = {}
     if expected.startswith("{"):
@@ -180,32 +254,45 @@ def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dic
                 return {
                     "evidence_hash_verified": False,
                     "evidence_hash_status": "EVIDENCE_SHA256_MALFORMED",
+                    **excluded_info,
                 }
         except ValueError:
             return {
                 "evidence_hash_verified": False,
                 "evidence_hash_status": "EVIDENCE_SHA256_MALFORMED",
+                **excluded_info,
             }
+    ambiguous = _ambiguous_hash_keys(paths, expected_map, config_path)
+    if ambiguous:
+        # 同名不同目录却仅按文件名登记：多个文件命中同一哈希键，禁止静默取第一个匹配
+        return {
+            "evidence_hash_verified": False,
+            "evidence_hash_status": "EVIDENCE_HASH_KEY_AMBIGUOUS",
+            "ambiguous_keys": ambiguous,
+            **excluded_info,
+        }
     mismatches: list[str] = []
     uncovered: list[str] = []
     for path in paths:
         want = _expected_hash_for_path(path, expected_map, expected, paths, config_path)
+        display = _display_path(path, config_path)
         if not want:
-            uncovered.append(path.name)
+            uncovered.append(display)
             continue
         try:
             actual = _sha256_file(path)
         except OSError:
-            uncovered.append(path.name)
+            uncovered.append(display)
             continue
         if actual != want:
-            mismatches.append(path.name)
+            mismatches.append(display)
     if mismatches:
         return {
             "evidence_hash_verified": False,
             "evidence_hash_status": "EVIDENCE_TAMPERED",
             "tampered_files": mismatches,
             "uncovered_files": uncovered,
+            **excluded_info,
         }
     if uncovered:
         # 多证据文件但签字哈希只覆盖部分文件时 fail-closed，禁止替换未覆盖文件
@@ -213,10 +300,12 @@ def _evidence_hash_status(gate: dict[str, Any], config_path: Path | None) -> dic
             "evidence_hash_verified": False,
             "evidence_hash_status": "EVIDENCE_HASH_SCOPE_INCOMPLETE",
             "uncovered_files": uncovered,
+            **excluded_info,
         }
     return {
         "evidence_hash_verified": True,
         "evidence_hash_status": "VERIFIED",
+        **excluded_info,
     }
 
 
@@ -333,11 +422,7 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         reasons: list[str] = []
         if incomplete:
             reasons.append("INCOMPLETE_SIGNOFF")
-        hash_blocking = hash_status["evidence_hash_status"] in {
-            "EVIDENCE_TAMPERED", "EVIDENCE_HASH_SCOPE_INCOMPLETE", "EVIDENCE_SHA256_MALFORMED",
-            "EVIDENCE_UNREADABLE", "CONTROLLED_ARCHIVE_UNREADABLE",
-        }
-        if hash_blocking:
+        if hash_status["evidence_hash_status"] in EVIDENCE_HASH_BLOCKING_STATUSES:
             reasons.append(f"EVIDENCE_HASH:{hash_status['evidence_hash_status']}")
         if gid == "G-5":
             g5_report_ok, report = _g5_local_report(gate, config_path)
@@ -353,6 +438,17 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         if reasons:
             gate_blocking_reasons[gid] = reasons
             blockers.append(gid)
+    # 顺序无关的终态收口：任何门禁的 evidence_hash_status 落入阻断集合，
+    # 必须出现在 gate_blocking_reasons / blocking_reasons 中，与 _g5_local_report 调用顺序无关。
+    for gid, status in evidence_hash_checks.items():
+        code = status.get("evidence_hash_status")
+        if code in EVIDENCE_HASH_BLOCKING_STATUSES:
+            reason = f"EVIDENCE_HASH:{code}"
+            gate_reasons = gate_blocking_reasons.setdefault(gid, [])
+            if reason not in gate_reasons:
+                gate_reasons.append(reason)
+            if gid not in blockers:
+                blockers.append(gid)
     blocking_reasons = [
         f"{gid}:{reason}"
         for gid, reasons in gate_blocking_reasons.items()
@@ -371,6 +467,13 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
     )
     machine_blockers = _machine_blockers(data)
     auth = _auth_scope()
+    release_allowed = bool(gates) and not blocking_reasons and not machine_blockers
+    # 终态硬断言：阻断态证据哈希绝不允许算出 release_allowed=true。
+    if release_allowed and any(
+        st.get("evidence_hash_status") in EVIDENCE_HASH_BLOCKING_STATUSES
+        for st in evidence_hash_checks.values()
+    ):
+        raise RuntimeError("门禁不变量破坏：证据哈希处于阻断态却计算出 release_allowed=true")
     return {
         "version": data.get("version"),
         "updatedAt": data.get("updatedAt"),
@@ -390,7 +493,7 @@ def release_gate_status(data: dict[str, Any], config_path: Path | None = None) -
         "machine_blockers": machine_blockers,
         "machine_blocker_ids": [str(b.get("id")) for b in machine_blockers],
         "auth_scope": auth,
-        "release_allowed": bool(gates) and not blocking_reasons and not machine_blockers,
+        "release_allowed": release_allowed,
         # 第 47 轮 C-3：<60s informational 警示带出至 /release-gate，签字人可见但不阻断
         # None 表示本地无可读复算报告（受控归档路径），签字人须查阅受控报告
         "g5_recheck_advised": g5_recheck_advised,

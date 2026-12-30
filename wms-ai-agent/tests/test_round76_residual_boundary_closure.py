@@ -173,34 +173,46 @@ def test_tool_timeout_distinguishes_side_effects(monkeypatch):
 
 def test_algorithm_code_hash_covers_wrapper_and_backtest(monkeypatch, tmp_path):
     scope = contract_gate.ALGORITHM_CODE_HASH_SCOPE
+    script_scope = contract_gate.BACKTEST_SCRIPT_HASH_SCOPE
     assert scope == (
         "app/algorithms/*.py",
         "app/analytics/objective.py",
         "app/tools/algorithm_tools.py",
-        "scripts/algorithm_backtest.py",
     )
+    assert script_scope == ("scripts/algorithm_backtest.py",)
     contract = yaml.safe_load((ROOT / "config" / "algorithm_contract.yaml").read_text(encoding="utf-8"))
     rule = contract["forecast"]["decision_usable_attestation"]["replay_report_schema"]["rule"]
-    for token in scope:
+    for token in scope + script_scope:
         assert token in rule
 
-    # 逐项篡改包装层与回放脚本，哈希必须跟随变化（不能只绑定裸算法）
-    baseline = contract_gate._algorithm_code_hash()
-    assert len(baseline) == 64
-    for pattern in scope[1:]:
-        sandbox = tmp_path / pattern
-        sandbox.parent.mkdir(parents=True, exist_ok=True)
-        for rel in scope:
+    # 算法核心/包装层严格绑定；回放脚本单独绑定，互不串扰
+    baseline_code = contract_gate._algorithm_code_hash()
+    baseline_script = contract_gate._backtest_script_hash()
+    assert len(baseline_code) == 64 and len(baseline_script) == 64
+    monkeypatch.setattr(contract_gate, "ROOT", tmp_path)
+
+    def seed_sandbox():
+        for rel in scope + script_scope:
             for src in sorted(ROOT.glob(rel)):
                 dst = tmp_path / rel.replace("*.py", src.name)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(src.read_bytes())
-        # pattern 不含通配符，直接对应单一路径
+
+    seed_sandbox()
+    assert contract_gate._algorithm_code_hash() == baseline_code
+    assert contract_gate._backtest_script_hash() == baseline_script
+    for pattern in scope[1:]:
         target = tmp_path / pattern
         target.write_text(target.read_text(encoding="utf-8") + "\n# mutated wrapper\n", encoding="utf-8")
-        monkeypatch.setattr(contract_gate, "ROOT", tmp_path)
-        assert contract_gate._algorithm_code_hash() != baseline
-        monkeypatch.undo()
+        assert contract_gate._algorithm_code_hash() != baseline_code
+        assert contract_gate._backtest_script_hash() == baseline_script
+        seed_sandbox()
+    script_target = tmp_path / script_scope[0]
+    script_target.write_text(
+        script_target.read_text(encoding="utf-8") + "\n# mutated backtest script\n", encoding="utf-8"
+    )
+    assert contract_gate._algorithm_code_hash() == baseline_code
+    assert contract_gate._backtest_script_hash() != baseline_script
 
 
 def test_unattributed_observations_explicitly_disclosed():

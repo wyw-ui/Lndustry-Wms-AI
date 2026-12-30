@@ -290,10 +290,14 @@ def _assert_readonly_grants(connection: Any) -> None:
     if _allow_privileged_sql_account():
         return
     if not select_priv_present:
-        if role_expansion_failed or assigned_roles:
+        if role_expansion_failed:
             raise AdapterError(
                 "只读账号校验失败（权限可能经角色继承获得但无法展开验证，保守拒绝连接；"
                 "请为账号显式授予全表 SELECT 或可展开的只读角色）"
+            )
+        if assigned_roles:
+            raise AdapterError(
+                "只读账号校验失败（角色继承权限已展开验证，但账号仍无全表 SELECT 权限），拒绝连接"
             )
         raise AdapterError("只读账号校验失败（连接账号无 SELECT 权限），拒绝连接")
 

@@ -130,6 +130,7 @@ def test_replay_report_bound_to_current_algorithm_code_and_params():
         "min_samples_per_metric_met": True,
         "algorithm_params_hash": params_hash,
         "algorithm_code_hash": code_hash,
+        "backtest_script_hash": contract_gate._backtest_script_hash(),
     }
     assert contract_gate.validate_replay_report_schema(
         good, schema, 30, expected_params_hash=params_hash, expected_code_hash=code_hash

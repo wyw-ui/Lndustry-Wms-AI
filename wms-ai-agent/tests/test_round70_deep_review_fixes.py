@@ -98,6 +98,7 @@ def test_decision_usable_attestation_requires_real_g3_g4_hashes(tmp_path: Path):
             "holdout_labels": [f"L{i}" for i in range(1, 12)], "min_samples_per_metric_met": True,
             "algorithm_params_hash": c["algorithm_params_hash"],
             "algorithm_code_hash": contract_gate._algorithm_code_hash(),
+            "backtest_script_hash": contract_gate._backtest_script_hash(),
         }
         evidence.write_text(json.dumps(valid_report, ensure_ascii=False), encoding="utf-8")
         valid_sha = hashlib.sha256(evidence.read_bytes()).hexdigest()

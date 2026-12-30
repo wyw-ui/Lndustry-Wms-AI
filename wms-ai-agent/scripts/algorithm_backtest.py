@@ -1101,7 +1101,7 @@ def main() -> int:
     )
 
     # 回放报告归因与统计功效顶层字段（真源：config/algorithm_contract.yaml +
-    # scripts/check_algorithm_contract.py::_algorithm_code_hash），禁止另写一套哈希口径。
+    # scripts/check_algorithm_contract.py::_algorithm_code_hash / _backtest_script_hash），禁止另写一套哈希口径。
     from importlib.util import module_from_spec, spec_from_file_location
     spec = spec_from_file_location(
         "check_algorithm_contract", ROOT / "scripts" / "check_algorithm_contract.py"
@@ -1131,6 +1131,7 @@ def main() -> int:
         "min_samples_per_metric_met": len(holdout_labels) >= min_samples,
         "algorithm_params_hash": str(algorithm_contract.get("algorithm_params_hash") or ""),
         "algorithm_code_hash": contract_gate._algorithm_code_hash(),
+        "backtest_script_hash": contract_gate._backtest_script_hash(),
     })
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
