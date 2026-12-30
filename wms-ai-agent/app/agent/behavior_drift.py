@@ -1,6 +1,9 @@
 """行为分布偏移监控（路径四的统计比较器）：滑动窗口 vs 历史基线 Pearson 卡方检验。
 
 - 与固定权重启发式评分分离：本模块只回答「当前工具类别分布是否显著偏离历史基线」。
+- 粒度真源：tool_call（工具调用级）。observe(names) 接收一次请求的完整工具调用列表，
+  逐个工具追加类别；一次请求调用 N 个工具就追加 N 个样本，而非只按请求主导类别记 1 个样本。
+  因此零假设是「工具调用类别分布与冻结基线一致」，对「每请求工具调用量结构性上升」敏感。
 - 类别真源：config/intent_examples.yaml 的 27 个已注册工具；未登记工具归入 unclassified，
   显式披露且不纳入卡方检验，绝不猜测类别或伪造统计结论。
 - 冷启动 vs 稳定期：长期计数 < BASELINE_MIN_SAMPLES 时只报冷启动，不做显著性判定；
@@ -57,9 +60,11 @@ WINDOW_SIZE = 30  # 四类均匀基线冻结时每类期望 ≈7.5，留出卡�
 MIN_EXPECTED_FREQUENCY = 5.0
 CHI2_ALPHA = 0.01
 CHI2_CRITICAL_DF3_ALPHA_001 = 11.345  # Pearson 卡方，df=|categories|-1=3, α=0.01
+_GRANULARITY = "tool_call"
 _DISCLOSURE = (
-    "分布偏移检验仅作只读披露：以滚动窗口类别比例对比历史基线做 Pearson 卡方检验；"
-    "冷启动期或期望频数不足时显式不可用，不伪装成通过，不阻断执行、不是身份授权。"
+    "分布偏移检验仅作只读披露：按工具调用级粒度（tool_call）以滚动窗口类别比例对比"
+    "冻结基线做 Pearson 卡方检验；冷启动期或期望频数不足时显式不可用，不伪装成通过，"
+    "不阻断执行、不是身份授权。"
 )
 
 
@@ -91,6 +96,7 @@ class _DistributionMonitor:
         self.window: deque[str] = deque(maxlen=window_size)
         self.unclassified_count = 0
         self.shift_count = 0
+        self.requests_observed = 0
         self.started_at = time.monotonic()
 
     def reset(self) -> None:
@@ -100,6 +106,7 @@ class _DistributionMonitor:
             self.window.clear()
             self.unclassified_count = 0
             self.shift_count = 0
+            self.requests_observed = 0
             self.started_at = time.monotonic()
 
     def rebaseline(self) -> bool:
@@ -112,7 +119,11 @@ class _DistributionMonitor:
             return True
 
     def observe(self, names: Iterable[str], *, now: float | None = None) -> dict[str, Any]:
-        """先用旧参考基线对当前窗口做检验，再把本次调用并入长期计数与窗口。"""
+        """先用旧参考基线对当前窗口做检验，再把本次调用并入长期计数与窗口。
+
+        result 中的 window_sample_size 是检验所用窗口（当前请求入窗前），
+        window_sample_size_after_request 是本次请求入窗后的窗口长度。
+        """
         del now  # 分布比较基于序列窗口而非时钟，保留参数以统一调用签名
         classified: list[str] = []
         unclassified = 0
@@ -123,11 +134,14 @@ class _DistributionMonitor:
             else:
                 classified.append(category)
         with self.lock:
+            self.requests_observed += 1
             self.unclassified_count += unclassified
             result = self._compare_locked()
+            result["calls_in_current_request"] = len(classified)
             for category in classified:
                 self.lifetime[category] += 1
                 self.window.append(category)
+            result["window_sample_size_after_request"] = len(self.window)
             if result["status"] == "DISTRIBUTION_SHIFT":
                 self.shift_count += 1
                 from ..observability import METRICS
@@ -142,6 +156,8 @@ class _DistributionMonitor:
         window_total = len(self.window)
         phase = "stable" if baseline_total >= self.baseline_min else "cold_start"
         base = {
+            "granularity": _GRANULARITY,
+            "requests_observed": self.requests_observed,
             "baseline_phase": phase,
             "baseline_frozen": bool(self.reference),
             "baseline_sample_size": baseline_total,
@@ -209,10 +225,18 @@ class _DistributionMonitor:
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
+            lifetime_total = sum(self.lifetime.values())
             return {
+                "granularity": _GRANULARITY,
+                "requests_observed": self.requests_observed,
+                "calls_per_request_avg": (
+                    round(lifetime_total / self.requests_observed, 4)
+                    if self.requests_observed
+                    else 0.0
+                ),
                 "baseline_frozen": bool(self.reference),
                 "baseline_sample_size": sum(self.reference.values()),
-                "lifetime_sample_size": sum(self.lifetime.values()),
+                "lifetime_sample_size": lifetime_total,
                 "window_sample_size": len(self.window),
                 "unclassified_count": self.unclassified_count,
                 "shift_count": self.shift_count,

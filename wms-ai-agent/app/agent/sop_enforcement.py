@@ -436,7 +436,19 @@ def upgrade_readiness(
 def shadow_report(**readiness_kwargs: Any) -> dict[str, Any]:
     """按周误拦率报告的进程内真值源；长期留档由外部采集系统汇总。"""
     stats = SHADOW_STATS.snapshot()
-    intent_scope_total = stats["matched"] + stats["near_miss"]
+    matched = stats["matched"]
+    near_miss = stats["near_miss"]
+    intent_scope_total = matched + near_miss
+    ratio = round(near_miss / matched, 4) if matched else None
+    share = round(near_miss / intent_scope_total, 4) if intent_scope_total else 0.0
+    if intent_scope_total < 50:
+        bias_level = "INSUFFICIENT_SAMPLES"
+    elif (ratio is not None and ratio > 1.0) or share > 0.5:
+        bias_level = "HIGH"
+    elif (ratio is not None and ratio > 0.2) or share > 0.2:
+        bias_level = "MODERATE"
+    else:
+        bias_level = "LOW"
     return {
         "window": "process_lifetime",
         "external_aggregation_required": True,
@@ -444,17 +456,48 @@ def shadow_report(**readiness_kwargs: Any) -> dict[str, Any]:
         "stats": stats,
         "match_coverage": {
             "coverage_observations": stats["coverage_observations"],
-            "near_miss": stats["near_miss"],
+            "near_miss": near_miss,
             "trigger_only": stats["trigger_only"],
             "by_trigger_source": stats["by_trigger_source"],
-            "near_miss_share_of_intent_matches": (
-                round(stats["near_miss"] / intent_scope_total, 4) if intent_scope_total else 0.0
-            ),
+            "near_miss_to_matched_ratio": ratio,
+            "near_miss_share_of_intent_matches": share,
+            "coverage_bias_estimate": {
+                "level": bias_level,
+                "near_miss_to_matched_ratio": ratio,
+                "near_miss_share_of_intent_matches": share,
+                "potential_hit_increment_upper_bound": near_miss,
+                "sample_sufficiency_threshold": 50,
+                "note": (
+                    "覆盖偏差量化仅用于升级决策的样本偏差披露：potential_hit_increment_upper_bound "
+                    "是「若放宽触发词」的潜在命中增量上限，不是可自动放宽的规则；"
+                    "matched=0 时比率返回 None，不伪称 0 偏差。"
+                ),
+            },
             "note": (
                 "覆盖偏差由 /chat 与 /chat/stream 的 sop_match_coverage 累计；"
                 "near_miss 是意图工具落在 SOP 范围内但显式触发词未命中的疑似漏命中负样本，"
                 "不进入 matched/would_block，也不放宽五条升级闸门。"
             ),
+        },
+        "roadmap_dependencies": {
+            "path1_graph_execution": {
+                "status": "deferred_until_shadow_data",
+                "prerequisite": "U1~U5 全部满足，且人工复核影子误拦率 ≤5%",
+                "required_parallel_work": [
+                    "渐进披露：主 Agent 上下文仅增长子 Agent 结构化摘要，防止强制图路径变长导致必需节点被截断",
+                    "子 Agent 并行与持久会话：每个子 Agent 结论须携带会话指纹以与单账号共享审计流归因",
+                    "显式人工跳过 SOP 路径且使用记入审计（U5，单账号下唯一人工兜底）",
+                ],
+            },
+            "path3_online_calibration": {
+                "status": "evaluation_only",
+                "trigger": "不是 8 周后自动启动，而是由参数级统计功效门槛通过触发",
+                "prerequisite": "每个拟学习参数定义独立统计功效门槛，通过后才允许进入生产决策",
+                "not_reusable": (
+                    "decision_usable 的 sample_size>=30 仅针对回放报告 schema，"
+                    "不可复用于 σ_d/σ_LT、波次权重或库位评分系数的学习"
+                ),
+            },
         },
         "upgrade_readiness": upgrade_readiness(**readiness_kwargs),
         "note": (

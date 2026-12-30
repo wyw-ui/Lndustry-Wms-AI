@@ -22,6 +22,8 @@ DEFAULT_NOVELTY_WINDOW_SECONDS = 900
 _MAX_SESSION_HISTORY = 512
 _DISCLOSURE = (
     "行为风险评分仅作只读披露：组合输入来源、动作可逆性、时间窗口/会话级新工具与分布偏移检验；"
+    "冷启动期（分布基线样本不足）新工具信号标记 COLD_START_NOVEL_UNRELIABLE 且不计分，"
+    "避免重启后 900s 内所有工具均被视作新工具而污染评分；"
     "单账号共享前提下不是身份授权，不改变执行与人工审批权限。"
 )
 
@@ -133,14 +135,18 @@ def assess_behavior_risk(
     novel = TOOL_FREQUENCY.observe(
         names, now=now, session_id=session_id, window_seconds=window
     )
-    if novel:
+    drift = DRIFT_MONITOR.observe(names, now=now)
+    cold_start = drift["baseline_phase"] == "cold_start"
+    novel_score_contribution = 0.0 if (cold_start or not novel) else 0.20
+    if novel and cold_start:
+        signals.append("COLD_START_NOVEL_UNRELIABLE:" + ",".join(novel))
+    elif novel:
         score += 0.20
         signals.append("NOVEL_TOOL_PATTERN:" + ",".join(novel))
     if (intent or {}).get("disagreement"):
         score += 0.15
         signals.append("INTENT_DISAGREEMENT")
 
-    drift = DRIFT_MONITOR.observe(names, now=now)
     if drift["significant"]:
         score += 0.25
         signals.append(
@@ -169,6 +175,8 @@ def assess_behavior_risk(
         "action_reversibility": "write_or_uncertain" if write_tools else "read_only",
         "novel_tools": novel,
         "novelty_scope": novelty_scope,
+        "novel_score_contribution": novel_score_contribution,
+        "novel_suppressed_by_cold_start": bool(novel and cold_start),
         "baseline_phase": drift["baseline_phase"],
         "baseline_cold_start": drift["baseline_phase"] == "cold_start",
         "process_age_seconds": freq["process_age_seconds"],

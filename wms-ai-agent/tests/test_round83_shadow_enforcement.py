@@ -183,12 +183,18 @@ def test_behavior_risk_readonly_disclosure(monkeypatch):
     assert any(s.startswith("INPUT_SOURCE_SUSPECT:") for s in injected["signals"])
     assert not sentinel.exists()  # 纯只读，不写影子拦截名单
 
-    from app.agent.behavior_risk import TOOL_FREQUENCY
-    with TOOL_FREQUENCY.lock:
-        TOOL_FREQUENCY.counts.clear()
+    from app.agent.behavior_risk import TOOL_FREQUENCY, DRIFT_MONITOR
+    TOOL_FREQUENCY.reset()
+    DRIFT_MONITOR.reset()
+    elevated_before_cold_novel = METRICS.snapshot()["quality"]["behavior_risk_elevated"]
     novel = assess_behavior_risk("查一下波次", ["suggest_waves"], registry=reg)
-    assert novel["risk_level"] == "elevated" and novel["score"] == 0.2
-    assert "NOVEL_TOOL_PATTERN" in "".join(novel["signals"])
+    # 冷启动期 novelty 不可解释：标记 COLD_START_NOVEL_UNRELIABLE，不计分、不抬高风险等级
+    assert novel["baseline_cold_start"] is True
+    assert novel["novel_suppressed_by_cold_start"] is True
+    assert novel["novel_score_contribution"] == 0.0
+    assert novel["risk_level"] == "low" and novel["score"] == 0.0
+    assert "COLD_START_NOVEL_UNRELIABLE" in "".join(novel["signals"])
+    assert METRICS.snapshot()["quality"]["behavior_risk_elevated"] == elevated_before_cold_novel
     assert METRICS.snapshot()["quality"]["behavior_risk_elevated"] >= before + 1
 
 
