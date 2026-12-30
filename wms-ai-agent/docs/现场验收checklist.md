@@ -290,7 +290,7 @@
 
 ### 14.5.2 跨库提交顺序：已选定路径 A（事务性发件箱 + 业务库本地幂等占位），不属 G-1~G-5、不代签
 
-**已确认的代码侧真源**：`app/audit/store.py::rollback` 先 `business.commit()` 回写业务库快照，后 `connection.commit()` 更新审计库状态；业务库 `UPDATE ... WHERE <pk> = %s` 无版本条件，且 `_business_kwargs` 为 `autocommit=True`（逐行立即提交）。两提交之间进程崩溃时，业务已回写但审计仍为 `executed`，重复回滚会在期间存在新业务变更的情况下覆盖新值。代码侧不擅自变更事务顺序、不伪造现场验证结论；路径选择如下，**须在真实 MySQL / Admin.NET 拓扑下实施并签字**。
+**历史基线（改造前）**：`app/audit/store.py::rollback` 曾先 `business.commit()` 回写业务库快照，后 `connection.commit()` 更新审计库状态；业务库 `UPDATE ... WHERE <pk> = %s` 无版本条件，且 `_business_kwargs` 为 `autocommit=True`（逐行立即提交）。两提交之间进程崩溃时，业务已回写但审计仍为 `executed`，重复回滚会在期间存在新业务变更的情况下覆盖新值。该顺序现已按路径 A 改造，代码侧不伪造现场验证结论，**须在真实 MySQL / Admin.NET 拓扑下执行 DDL、部署中继并完成崩溃注入验收与签字**。
 
 **决策：选 A，不选 B。**
 
@@ -301,6 +301,19 @@
 | A 的承载与改动面 | 仓库内无 outbox/中继实现；`Admin.NET/Wms.Application/Job/` 已有 `WmsReservationCleanJob`、`WmsWaveAutoJob` 等后台任务承载点 | A 不修改业务表结构、不触碰业务侧写入路径，只需业务库新增 1 张 outbox/回滚幂等表 + 中继任务与 `store.rollback` 改造 |
 
 **A 的落地口径（关键补强：仅靠异步投递不足以消除重复回滚覆盖新值）**：在业务库本地单事务内原子完成 ① 以 `(suggestion_id, action='rollback')` 唯一键写入回滚幂等占位 / outbox 事件、② 按快照回写业务行、③ 写审计 outbox 记录；三者同事务提交。独立中继（可由 Admin.NET Job 承载）至少一次投递审计库，审计库沿用 `approval_log` 的 `(suggestion_id, action)` 幂等校验兜住重复投递。由此：崩溃在业务库 commit 前 → 全部回滚无副作用；崩溃在业务库 commit 后、中继投递前 → 业务库唯一占位直接挡住重复回滚，中继恢复后补投审计；中继重复投递 → 审计侧幂等挡住。审计库为**最终一致**，中继延迟期间建议状态可能滞后，须在接口披露。
+
+**代码侧已落地（第90轮，仅代码质量验证，不冒充现场验收）**：
+| 交付物 | 内容 |
+|---|---|
+| `release/WMS-AI-AllInOne/database/extra/wms_ai_rollback_outbox.sql` | 业务库 `wms_ai_rollback_outbox` 幂等 DDL，唯一键 `uk_suggestion_action(suggestion_id, action)` |
+| `app/audit/rollback_outbox.py` | outbox 表名/批量、占位写入 `claim_rollback`、投递结果标记、pending 查询与 payload 严格校验（单真源） |
+| `app/audit/store.py` | `rollback` 改为业务库本地事务（`autocommit=False`）内 `claim_rollback` → 快照回写 → `business.commit()`，再 `_deliver_rollback` 同步尝试投递；失败保持 pending 并披露 `rollback_delivery`；新增 `drain_rollback_outbox` 中继入口 |
+| `scripts/drain_rollback_outbox.py` | 独立中继 CLI（`--limit`），可由 Admin.NET Job 或定时调度周期调用，失败退出码 1 |
+| `config/execution.yaml` | `sql.rollback_outbox.table` / `relay_batch_size`，**无关闭开关**；表缺失即 fail-closed |
+| `scripts/check_rollback_outbox.py` | 静态门禁：DDL/配置/代码表名一致、唯一键、无关闭开关、`claim_rollback → business.commit → _deliver_rollback` 顺序断言 |
+| `tests/test_round90_rollback_outbox.py` | 6 项内存双库崩溃注入真值表（业务 commit 前/后崩溃、审计投递失败披露与补投、重放拒绝与中继幂等），6/6 通过 |
+
+**现场部署步骤**：① 在业务库执行上述 DDL；② 将 `python scripts/drain_rollback_outbox.py` 挂入 Admin.NET Job 或调度器（建议周期 ≤1 分钟，失败告警）；③ 按下列标准做真实双库崩溃注入。
 
 **现场崩溃注入验收标准**：① 在业务库 commit 前 kill → 业务行与 outbox 均无变更；② 在业务库 commit 后、中继投递前 kill → 重放回滚被业务库幂等占位拒绝（`AuditConflict`），期间若发生新业务变更不被覆盖，中继恢复后审计状态与 `approval_log` 最终一致；③ 中继重复投递同一 outbox → 审计库无重复 `rollback` 日志；④ 给出真实 MySQL/Admin.NET 双库崩溃恢复报告 + 现场后端负责人与立库业务专家签字。
 

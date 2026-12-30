@@ -13,7 +13,15 @@ from pymysql.cursors import DictCursor
 
 from .config import AuditSchema, ExecutionConfig
 from .identity import identity_hash as _identity_hash
-from .state import AuditConflict, AuditNotFound, RetryExhausted, transition
+from .rollback_outbox import (
+    claim_rollback,
+    is_duplicate_key,
+    list_pending_outbox,
+    load_outbox_payload,
+    mark_outbox_attempt,
+    outbox_table_name,
+)
+from .state import ROLLED_BACK, AuditConflict, AuditNotFound, RetryExhausted, transition
 
 _JSON_FIELDS = {"input_params", "content", "execution_result", "rows_json"}
 
@@ -1084,6 +1092,135 @@ class AuditStore:
         finally:
             connection.close()
 
+    def _deliver_rollback(
+        self,
+        cursor: Any,
+        suggestion_id: int,
+        actor: str,
+        note: str,
+        from_status: str | None,
+        applied: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """在审计库事务内落地回滚终态；已落地时按 approval_log 幂等跳过，不重复写日志。"""
+        table = _ident(self.schema.table("suggestion"))
+        cursor.execute(
+            f"SELECT * FROM {table} "
+            f"WHERE {_ident(self.schema.column('suggestion', 'id'))} = %s FOR UPDATE",
+            (suggestion_id,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise AuditNotFound(f"建议不存在: {suggestion_id}")
+        current = self._to_logical("suggestion", row) or {}
+        status = str(current.get("status") or "")
+        log_table = _ident(self.schema.table("approval_log"))
+        cursor.execute(
+            f"SELECT {_ident(self.schema.column('approval_log', 'id'))} "
+            f"FROM {log_table} WHERE "
+            f"{_ident(self.schema.column('approval_log', 'suggestion_id'))} = %s AND "
+            f"{_ident(self.schema.column('approval_log', 'action'))} = %s LIMIT 1",
+            (suggestion_id, "rollback"),
+        )
+        already_logged = cursor.fetchone() is not None
+        if status == ROLLED_BACK or already_logged:
+            return {"delivered": True, "idempotent_replay": True}
+        transition(status, "rollback")
+        cursor.execute(
+            f"UPDATE {table} SET "
+            f"{_ident(self.schema.column('suggestion', 'status'))}=%s, "
+            f"{_ident(self.schema.column('suggestion', 'updated_at'))}=%s "
+            f"WHERE {_ident(self.schema.column('suggestion', 'id'))}=%s",
+            (ROLLED_BACK, datetime.now(), suggestion_id),
+        )
+        self._log(
+            cursor,
+            suggestion_id,
+            "rollback",
+            actor,
+            {
+                "from": from_status or status,
+                "to": ROLLED_BACK,
+                "note": note,
+                "applied": applied,
+                "outbox_at_least_once": True,
+            },
+        )
+        return {"delivered": True, "idempotent_replay": False}
+
+    def _mark_outbox(self, execution_config: ExecutionConfig, outbox_id: int, *, delivered: bool, error: str | None = None) -> None:
+        business = pymysql.connect(**self._business_kwargs(execution_config))
+        try:
+            with business.cursor() as business_cursor:
+                mark_outbox_attempt(
+                    business_cursor, execution_config, outbox_id, delivered=delivered, error=error
+                )
+            business.commit()
+        except Exception:
+            business.rollback()
+            raise
+        finally:
+            business.close()
+
+    def drain_rollback_outbox(
+        self, execution_config: ExecutionConfig, limit: int | None = None
+    ) -> dict[str, Any]:
+        """中继：至少一次投递业务库 pending outbox 到审计库，投递失败保持 pending 并显式披露。"""
+        business = pymysql.connect(**self._business_kwargs(execution_config))
+        try:
+            with business.cursor() as business_cursor:
+                pending = list_pending_outbox(business_cursor, execution_config, limit)
+        finally:
+            business.close()
+
+        delivered: list[int] = []
+        failed: list[dict[str, Any]] = []
+        for row in pending:
+            try:
+                event = load_outbox_payload(row)
+            except Exception as exc:  # noqa: BLE001
+                failed.append({"outbox_id": row.get("id"), "error": f"INVALID_OUTBOX_PAYLOAD: {exc}"})
+                continue
+            connection = pymysql.connect(
+                **{**self._root_kwargs(self.schema.database), "autocommit": False}
+            )
+            try:
+                with connection.cursor() as cursor:
+                    self._deliver_rollback(
+                        cursor,
+                        event["suggestion_id"],
+                        event["actor"],
+                        event["note"],
+                        event["from_status"],
+                        event["applied"],
+                    )
+                connection.commit()
+            except Exception as exc:  # noqa: BLE001
+                connection.rollback()
+                failed.append({
+                    "outbox_id": event["outbox_id"],
+                    "suggestion_id": event["suggestion_id"],
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+                continue
+            finally:
+                connection.close()
+            try:
+                self._mark_outbox(execution_config, int(event["outbox_id"]), delivered=True)
+            except Exception as exc:  # noqa: BLE001
+                failed.append({
+                    "outbox_id": event["outbox_id"],
+                    "error": f"OUTBOX_MARK_DELIVERED_FAILED: {exc}",
+                })
+            else:
+                delivered.append(int(event["outbox_id"]))
+        return {
+            "scanned": len(pending),
+            "delivered": delivered,
+            "failed": failed,
+            "ok": not failed,
+            "semantics": "at_least_once_delivery_with_audit_idempotency",
+        }
+
     def rollback(
         self,
         suggestion_id: int,
@@ -1091,9 +1228,12 @@ class AuditStore:
         execution_config: ExecutionConfig,
         note: str = "",
     ) -> dict:
+        """路径 A：业务库本地事务原子占位+回写，审计库经 outbox 至少一次投递。"""
         connection = pymysql.connect(
             **{**self._root_kwargs(self.schema.database), "autocommit": False}
         )
+        outbox_id: int | None = None
+        delivery: dict[str, Any] = {"status": "delivered"}
         try:
             with connection.cursor() as cursor:
                 table = _ident(self.schema.table("suggestion"))
@@ -1132,9 +1272,34 @@ class AuditStore:
                     if isinstance(spec, dict) and spec.get("table")
                 }
                 applied: list[dict[str, Any]] = []
-                business = pymysql.connect(**self._business_kwargs(execution_config))
+                business_kwargs = dict(self._business_kwargs(execution_config))
+                business_kwargs["autocommit"] = False
+                business = pymysql.connect(**business_kwargs)
                 try:
                     with business.cursor() as business_cursor:
+                        # 幂等占位必须与快照回写处于同一业务库本地事务：
+                        # 两库间崩溃后重放回滚由 uk_suggestion_action 唯一键挡住，
+                        # 不会覆盖期间发生的新业务变更。
+                        try:
+                            outbox_id = claim_rollback(
+                                business_cursor,
+                                execution_config,
+                                suggestion_id,
+                                {
+                                    "suggestion_id": suggestion_id,
+                                    "actor": actor,
+                                    "note": note,
+                                    "from_status": current.get("status"),
+                                    "outbox_table": outbox_table_name(execution_config),
+                                },
+                            )
+                        except Exception as exc:
+                            if is_duplicate_key(exc):
+                                raise AuditConflict(
+                                    f"建议 {suggestion_id} 已回滚，禁止重复回滚"
+                                    "（业务库 outbox 幂等占位）"
+                                ) from exc
+                            raise
                         for snapshot in snapshots:
                             payload = snapshot.get("rows_json") or {}
                             if isinstance(payload, str):
@@ -1190,30 +1355,50 @@ class AuditStore:
                 finally:
                     business.close()
 
-                now = datetime.now()
-                cursor.execute(
-                    f"UPDATE {table} SET "
-                    f"{_ident(self.schema.column('suggestion', 'status'))}=%s, "
-                    f"{_ident(self.schema.column('suggestion', 'updated_at'))}=%s "
-                    f"WHERE {_ident(self.schema.column('suggestion', 'id'))}=%s",
-                    ("rolled_back", now, suggestion_id),
-                )
-                self._log(
-                    cursor,
-                    suggestion_id,
-                    "rollback",
-                    actor,
-                    {
-                        "from": current.get("status"),
-                        "to": "rolled_back",
-                        "note": note,
-                        "applied": applied,
-                    },
-                )
-            connection.commit()
+                # 请求内同步尝试投递 outbox；失败则保持 pending，由独立中继至少一次补投。
+                try:
+                    self._deliver_rollback(
+                        cursor, suggestion_id, actor, note, current.get("status"), applied
+                    )
+                    connection.commit()
+                except Exception as exc:  # noqa: BLE001
+                    connection.rollback()
+                    delivery = {
+                        "status": "pending_relay",
+                        "outbox_id": outbox_id,
+                        "reason": f"{type(exc).__name__}: {exc}",
+                    }
+                    if outbox_id is not None:
+                        try:
+                            self._mark_outbox(
+                                execution_config, outbox_id, delivered=False, error=delivery["reason"]
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
         except Exception:
             connection.rollback()
             raise
         finally:
             connection.close()
-        return self.get(suggestion_id) or {}
+
+        if delivery["status"] == "delivered" and outbox_id is not None:
+            try:
+                self._mark_outbox(execution_config, outbox_id, delivered=True)
+            except Exception as exc:  # noqa: BLE001
+                # 审计库已提交 rolled_back，outbox 仍 pending；中继重复投递由审计侧幂等兜住。
+                delivery = {
+                    "status": "pending_outbox_ack",
+                    "outbox_id": outbox_id,
+                    "reason": f"OUTBOX_MARK_DELIVERED_FAILED: {exc}",
+                }
+        result = self.get(suggestion_id) or {}
+        if delivery["status"] != "delivered":
+            result["rollback_delivery"] = {
+                **delivery,
+                "human_approval_required": True,
+                "disclosure": (
+                    "业务库已在同一本地事务原子回写并写入回滚幂等占位；"
+                    "审计库终态由中继至少一次投递，补投完成前不得视为审计闭环"
+                ),
+            }
+        return result

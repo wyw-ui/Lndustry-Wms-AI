@@ -102,4 +102,10 @@ sql:
       table: wms_outbound_order
       columns: [id, priority]
       primary_key: id
+  # 路径 A 事务性发件箱：业务库本地事务内的回滚幂等占位/outbox 表。
+  # 不提供关闭开关：表缺失时回滚 fail-closed，须先执行 DDL
+  # release/WMS-AI-AllInOne/database/extra/wms_ai_rollback_outbox.sql。
+  rollback_outbox:
+    table: wms_ai_rollback_outbox
+    relay_batch_size: 50
   mappings: {}
