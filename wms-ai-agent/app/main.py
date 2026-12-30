@@ -45,6 +45,8 @@ from .twin.adapters import (
     SampleVisionAdapter, OpcUaSignalAdapter, SimulatedAgvAdapter, build_agv_dispatch,
 )
 from .twin.world_model import evaluate_physical_digital_divergence, world_model_status
+from .twin.validator import validate_suggestion_pre_approval
+from .agent.sop_graph import load_sop_graphs, plan_sop, validate_all_sop_graphs
 from .simulation.engine import (
     ROUTING_STRATEGIES,
     PRODUCTION_WAVE_STRATEGIES,
@@ -152,6 +154,12 @@ async def lifespan(app: FastAPI):
     registry = register_reconciliation_tools(
         registry, adapter, store_getter=lambda: getattr(app.state, "store", None)
     )
+
+    # 路径一：SOP DAG 静态校验（无环/工具注册/必需节点覆盖/可达性/并行分组），任一失效即拒绝启动
+    sop_validation = validate_all_sop_graphs(registry.names())
+    if not sop_validation["valid"]:
+        raise RuntimeError(f"SOP 图静态校验失败，拒绝启动: {sop_validation['errors']}")
+    app.state.sop_validation = sop_validation
 
     # P3-6：21 份配置启动交叉一致性校验（fail-fast，WMS_CONFIG_STRICT=false 可降级告警）
     from .config_validation import enforce_startup_configs
@@ -651,6 +659,17 @@ class CreateSuggestionRequest(BaseModel):
     input_params: dict[str, Any] = Field(default_factory=dict)
     adapter: str = ""
     agent_mode: str = "native"
+
+
+class SopPlanRequest(BaseModel):
+    sop_id: str = Field(..., min_length=1, description="SOP 图 ID")
+    executed_nodes: list[str] = Field(default_factory=list, description="已执行节点 ID 列表")
+
+
+class TwinValidateRequest(BaseModel):
+    suggestion_type: str = Field("", description="建议类型（可选）")
+    content: dict[str, Any] = Field(..., description="建议内容 JSON，只读预检")
+    warehouse_code: str = Field("", description="真实仓库编码，可选")
 
 
 def _audit_guard() -> None:
@@ -1548,9 +1567,53 @@ async def list_suggestions(
     return {"items": items, "count": len(items), "staleness_policy": load_policy().as_dict()}
 
 
+@app.get("/sop/graphs")
+async def sop_graphs() -> dict[str, Any]:
+    """只读返回 SOP DAG 静态校验结果（图结构即契约，不驱动自主执行）。"""
+    return getattr(app.state, "sop_validation", None) or validate_all_sop_graphs(
+        app.state.registry.names()
+    )
+
+
+@app.post("/sop/plan")
+async def sop_plan(payload: SopPlanRequest) -> dict[str, Any]:
+    """只读覆盖性规划：返回缺失必需节点与当前就绪节点，不执行任何工具。"""
+    _, graphs = load_sop_graphs()
+    graph = next((g for g in graphs if str(g.get("id") or "") == payload.sop_id), None)
+    if graph is None:
+        raise HTTPException(status_code=404, detail=f"未知 SOP: {payload.sop_id}")
+    return plan_sop(graph, payload.executed_nodes)
+
+
+@app.post("/twin/validate-suggestion")
+async def twin_validate_suggestion(payload: TwinValidateRequest) -> dict[str, Any]:
+    """建议中心前置只读物理验证预检；证据不足时显式 UNAVAILABLE，不伪称通过。"""
+    return validate_suggestion_pre_approval(
+        payload.content,
+        suggestion_type=payload.suggestion_type,
+        adapter=getattr(app.state, "adapter", None),
+        warehouse_code=payload.warehouse_code,
+    )
+
+
 @app.post("/suggestions", status_code=201)
 async def create_suggestion(payload: CreateSuggestionRequest) -> dict[str, Any]:
     _audit_guard()
+    # 路径二：在线只读物理验证关卡；仅确定性物理不可行阻断，不替代人工审批、不改 release_allowed
+    twin_validation = validate_suggestion_pre_approval(
+        payload.content,
+        suggestion_type=payload.suggestion_type,
+        adapter=getattr(app.state, "adapter", None),
+    )
+    if twin_validation["blocking"]:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "TWIN_VALIDATION_BLOCKED",
+                "reasons": twin_validation["reasons"],
+                "twin_validation": twin_validation,
+            },
+        )
     adapter = payload.adapter or app.state.adapter.config.name
     agent_mode = payload.agent_mode or app.state.settings.agent_mode
     execution_mode = getattr(app.state, "execution_mode", None) or "audit_only"
@@ -1566,7 +1629,7 @@ async def create_suggestion(payload: CreateSuggestionRequest) -> dict[str, Any]:
         )
     except Exception as exc:
         raise _audit_http_error(exc) from exc
-    return {"suggestion": row}
+    return {"suggestion": row, "twin_validation": twin_validation}
 
 
 @app.post("/suggestions/sweep")

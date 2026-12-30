@@ -1,0 +1,99 @@
+# SOP 有向无环图真源（路径一）：把关键仓储流程从 prompt 升级为可静态校验的执行契约。
+# 只读验证层：图仅用于事前覆盖性校验与事中节点规划，不驱动自主执行、不扩大单账号权限、
+# 不改变 release_allowed 与 G-1~G-5 现场签字门禁。
+version: "1.0.0"
+gate_kinds: ["tool", "twin_gate", "audit_gate"]
+sops:
+  - id: SHORTAGE_TO_REPLENISHMENT
+    name: 缺货预警→补货建议→审批留痕
+    required_node_ids:
+      - inventory_snapshot
+      - movement_evidence
+      - demand_forecast
+      - replenishment_proposal
+      - approval_audit
+    nodes:
+      - id: inventory_snapshot
+        kind: tool
+        tool: query_inventory
+        parallel_group: evidence
+        preconditions: "仓库编码来自真实请求，禁止编造"
+        pass_criteria: "返回真实库存快照与时间戳"
+        failure_branch: "BLOCKED_AUDIT_CLARIFY"
+      - id: movement_evidence
+        kind: tool
+        tool: stock_movements
+        parallel_group: evidence
+        preconditions: "库存快照节点已调度"
+        pass_criteria: "返回真实出库流水，可用于趋势与季节基线"
+        failure_branch: "BLOCKED_AUDIT_CLARIFY"
+      - id: demand_forecast
+        kind: tool
+        tool: forecast_demand
+        preconditions: "movement_evidence 完成且不为空"
+        pass_criteria: "输出预测区间与统计功效口径，样本不足时诚实披露"
+        failure_branch: "BLOCKED_INSUFFICIENT_POWER"
+      - id: replenishment_proposal
+        kind: tool
+        tool: suggest_replenishment
+        preconditions: "inventory_snapshot 与 demand_forecast 均完成"
+        pass_criteria: "补货量不违反物理约束，缺标定字段 fail-closed"
+        failure_branch: "BLOCKED_PHYSICAL_CONSTRAINT"
+      - id: approval_audit
+        kind: audit_gate
+        tool: ""
+        preconditions: "replenishment_proposal 完成"
+        pass_criteria: "人工审批留痕；单账号 approval_identity_trust=unverified_claimed_only"
+        failure_branch: "BLOCKED_APPROVAL_REQUIRED"
+    edges:
+      - {from: inventory_snapshot, to: replenishment_proposal}
+      - {from: movement_evidence, to: demand_forecast}
+      - {from: demand_forecast, to: replenishment_proposal}
+      - {from: replenishment_proposal, to: approval_audit}
+
+  - id: WAVE_TO_TWIN_CHECK
+    name: 波次建议→数字孪生在线验证→审批留痕
+    required_node_ids:
+      - inventory_snapshot
+      - device_status
+      - wave_candidate
+      - twin_validation
+      - approval_audit
+    nodes:
+      - id: inventory_snapshot
+        kind: tool
+        tool: query_inventory
+        parallel_group: evidence
+        preconditions: "仓库编码来自真实请求，禁止编造"
+        pass_criteria: "返回真实库存快照与时间戳"
+        failure_branch: "BLOCKED_AUDIT_CLARIFY"
+      - id: device_status
+        kind: tool
+        tool: opcua_device_status
+        parallel_group: evidence
+        preconditions: "设备节点来自真实 OPC UA 地址空间"
+        pass_criteria: "返回真实设备运行状态，不可用时 fail-closed"
+        failure_branch: "BLOCKED_DEVICE_STATUS_UNAVAILABLE"
+      - id: wave_candidate
+        kind: tool
+        tool: suggest_waves
+        preconditions: "inventory_snapshot 完成"
+        pass_criteria: "physical_diagnostics.blocking=false 且无未标定字段"
+        failure_branch: "BLOCKED_PHYSICAL_DIAGNOSTICS"
+      - id: twin_validation
+        kind: twin_gate
+        tool: ""
+        preconditions: "wave_candidate 与 device_status 均完成"
+        pass_criteria: "TwinValidator 非 BLOCKED；UNAVAILABLE 须显式披露不得伪称通过"
+        failure_branch: "BLOCKED_TWIN_PHYSICAL_INFEASIBLE"
+      - id: approval_audit
+        kind: audit_gate
+        tool: ""
+        preconditions: "twin_validation 完成"
+        pass_criteria: "人工审批留痕；数字孪生验证不替代人工审批"
+        failure_branch: "BLOCKED_APPROVAL_REQUIRED"
+    edges:
+      - {from: inventory_snapshot, to: wave_candidate}
+      - {from: device_status, to: twin_validation}
+      - {from: wave_candidate, to: twin_validation}
+      - {from: twin_validation, to: approval_audit}

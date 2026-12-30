@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.1.4",
-  "updatedAt": "2026-12-21T02:04:18Z",
+  "updatedAt": "2026-12-30T02:21:14Z",
   "sourceOfTruth": true,
   "description": "WMS AI 产品对外接口的唯一机器可读契约。前端生成 contract.generated.ts，后端 ExecutionConfig 解析 contract_ref。修改接口只改本文件。；AI 端点已启用 bearer 分级鉴权（requiredRole）",
   "bases": {
@@ -108,6 +108,39 @@
             "AI 服务内部/测评脚本"
           ],
           "requiredRole": "write"
+        },
+        "sop.graphs": {
+          "path": "/sop/graphs",
+          "method": "GET",
+          "auth": "bearer:read",
+          "risk": "read",
+          "caller": [
+            "AI 服务内部/SOP 契约只读校验"
+          ],
+          "requiredRole": "read",
+          "description": "只读返回 SOP DAG 静态校验结果，不驱动自主执行"
+        },
+        "sop.plan": {
+          "path": "/sop/plan",
+          "method": "POST",
+          "auth": "bearer:read",
+          "risk": "read",
+          "caller": [
+            "AI 服务内部/SOP 覆盖性只读规划"
+          ],
+          "requiredRole": "read",
+          "description": "只读覆盖性规划，不执行工具、不调用 LLM"
+        },
+        "twin.validate_suggestion": {
+          "path": "/twin/validate-suggestion",
+          "method": "POST",
+          "auth": "bearer:read",
+          "risk": "read",
+          "caller": [
+            "AI 服务内部/数字孪生只读预检"
+          ],
+          "requiredRole": "read",
+          "description": "建议中心前置只读物理验证预检，证据不足显式 UNAVAILABLE"
         },
         "suggestions.sweep": {
           "path": "/suggestions/sweep",

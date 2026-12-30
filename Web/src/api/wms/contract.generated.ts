@@ -1,7 +1,7 @@
 // ============================================================================
 // 本文件由 wms-ai-agent/scripts/generate_contract_clients.py 自动生成，请勿手改。
 // 唯一真源：wms-ai-agent/config/api-contract.json
-// 契约版本：1.1.4 / 更新于 2026-12-21T02:04:18Z
+// 契约版本：1.1.4 / 更新于 2026-12-30T02:21:14Z
 // 改接口只改 api-contract.json，然后执行 pnpm run sync-api-contract。
 // ============================================================================
 
@@ -16,6 +16,9 @@ export const AI_ENDPOINTS = {
   "operation-logs.create": { path: "/operation-logs", method: "POST", auth: "bearer:write", risk: "write" } as const,
   "suggestions.list": { path: "/suggestions", method: "GET", auth: "bearer:read", risk: "read" } as const,
   "suggestions.create": { path: "/suggestions", method: "POST", auth: "bearer:write", risk: "write" } as const,
+  "sop.graphs": { path: "/sop/graphs", method: "GET", auth: "bearer:read", risk: "read" } as const,
+  "sop.plan": { path: "/sop/plan", method: "POST", auth: "bearer:read", risk: "read" } as const,
+  "twin.validate_suggestion": { path: "/twin/validate-suggestion", method: "POST", auth: "bearer:read", risk: "read" } as const,
   "suggestions.sweep": { path: "/suggestions/sweep", method: "POST", auth: "bearer:write", risk: "write-audit-only" } as const,
   "suggestions.get": { path: "/suggestions/{suggestion_id}", method: "GET", auth: "bearer:read", risk: "read" } as const,
   "suggestions.log": { path: "/suggestions/{suggestion_id}/log", method: "GET", auth: "bearer:read", risk: "read" } as const,
