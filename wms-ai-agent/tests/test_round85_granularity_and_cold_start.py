@@ -65,7 +65,7 @@ def test_cold_start_suppresses_novel_score_but_not_injection():
     assert cold["novel_suppressed_by_cold_start"] is True
     assert cold["novel_score_contribution"] == 0.0
     assert cold["risk_level"] == "low" and cold["score"] == 0.0
-    assert cold["auto_approval_allowed"] is True
+    assert cold["auto_approval_allowed"] is False and cold["human_approval_required"] is True
     assert "COLD_START_NOVEL_UNRELIABLE" in "".join(cold["signals"])
     assert "NOVEL_TOOL_PATTERN" not in "".join(cold["signals"])
 

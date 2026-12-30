@@ -49,25 +49,38 @@ _AUTO_NODE_HINTS = ("state", "status", "运行", "状态", "speed", "速度", "l
 _AUTO_MAX_NODES = 40
 
 
-def _browse_children(node_id: str, connection_id: str) -> list[dict[str, Any]]:
+def _browse_children(
+    node_id: str, connection_id: str
+) -> tuple[list[dict[str, Any]], str | None]:
     body: dict[str, Any] = {"nodeId": node_id}
     if connection_id:
         body["connectionId"] = connection_id
     result = _post("/api/opcUa/browse", body)
     if not result.get("ok"):
-        return []
-    return result.get("data") or []
+        return [], str(result.get("error") or "OPC UA 浏览失败")
+    return result.get("data") or [], None
 
 
-def _discover_device_nodes(node_id: str, connection_id: str) -> list[str]:
-    """从 Objects 根下钻，自动发现设备状态类变量节点；只读浏览，不写任何节点。"""
+def _discover_device_nodes(
+    node_id: str, connection_id: str
+) -> tuple[list[str], list[str]]:
+    """从 Objects 根下钻，自动发现设备状态类变量节点；只读浏览，不写任何节点。
+
+    浏览失败不再静默吞掉：返回错误列表供上层披露，避免 connected=True/0 节点
+    被误读成「地址空间为空」。
+    """
     found: list[str] = []
     seen: set[str] = set()
+    browse_errors: list[str] = []
 
     def walk(current: str, depth: int) -> None:
         if depth > 3 or len(found) >= _AUTO_MAX_NODES:
             return
-        for row in _browse_children(current, connection_id):
+        rows, error = _browse_children(current, connection_id)
+        if error:
+            browse_errors.append(f"{current}: {error}")
+            return
+        for row in rows:
             child_id = str(row.get("nodeId") or "")
             if not child_id or child_id in seen:
                 continue
@@ -81,7 +94,7 @@ def _discover_device_nodes(node_id: str, connection_id: str) -> list[str]:
                 walk(child_id, depth + 1)
 
     walk(node_id or "i=85", 0)
-    return found[:_AUTO_MAX_NODES]
+    return found[:_AUTO_MAX_NODES], browse_errors
 
 
 def register_opcua_tools(registry: ToolRegistry) -> ToolRegistry:
@@ -137,7 +150,7 @@ def register_opcua_tools(registry: ToolRegistry) -> ToolRegistry:
             ).model_dump()
 
         # 已连通但未指定节点：自动浏览地址空间并读取设备状态类节点，避免只回答“连接正常”。
-        discovered = _discover_device_nodes("i=85", connection_id)
+        discovered, browse_errors = _discover_device_nodes("i=85", connection_id)
         body: dict[str, Any] = {"nodeIds": discovered}
         if connection_id:
             body["connectionId"] = connection_id
@@ -156,10 +169,16 @@ def register_opcua_tools(registry: ToolRegistry) -> ToolRegistry:
                 "connected": True,
                 "auto_discovered_nodes": discovered,
                 "readable_nodes": good,
+                "browse_errors": browse_errors,
+                "warnings": (
+                    [f"地址空间浏览失败 {len(browse_errors)} 处，未发现节点不代表设备无状态变量"]
+                    if browse_errors else []
+                ),
                 "requires_confirmation": False,
                 "disclaimer": (
                     "数值来自 OPC UA 服务器真实节点读数；节点由地址空间自动发现，"
                     "现场接入时需按实际设备节点标定后再用于决策"
+                    + ("；存在浏览失败，结果不完整，不得据此断言无可用设备节点" if browse_errors else "")
                 ),
                 **algorithm_meta(),
             },
@@ -189,6 +208,7 @@ def register_opcua_tools(registry: ToolRegistry) -> ToolRegistry:
 
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="opcua_device_status",
             description=(
                 "读取设备实时状态（只读）。复用后台已有 OPC UA 服务，不自带协议实现。"
@@ -212,6 +232,7 @@ def register_opcua_tools(registry: ToolRegistry) -> ToolRegistry:
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="opcua_browse_nodes",
             description=(
                 "浏览 OPC UA 设备地址空间（只读），用于 discovering 设备节点 Id。"

@@ -230,6 +230,23 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                         f"差 {auto_comparison.get('auto_vs_best_alternative_delta_pct')}%）；"
                         "权重尚未业务标定，须人工确认"
                     )
+            # 1.3 在线策略健康守卫：必须在 suggest_waves 生成之前执行；
+            # 若放在生成之后仅改 effective_strategy/selected_strategy，会输出
+            # 「标称 AUTO 实则 SAVINGS 波次」的失真结果。
+            health = strategy_health_guard(effective_strategy)
+            if (
+                effective_strategy == "SAVINGS"
+                and health.get("restored_by_manual_review")
+                and not health["force_demote"]
+            ):
+                warnings.append(
+                    "SAVINGS 已凭业务签字与真实回测经人工复核入口恢复评估：仅作建议输出，"
+                    "仍禁止自动审批且不参与 AUTO 默认推荐；真实在线连续劣化仍将强制回退 AUTO。"
+                )
+            if health["force_demote"] and health["status"] == "DEMOTED_CONSECUTIVE_DEGRADATION":
+                warnings.append(health["reason"] + "（已强制回退 AUTO）")
+                effective_strategy = "AUTO"
+                selected_strategy = "AUTO"
             suggestions = suggest_waves(
                 orders,
                 location_coords=coords,
@@ -298,22 +315,6 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
                     f"波次 {blocking_waves} 因立库物理约束超限或未标定被标 blocking=true，"
                     "已排除出建议中心白名单，须现场标定/人工拆分"
                 )
-            # 1.3 在线策略健康守卫：每次生产推荐前基于真实批次观测判定连续劣化，
-            # 命中则强制降级并回退 AUTO；无真实观测时标注不可判定，绝不伪造在线实测。
-            health = strategy_health_guard(effective_strategy)
-            if (
-                effective_strategy == "SAVINGS"
-                and health.get("restored_by_manual_review")
-                and not health["force_demote"]
-            ):
-                warnings.append(
-                    "SAVINGS 已凭业务签字与真实回测经人工复核入口恢复评估：仅作建议输出，"
-                    "仍禁止自动审批且不参与 AUTO 默认推荐；真实在线连续劣化仍将强制回退 AUTO。"
-                )
-            if health["force_demote"] and health["status"] == "DEMOTED_CONSECUTIVE_DEGRADATION":
-                warnings.append(health["reason"] + "（已强制回退 AUTO）")
-                effective_strategy = "AUTO"
-                selected_strategy = "AUTO"
             return ToolResult(
                 ok=True,
                 tool="suggest_waves",
@@ -549,6 +550,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
 
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="suggest_waves",
             description="为待成波出库订单生成波次组合建议（同仓、SKU重合、同类目、优先级、就近库位、容量硬约束）；生产支持 AUTO/SKU/CATEGORY/PRIORITY；SAVINGS 已自动降级为仅诊断策略（实验/仅诊断，强制 warning + AUTO 对照、禁止自动审批），SEED 已废弃仅后端兼容；输出 weights.max_urgent_count/uncovered_weight_mode/weight_floor_applied，禁止跨批直接比 score；只读草稿，需人工确认。",
             parameters={
@@ -566,6 +568,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="suggest_locations",
             description="为指定物料推荐候选库位（NEAREST/COI、承重容积硬否决、同类聚集、关联规则；批次效期仅提示、未接入到期排序）；只读建议，不上架。",
             parameters={
@@ -584,6 +587,7 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="suggest_reslot",
             description="基于近8周流水做热度ABC与共现分析，给出货位调整建议及物理距离/综合得分双指标收益；只读。",
             parameters={

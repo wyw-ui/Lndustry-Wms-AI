@@ -243,6 +243,11 @@ def register_reconciliation_tools(
             ]
             if audit_note:
                 notes.append(audit_note)
+            if len(tasks) >= 1000 or len(traces) >= 500:
+                notes.append(
+                    f"查询已达读取上限（任务 1000 / 执行留痕 500；本次 {len(tasks)}/{len(traces)}），"
+                    "结果可能被截断，『未见留痕』不能作为确定结论，请按精确单号复查"
+                )
             return ToolResult(
                 ok=True,
                 tool="trace_reconcile",
@@ -298,6 +303,11 @@ def register_reconciliation_tools(
             ]
             if audit_note:
                 notes.append(audit_note)
+            if len(tasks) >= 1000 or len(executed) >= 200:
+                notes.append(
+                    f"查询已达读取上限（任务 1000 / 已执行建议 200；本次 {len(tasks)}/{len(executed)}），"
+                    "清单可能不完整，不得据『未列出』断言无在途任务或已执行建议"
+                )
             return ToolResult(
                 ok=True,
                 tool="rollback_checklist",
@@ -314,6 +324,7 @@ def register_reconciliation_tools(
 
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="check_blind_input",
             description=(
                 "核查盘点单的盲盘录入进度：哪些行还没录实盘、哪些已录相符/有差异。"
@@ -333,6 +344,7 @@ def register_reconciliation_tools(
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="check_recheck",
             description=(
                 "列出盘点已录入实盘但与账面不符的行，供独立复盘与核对交易时点。"
@@ -352,6 +364,7 @@ def register_reconciliation_tools(
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="trace_reconcile",
             description=(
                 "用任务号关联任务与执行留痕，列出未见留痕的任务和疑似重复回执，供系统对账。"
@@ -371,6 +384,7 @@ def register_reconciliation_tools(
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="rollback_checklist",
             description=(
                 "回退前状态核查：统计在途未结任务、待处理出库单和已执行建议，给出回退前必须核实的事项。"

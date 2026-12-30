@@ -292,6 +292,7 @@ def register_simulation_tools(registry: ToolRegistry, adapter: SqlAdapter) -> To
 
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="run_simulation",
             description=(
                 "用真实出库单、库位、设备快照做离散事件仿真，回答"
@@ -323,6 +324,7 @@ def register_simulation_tools(registry: ToolRegistry, adapter: SqlAdapter) -> To
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="plan_mapf",
             description=(
                 "用真实库位建平面网格，对多台虚拟AGV做无冲突路径与时序拥堵仿真，"
@@ -344,6 +346,7 @@ def register_simulation_tools(registry: ToolRegistry, adapter: SqlAdapter) -> To
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="solve_jobasrp",
             description=(
                 "对真实出库单做分批、排序与拣货路径的联合优化仿真，"

@@ -394,6 +394,7 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
 
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="wms_recommend_putaway",
             description=(
                 "按真实入库单 ID 给出最终上架库位推荐（只读预览，需已登录 token）。"
@@ -417,6 +418,7 @@ def register_wms_backend_tools(registry: ToolRegistry) -> ToolRegistry:
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="wms_recommend_pick",
             description=(
                 "按真实波次 ID 或出库单 ID 给出最终拣货货源推荐（只读预览，需已登录 token）。"

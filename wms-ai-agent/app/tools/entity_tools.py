@@ -402,6 +402,7 @@ def register_entity_tools(
 
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="list_records",
             description=(
                 "查询仓储主数据/单据列表。当用户问'有哪些仓库/库区/库位/巷道/物料/品牌/供应商/批次/设备/"

@@ -2067,17 +2067,23 @@ def suggest_pick_path(
     # 部分无效库位不得静默丢弃：单独记录并在结果中预警。
     dropped_codes = [code for code in dict.fromkeys(pick_codes) if code not in coords]
     points = [code for code in dict.fromkeys(pick_codes) if code in coords]
-    if pick_codes and not points:
+    if not points:
+        # 空拣货库位时禁止 fallback 到 sorted(coords)[:5]：虚构路径与耗时会污染
+        # 下游仿真 makespan/利用率，并让「无真实拣货任务」被误读成有效路径。
+        error = (
+            f"指定的 {len(pick_codes)} 个拣货库位均无可用坐标，未生成路径；请核对库位编码或坐标维护"
+            if pick_codes else
+            "未提供可定位的真实拣货库位（或库位占用为空），未生成路径与耗时；"
+            "请先建立库存占用或生成拣货任务，禁止按库位编码排序虚构路径"
+        )
         return {
             "ok": False,
-            "error": f"指定的 {len(pick_codes)} 个拣货库位均无可用坐标，未生成路径；请核对库位编码或坐标维护",
+            "error": error,
             "wave_no": wave_no or "全部待拣任务",
             "routing_strategy": str(routing_strategy or "NEAREST").upper(),
             "ordered_locations": [],
             "stop_count": 0,
         }
-    if not points:
-        points = sorted(coords)[:5]
     anchor, anchor_note = _pick_zone_anchor(locations)
     strategy = str(routing_strategy or "NEAREST").upper()
     if strategy not in {"NEAREST", "S_SHAPE", "RETURN", "OPTIMIZED"}:

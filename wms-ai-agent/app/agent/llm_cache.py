@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -60,15 +61,20 @@ def get(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, scop
             _CACHE.pop(key, None)
             return None
         _CACHE.move_to_end(key)
-        return value
+        # 返回深拷贝：调用方会原地规范化 arguments、补 tool_call_id，
+        # 直接返回缓存引用会让后续同问题请求读到上一次请求改写过的参数。
+        return copy.deepcopy(value)
 
 
 def put(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, scope: Any, value: Any) -> None:
     if not _ENABLED or _TTL <= 0:
         return
     key = _key(messages, tools, scope)
+    # 写入深拷贝：orchestrator.answer 在 put 之后仍会原地修改 tool_calls；
+    # 若只防「读侧」而不防「写侧」，首次写入的缓存条目同样会被污染。
+    snapshot = copy.deepcopy(value)
     with _LOCK:
-        _CACHE[key] = (time.time() + _TTL, value)
+        _CACHE[key] = (time.time() + _TTL, snapshot)
         _CACHE.move_to_end(key)
         while len(_CACHE) > _MAX:
             _CACHE.popitem(last=False)

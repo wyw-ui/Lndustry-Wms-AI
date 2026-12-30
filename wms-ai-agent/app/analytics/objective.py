@@ -291,6 +291,8 @@ def wave_objective(
         "comparable": True,
         "data_completeness": data_completeness,
         "weights": weights,
+        # 透传注入 params，使 _normalized_kpi_score 的 normalized_kpi_weights 真正生效
+        "params": {"normalized_kpi_weights": (params or {}).get("normalized_kpi_weights")},
         "normalized_kpis": wave_normalized_kpis(waves, orders, max_orders_per_wave, exempt_order_ids),
         "unit_note": (
             "total_walk_grid 用同波 SKU 数近似拣货停留点数（需现场标定格距换算米）；"

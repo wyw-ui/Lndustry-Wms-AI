@@ -222,7 +222,11 @@ def test_tool_timeout_is_independent_hard_failure():
         class _SlowRegistry:
             def get(self, name):
                 from app.tools.registry import ToolDefinition
-                return ToolDefinition(name=name, description="慢查询测试桩", parameters={})
+                # 显式声明只读无副作用：ToolDefinition 默认 fail-closed=False，
+                # 未声明时超时按「副作用不确定」披露，符合单账号 conservative 口径。
+                return ToolDefinition(
+                    name=name, description="慢查询测试桩", parameters={}, side_effect_free=True
+                )
 
             async def call(self, name, arguments):
                 await asyncio.sleep(5)

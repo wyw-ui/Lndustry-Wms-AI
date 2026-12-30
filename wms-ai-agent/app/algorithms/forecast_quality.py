@@ -268,7 +268,11 @@ def apply_degradation(
             degraded_rows.append({**row, "confidence": "low", "decision_usable": False})
             continue
         sid = row.get("sku_id")
-        values = daily_by_sku.get(int(sid)) if sid is not None else None
+        try:
+            sid_int = int(sid) if sid is not None else None
+        except (TypeError, ValueError):
+            sid_int = None
+        values = daily_by_sku.get(sid_int) if sid_int is not None else None
         if values is None:
             values = daily_by_code.get(str(row.get("sku_code") or "")) or []
         avg = sum(values, Decimal("0")) / Decimal(len(values)) if values else Decimal("0")

@@ -1102,7 +1102,12 @@ async def chat(request: ChatRequest, http_request: Request) -> dict[str, Any]:
     try:
         result = await orchestrator.answer(question, **answer_kwargs)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Agent 执行失败 [{type(exc).__name__}]: {exc or '无错误详情'}") from exc
+        # 与工具层异常口径一致：底层异常原文可能含表名/路径/配置等内部细节，只写日志不回显。
+        logger.exception("Agent 执行失败")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Agent 执行失败 [{type(exc).__name__}]：详细原因已记录日志，请稍后重试或联系管理员",
+        ) from exc
     tool_names = [str(item.get("name") or "") for item in (result.get("tool_calls") or [])]
     probe = probe_sop_enforcement(
         question, tool_names,
@@ -1164,7 +1169,9 @@ def _sse_error_frame(exc: Exception) -> dict[str, Any]:
         code, recoverable = "AGENT_FORBIDDEN", False
     else:
         code, recoverable = "AGENT_INTERNAL_ERROR", True
-    message = f"Agent 执行失败 [{name}]: {exc or '无错误详情'}"
+    # 与同步 /chat 和工具层一致：异常原文只进日志，避免经 SSE 暴露表名/路径/配置。
+    logger.exception("流式 Agent 执行失败")
+    message = f"Agent 执行失败 [{name}]：详细原因已记录日志，请稍后重试或联系管理员"
     return {
         "stage": "error",
         "code": code,
@@ -1184,7 +1191,11 @@ async def chat_stream(request: ChatRequest, http_request: Request) -> StreamingR
             orchestrator: Orchestrator = app.state.orchestrator
             token = http_request.headers.get("X-WMS-Token", "")
             wms_backend_tools.wms_token_var.set(token)
-            query_scope_var.set(_chat_query_scope(request, http_request))
+            effective_scope = _chat_query_scope(request, http_request)
+            query_scope_var.set(effective_scope)
+            audit_ctx = getattr(getattr(http_request, "state", None), "audit_context", None)
+            if isinstance(audit_ctx, dict):
+                audit_ctx["query_scope"] = dict(effective_scope)
             settings: Any = app.state.settings
             wms_backend_tools.wms_base_var.set(settings.wms_backend_base_url)
             sid, history, entities, context_meta = _chat_session_context(request)

@@ -144,8 +144,11 @@ def test_pick_path_and_fallback():
     assert result["estimated_distance"]["value"] > 0
     assert result["estimated_distance"]["unit"] == "坐标格"
     assert result["estimated_minutes"]["unit"] == "分钟"
-    fallback = suggest_pick_path(None, locations, [], [])
-    assert fallback["stop_count"] >= 1
+    # 空拣货库位禁止虚构 fallback 路径：不得用 sorted(coords)[:5] 生成假耗时/假距离
+    empty = suggest_pick_path(None, locations, [], [])
+    assert empty["ok"] is False
+    assert empty["stop_count"] == 0
+    assert empty["ordered_locations"] == []
 
 
 def test_warehouse_shortage_not_hidden_by_global_aggregate():

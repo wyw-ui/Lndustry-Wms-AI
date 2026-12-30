@@ -82,6 +82,7 @@ def build_inventory_tools(adapter: WmsAdapter) -> ToolRegistry:
 
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="query_inventory",
             description="按物料编码或物料名称（也支持仓库编码）查询库存明细，返回账面量、冻结量、锁定量与可用量。本工具返回库存明细，不用于计算库存总量；统计总量请使用 inventory_summary。",
             parameters={
@@ -98,6 +99,7 @@ def build_inventory_tools(adapter: WmsAdapter) -> ToolRegistry:
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="inventory_summary",
             description="按物料或仓库汇总库存，返回物料数、仓库数以及账面/冻结/锁定/可用总量。",
             parameters={
@@ -113,6 +115,7 @@ def build_inventory_tools(adapter: WmsAdapter) -> ToolRegistry:
     )
     registry.register(
         ToolDefinition(
+            side_effect_free=True,
             name="stock_movements",
             description="查询物料的库存流水（出入库记录），可按起始时间过滤。",
             parameters={

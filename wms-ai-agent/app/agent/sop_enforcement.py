@@ -9,6 +9,8 @@
   负样本不进入 matched/would_block，也不放宽五条升级闸门。
 - 偏离口径：TOOL_OUTSIDE_GRAPH 计入 would_block（强制模式会硬拒绝的类型）；
   REQUIRED_NODE_SKIPPED 只强制披露并设 auto_approval_allowed=false，不硬拒绝；
+  auto_approval_allowed 在本系统中恒为 false（任何建议都必须经人工确认，该字段仅作
+  机器可读的负向门禁信号，绝不表示存在自动审批许可）；
   并行/串行分组无法从单轮执行轨迹判定，显式标注 not_evaluated，不伪造结论。
 - 升级决策由五条闸门和数据触发，不由架构完备性触发。
 """
@@ -31,6 +33,7 @@ _DEFAULT_MODE = "shadow"
 _DISCLOSURE = (
     "SOP 影子强制：仅记录「若强制会不会被阻断」，不实际拦截、不改变编排器行为；"
     "跳过必需节点时仅披露且 auto_approval_allowed=false；"
+    "auto_approval_allowed 恒为 false，任何建议均须人工确认，不得据此自动放行；"
     "任何升级为运行时强制须满足五条闸门并经业务方签字。"
 )
 
@@ -326,6 +329,7 @@ def enforce_tool_call_guard(
                 "would_block": True,
                 "would_disclose": False,
                 "auto_approval_allowed": False,
+                "human_approval_required": True,
                 "sop_node": f"{sop_id}/outside_tool",
                 "outside_tools": outside,
                 "missing_required_nodes": [],
@@ -382,7 +386,9 @@ def probe_sop_enforcement(
         return {
             "configured_mode": configured,
             "effective_mode": effective,
-            "enforcement_mode": "shadow",
+            # 必须与 effective_mode 一致：显式 enforce 且注册表无写工具时
+            # effective=enforce，写死 shadow 会输出自相矛盾的机器可读状态。
+            "enforcement_mode": effective,
             "match_basis": "explicit_trigger_and_intent_tool_agreement",
             "trigger_hit_source": coverage["trigger_hit_source"],
             "unmatched_near_miss": coverage["unmatched_near_miss"],
@@ -390,7 +396,8 @@ def probe_sop_enforcement(
             "deviation_type": deviation,
             "would_block": would_block,
             "would_disclose": required_skipped,
-            "auto_approval_allowed": not (would_block or required_skipped),
+            "auto_approval_allowed": False,
+            "human_approval_required": True,
             "sop_node": (
                 f"{sop_id}/outside_tool" if outside
                 else (f"{sop_id}/{missing[0]}" if missing else None)

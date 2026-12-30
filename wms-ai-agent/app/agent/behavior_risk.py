@@ -25,7 +25,8 @@ _DISCLOSURE = (
     "冷启动期（分布基线样本不足）新工具信号标记 COLD_START_NOVEL_UNRELIABLE 且不计分，"
     "novel 维度在该期完全失效，用早期样本估计新工具风险会系统性低估；"
     "未登记类别真源的工具被排除出卡方零假设，NO_SHIFT 不代表新工具引入已被检出；"
-    "单账号共享前提下不是身份授权，不改变执行与人工审批权限。"
+    "单账号共享前提下不是身份授权，不改变执行与人工审批权限；"
+    "auto_approval_allowed 恒为 false，低风险评分不构成自动审批许可，任何建议仍须人工确认。"
 )
 
 
@@ -231,7 +232,8 @@ def assess_behavior_risk(
     return {
         "risk_level": level,
         "score": score,
-        "composite_authorization_score": round(1.0 - score, 4),
+        # 命名避免「授权分数」误导：单账号下该值只是风险评分的补数，不构成任何授权。
+        "composite_risk_inverse": round(1.0 - score, 4),
         "signals": signals,
         "input_source": "injection_suspected" if injection_reason else "normal",
         "action_reversibility": "write_or_uncertain" if write_tools else "read_only",
@@ -247,7 +249,9 @@ def assess_behavior_risk(
         "monitor_state": drift_state,
         "dimension_coverage": dimension_coverage,
         "monitoring_blind_spots": blind_spots,
-        "auto_approval_allowed": level == "low",
+        # 恒为 false：低风险评分只是只读信号，绝不表示可跳过人工审批。
+        "auto_approval_allowed": False,
+        "human_approval_required": True,
         "disclosure": _DISCLOSURE,
         "identity_note": "单账号共享：本评分不是身份授权，仅作行为分布偏移信号。",
     }

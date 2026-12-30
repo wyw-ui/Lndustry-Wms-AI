@@ -149,7 +149,15 @@ def run_simulation(
     coords = _coords(locations)
     effective_orders = _scale_orders(orders, order_multiplier, seed)
     if order_multiplier > 1.0:
-        assumptions.append(f"订单量已按 {order_multiplier:g} 倍注入（复制真实订单并改号，非真实新增订单）")
+        factor = max(1.0, min(float(order_multiplier or 1.0), 10.0))
+        copies = int(factor)
+        trunc_note = (
+            f"；小数倍率按向下取整实际复制 {copies} 份（非 {factor:g} 份），未做小数抽样"
+            if abs(factor - copies) > 1e-9 else ""
+        )
+        assumptions.append(
+            f"订单量已按 {order_multiplier:g} 倍注入（复制真实订单并改号，非真实新增订单{trunc_note}）"
+        )
     agv_count = max(0, min(int(virtual_agv_count or 0), 20))
     if agv_count:
         assumptions.append(
@@ -317,17 +325,24 @@ def run_simulation(
             routing_strategy=routing_strategy,
             params=pick_params,
         )
-        # 无真实拣货库位时，suggest_pick_path 会 fallback 到编码最前的库位，
-        # 其距离是假的。标记该波次距离不可用，不把 fallback 结果当成真实指标。
-        distance_reliable = real_pick_count > 0
+        # 无真实拣货库位时 suggest_pick_path 返回 ok=False，不产生虚构路径/耗时；
+        # 距离与耗时均标记不可用，不把缺省 0 当成「真实 0 分钟」指标。
+        duration_reliable = real_pick_count > 0 and path.get("ok") is not False
+        distance_reliable = duration_reliable
+        if not duration_reliable:
+            warnings.append(
+                f"仿真波次 {wave.wave_index} 无真实拣货库位，路径距离与耗时不可用，"
+                "未计入有效作业时长（不得据此宣称已完成路径仿真）"
+            )
         task_specs.append({
             "wave_index": wave.wave_index,
             "wave_no": f"仿真波次{wave.wave_index}",
             "order_numbers": wave.order_numbers,
             "pick_codes": path.get("ordered_locations") or [],
-            "duration_minutes": float(path.get("estimated_minutes", {}).get("value", 0.0) or 0.0),
+            "duration_minutes": float(path.get("estimated_minutes", {}).get("value", 0.0) or 0.0) if duration_reliable else 0.0,
             "distance_grids": float(path.get("estimated_distance", {}).get("value", 0.0) or 0.0) if distance_reliable else None,
             "distance_reliable": distance_reliable,
+            "duration_reliable": duration_reliable,
         })
 
     # P2-4：为各波次分配到达时刻（真实时间戳 / 泊松 / 同时到达）。
@@ -492,7 +507,9 @@ def run_simulation(
 
     for spec in task_specs:
         env.process(pick_task(spec))
-    if breakdown_duration_minutes and breakdown_duration_minutes > 0:
+    # capacity=1 时 breakdown_target 为空且已显式告警未注入停机；
+    # 若仍调度 breakdown() 会写入 object="" 的空停机/恢复事件，与 breakdown_injected=false 矛盾。
+    if breakdown_duration_minutes and breakdown_duration_minutes > 0 and breakdown_target:
         env.process(breakdown())
     env.run()
 
@@ -532,6 +549,10 @@ def run_simulation(
         "total_agv_wait_minutes": round(total_agv_wait, 2),
         "avg_agv_wait_minutes": round(total_agv_wait / len(task_stats), 2) if task_stats else 0.0,
         "breakdown_device": breakdown_target or None,
+        "durations_reliable": all(spec["duration_reliable"] for spec in task_specs),
+        "unreliable_duration_wave_count": sum(
+            1 for spec in task_specs if not spec["duration_reliable"]
+        ),
         "skipped_orders": len(skipped_out),
         "time_basis": "现场标定（物理分钟）" if meters_per_grid > 0 else "相对估算（未标定格距）",
     }

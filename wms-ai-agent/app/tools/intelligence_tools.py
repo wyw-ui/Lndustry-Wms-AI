@@ -82,6 +82,25 @@ def _intermittent_series(movements: list[Any], as_of: datetime) -> dict[str, lis
     return result
 
 
+def _quality_gated_forecasts(
+    movements: list[Any],
+    selected: str | None,
+    days: int,
+    as_of: datetime,
+    forecast_cfg: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """所有消费点预测的工具共用的质量关口。
+
+    未通过留出回测或精度不达标时由 apply_degradation 降级为历史日均 + 波动提示，
+    并逐行标 decision_usable=false；禁止未经质量判定的点预测进入补货/调拨/缺货建议。
+    """
+    result = forecast_demand(
+        movements, selected, days=days, params=forecast_cfg, as_of=as_of
+    )
+    quality = evaluate_forecast_quality(movements, as_of, params=forecast_cfg)
+    return apply_degradation(result, quality, movements, as_of), quality
+
+
 def _pick_sku(adapter: SqlAdapter, sku_code: str | None, movements: list[Any]) -> str | None:
     if sku_code:
         return sku_code
@@ -100,13 +119,9 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
             forecast_cfg = algorithm_section("forecast")
-            result = forecast_demand(
-                movements, selected, days=int(days if days is not None else 7),
-                params=forecast_cfg,
-                as_of=as_of,
+            result, quality = _quality_gated_forecasts(
+                movements, selected, int(days if days is not None else 7), as_of, forecast_cfg
             )
-            quality = evaluate_forecast_quality(movements, as_of, params=forecast_cfg)
-            result = apply_degradation(result, quality, movements, as_of)
 
             # ML 对照模型（默认启用）：与基线并列输出，现场按 MAPE 选择主模型。
             ml_results: dict[str, Any] = {}
@@ -128,8 +143,11 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                         }
             # 第 49 轮：留出期有真实出库但无预测行的 SKU 必须显式输出 unpredicted 行，
             # 不得静默丢（否则覆盖率缺口只存在于报告文字，契约消费方看不到）。
+            # 前置而不是追加在尾部：否则 result[:10] 会把全部 unpredicted 行截掉，
+            # 造成「count 含缺口、data 却看不到缺口」的口径分叉。
+            gap_rows: list[dict[str, Any]] = []
             for gap in (quality.get("unpredicted_skus") or []):
-                result.append({
+                gap_rows.append({
                     "sku_id": gap.get("sku_id"),
                     "sku_code": gap.get("sku_code"),
                     "horizon_days": gap.get("horizon_days"),
@@ -145,6 +163,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                         "显式标 unpredicted=true、decision_usable=false，不得按 0 需求静默处理。"
                     ),
                 })
+            result = gap_rows + result
             returned = min(len(result), 10)
             # P0-2（可选增强）：间歇需求方法对比矩阵，仅当 forecast.intermittent_matrix.enabled
             # 开启时计算，输出到 meta 供现场按 SKU 档位选方法；不改变主预测值。
@@ -183,10 +202,8 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             as_of = decision_time()
             movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
-            forecasts = forecast_demand(
-                movements, selected, days=horizon_days,
-                params=algorithm_section("forecast"),
-                as_of=as_of,
+            forecasts, quality = _quality_gated_forecasts(
+                movements, selected, horizon_days, as_of, algorithm_section("forecast")
             )
             result = predict_stockout(
                 forecasts,
@@ -211,6 +228,8 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     as_of=as_of.isoformat(),
                     source_inventory_limit=200,
                     basis="需求预测 + 可用库存 + 在途入库 + 预警阈值",
+                    forecast_quality=quality,
+                    decision_usable=bool(quality.get("decision_usable")),
                     reason_code=reason_code(len(result), no_data=not movements),
                 ),
             ).model_dump()
@@ -224,10 +243,8 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             as_of = decision_time()
             movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
-            forecasts = forecast_demand(
-                movements, selected, days=14,
-                params=algorithm_section("forecast"),
-                as_of=as_of,
+            forecasts, quality = _quality_gated_forecasts(
+                movements, selected, 14, as_of, algorithm_section("forecast")
             )
             inventory = adapter.query_inventory(
                 warehouse_code=warehouse_code or None, limit=200
@@ -282,6 +299,8 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     as_of=as_of.isoformat(),
                     source_inventory_limit=200,
                     basis="需求预测 + 可用库存 + 同物料在途入库 + 预警阈值",
+                    forecast_quality=quality,
+                    decision_usable=bool(quality.get("decision_usable")),
                     reason_code=reason_code(
                         len(result), no_data=not movements, all_zero=all_zero
                     ),
@@ -295,8 +314,8 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             as_of = decision_time()
             movements = _movements(adapter, as_of)
             selected = _pick_sku(adapter, sku_code, movements)
-            forecasts = forecast_demand(
-                movements, selected, days=14, params=algorithm_section("forecast"), as_of=as_of
+            forecasts, quality = _quality_gated_forecasts(
+                movements, selected, 14, as_of, algorithm_section("forecast")
             )
             result = suggest_transfer(
                 adapter.query_inventory(limit=200),
@@ -323,6 +342,8 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     as_of=as_of.isoformat(),
                     source_inventory_limit=200,
                     basis="库存快照 + 同物料在途入库 + 未带物料任务提示",
+                    forecast_quality=quality,
+                    decision_usable=bool(quality.get("decision_usable")),
                     reason_code=reason_code(len(result), no_data=not movements),
                 ),
             ).model_dump()
@@ -607,6 +628,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
         enums = enum_schemas.get(name, {})
         registry.register(
             ToolDefinition(
+                side_effect_free=True,
                 name=name,
                 description=description,
                 parameters={

@@ -13,8 +13,9 @@ class ToolDefinition(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
     read_only: bool = True
     # 超时语义：True 表示 handler 在被 asyncio.to_thread 取消后仍不会留下可观测副作用；
-    # 任何含审计写入/缓存更新/文件写入的工具有意注册时须显式声明 False。
-    side_effect_free: bool = True
+    # 默认 False（fail-closed）：新增工具若忘记标注，超时按「副作用不确定」披露，
+    # 只有经逐项确认纯只读的工具才显式声明 side_effect_free=True。
+    side_effect_free: bool = False
     # P3-1：工具声明渲染提示/模板名，渲染层查表而非按工具名硬编码。
     render_hint: str = ""
 

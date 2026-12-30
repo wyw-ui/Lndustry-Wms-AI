@@ -364,7 +364,8 @@ def normalize_records(
             rejected.append({"index": idx, "record_id": raw.get("record_id") if isinstance(raw, Mapping) else None,
                              "errors": errors, "raw": raw})
             continue
-        assert cleaned is not None
+        if cleaned is None:
+            raise ValueError("validate_record 无错误却未返回规范化记录，拒绝继续归一化")
         # 第 54 轮 §3.5：无 record_schema_version 的旧版落盘/手工补录行统一推断为已知最早 legacy 版本，
         # 保证 normalize_records 与 read_normalized_jsonl 的 legacy 计数、双口径有效样本完全一致
         if not cleaned.get("record_schema_version") and compat["legacy_versions"]:
@@ -621,7 +622,8 @@ def read_normalized_jsonl(path: Any, schema: Mapping[str, Any] | None = None) ->
                 rejected.append({"index": line_no, "record_id": obj.get("record_id"),
                                  "errors": errors, "raw": obj})
                 continue
-            assert cleaned is not None
+            if cleaned is None:
+                raise ValueError("validate_record 无错误却未返回规范化记录，拒绝读取该行")
             if stored_key is not None and stored_key != cleaned["feedback_key"]:
                 key_drift.append({"line": line_no, "record_id": obj.get("record_id"),
                                   "stored": stored_key, "expected": cleaned["feedback_key"]})
@@ -678,7 +680,8 @@ def _next_action(report: dict[str, Any], schema: Mapping[str, Any] | None = None
             chosen = state
         else:
             suppressed.append({"action": action, "priority": int(state["priority"])})
-    assert chosen is not None
+    if chosen is None:
+        raise ValueError("readiness_policy.states 未覆盖任何 next_action 状态，拒绝给出放行结论")
     return {
         "action": str(chosen["action"]),
         "reason": str(chosen["reason"]),

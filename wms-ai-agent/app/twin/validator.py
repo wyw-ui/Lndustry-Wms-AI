@@ -211,6 +211,12 @@ def _validate_wave(
     if int(metrics.get("skipped_orders") or 0) > 0:
         reasons.append("TWIN_SIMPY_INCOMPLETE_SNAPSHOT: 存在无法映射库位而跳过的订单，物理下界不可信")
         return _outcome("UNAVAILABLE", "none", reasons, base_evidence)
+    if metrics.get("durations_reliable") is False:
+        reasons.append(
+            "TWIN_SIMPY_UNRELIABLE_DURATIONS: 存在无真实拣货库位的波次，"
+            "makespan 含未验证耗时，不得作为物理下界"
+        )
+        return _outcome("UNAVAILABLE", "none", reasons, base_evidence)
 
     makespan = float(metrics.get("makespan_minutes") or 0)
     evidence = {
@@ -239,17 +245,20 @@ def _validate_wave(
 
 
 def _validate_location(content: Mapping[str, Any], reasons: list[str]) -> dict[str, Any]:
-    """库位/移库建议：3D 层间提升可行性（缺字段即 UNAVAILABLE，不伪称通过）。"""
+    """库位/移库建议：3D 层间提升可行性（任一行缺字段即整批 UNAVAILABLE，不伪称通过）。"""
     rows = content.get("data")
-    items = rows if isinstance(rows, list) else [content]
+    items = rows if isinstance(rows, list) and rows else [content]
     checked = 0
+    skipped = 0
     for item in items:
         if not isinstance(item, dict):
+            skipped += 1
             continue
         from_layer = item.get("from_layer_no", item.get("from_layer"))
         to_layer = item.get("to_layer_no", item.get("to_layer"))
         lift = item.get("lift_available")
         if from_layer is None or to_layer is None or lift is None:
+            skipped += 1
             continue
         checked += 1
         if str(from_layer) != str(to_layer) and not bool(lift):
@@ -258,32 +267,45 @@ def _validate_location(content: Mapping[str, Any], reasons: list[str]) -> dict[s
             )
             return _outcome(
                 "BLOCKED", "physical_rules", reasons,
-                {"checked_locations": checked, "snapshot_basis": "suggestion_fields_only"},
+                {"checked_locations": checked, "skipped_locations": skipped,
+                 "total_locations": len(items), "snapshot_basis": "suggestion_fields_only"},
             )
+    evidence = {
+        "checked_locations": checked,
+        "skipped_locations": skipped,
+        "total_locations": len(items),
+        "snapshot_basis": "suggestion_fields_only",
+    }
+    if skipped:
+        reasons.append(
+            f"TWIN_LOCATION_UNAVAILABLE: {skipped}/{len(items)} 条库位建议缺少 "
+            "from_layer/to_layer/lift_available 真实字段，整批未验证通过"
+        )
+        return _outcome("UNAVAILABLE", "none", reasons, evidence)
     if not checked:
         reasons.append("TWIN_LOCATION_UNAVAILABLE: 缺少 from_layer/to_layer/lift_available 真实字段")
-        return _outcome("UNAVAILABLE", "none", reasons, {"snapshot_basis": "suggestion_fields_only"})
-    return _outcome(
-        "PASS", "physical_rules", reasons,
-        {"checked_locations": checked, "snapshot_basis": "suggestion_fields_only"},
-    )
+        return _outcome("UNAVAILABLE", "none", reasons, evidence)
+    return _outcome("PASS", "physical_rules", reasons, evidence)
 
 
 def _validate_replenishment(content: Mapping[str, Any], reasons: list[str]) -> dict[str, Any]:
     """补货建议：提前期库存轨迹，按此补货若在提前期内缺货则确定性阻断。
 
     字段口径与真实建议中心一致：既支持顶层字段，也支持 data 列表逐行字段。
+    任一行缺字段即整批 UNAVAILABLE，禁止「1 条通过就给整批 PASS」的以偏概全。
     """
     rows = content.get("data")
-    items = [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
-    candidates: list[Mapping[str, Any]] = items if items else [content]
+    items = rows if isinstance(rows, list) and rows else [content]
+    candidates = [row for row in items if isinstance(row, Mapping)]
     checked = 0
+    skipped = len(items) - len(candidates)
     for item in candidates:
         on_hand = item.get("on_hand")
         qty = item.get("suggested_qty", item.get("replenish_qty"))
         demand = item.get("projected_demand_during_lead_time")
         values = [on_hand, qty, demand]
         if any(not isinstance(v, (int, float)) or isinstance(v, bool) for v in values):
+            skipped += 1
             continue
         checked += 1
         supply = float(on_hand) + float(qty)
@@ -294,19 +316,33 @@ def _validate_replenishment(content: Mapping[str, Any], reasons: list[str]) -> d
             "projected_demand_during_lead_time": demand,
             "snapshot_basis": "suggestion_fields_only",
             "checked_items": checked,
+            "skipped_items": skipped,
+            "total_items": len(items),
         }
         if supply + 1e-6 < need:
             reasons.append(
                 f"TWIN_REPLENISHMENT_LEADTIME_SHORTAGE: 提前期可用 {supply} < 预计需求 {need}"
             )
             return _outcome("BLOCKED", "physical_rules", reasons, evidence)
+    evidence = {
+        "snapshot_basis": "suggestion_fields_only",
+        "checked_items": checked,
+        "skipped_items": skipped,
+        "total_items": len(items),
+    }
+    if skipped:
+        reasons.append(
+            f"TWIN_REPLENISHMENT_UNAVAILABLE: {skipped}/{len(items)} 条补货建议缺少 "
+            "on_hand / suggested_qty / projected_demand_during_lead_time 真实数值，整批未验证通过"
+        )
+        return _outcome("UNAVAILABLE", "none", reasons, evidence)
     if not checked:
         reasons.append(
             "TWIN_REPLENISHMENT_UNAVAILABLE: 缺少 on_hand / suggested_qty / "
             "projected_demand_during_lead_time 真实数值"
         )
-        return _outcome("UNAVAILABLE", "none", reasons, {"snapshot_basis": "suggestion_fields_only"})
-    return _outcome("PASS", "physical_rules", reasons, {"checked_items": checked, "snapshot_basis": "suggestion_fields_only"})
+        return _outcome("UNAVAILABLE", "none", reasons, evidence)
+    return _outcome("PASS", "physical_rules", reasons, evidence)
 
 
 def validate_suggestion_pre_approval(

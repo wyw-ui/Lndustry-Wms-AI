@@ -6,8 +6,9 @@
 """
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 UNCONFIGURED_STATUS = "unknown"
 
@@ -41,15 +42,30 @@ def business_day_of(
         return result
     if night_shift_policy not in {"next_day", "same_day"}:
         return result
-    if not timezone_name or not str(timezone_name).strip():
+    tz_name = str(timezone_name or "").strip()
+    if not tz_name:
+        return result
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError, KeyError):
+        # 非法时区名 fail-closed：不静默按原始 UTC/本机小时归日
+        result["reason"] = f"决策时区 {tz_name!r} 不可解析，拒绝自动归日"
         return result
 
-    day = occurred_at.date() if isinstance(occurred_at, datetime) else occurred_at
-    hour = occurred_at.hour if isinstance(occurred_at, datetime) else 0
+    if isinstance(occurred_at, datetime):
+        # aware 时间必须先转换到显式决策时区再取日/小时；
+        # naive 时间按已处于该决策时区处理（不按本机时区猜测）。
+        local = (
+            occurred_at.astimezone(tz)
+            if occurred_at.tzinfo is not None else occurred_at.replace(tzinfo=tz)
+        )
+        day = local.date()
+        hour = local.hour
+    else:
+        day = occurred_at
+        hour = 0
     is_after_cutoff = hour >= int(cutoff_hour)
     if is_after_cutoff and night_shift_policy == "next_day":
-        from datetime import timedelta
-
         target = day + timedelta(days=1)
     elif not is_after_cutoff and night_shift_policy == "next_day":
         target = day
