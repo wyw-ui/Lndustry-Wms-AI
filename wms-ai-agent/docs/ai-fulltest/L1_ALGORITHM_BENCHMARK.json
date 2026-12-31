@@ -2,13 +2,13 @@
   "evidence_layer": "L1",
   "generator_version": "l1-algorithm-benchmark-v2",
   "seed": 42,
-  "solver_policy_sha256": "3da97615722da95a97a470ae3bb75aedf4a3bea479b4db3c2d7fc46099950d67",
+  "solver_policy_sha256": "0292c274d9f8007e0c9e6e3ee92a15eec656bbeb84c974dd38ff1724786570a6",
   "solver_backend": "stdlib_branch_and_bound",
   "dependency_probes": {
     "numpy": {
       "package": "numpy",
-      "status": "available_pinned",
-      "pinned_version": "2.5.4",
+      "status": "version_mismatch",
+      "pinned_version": "2.4.6",
       "installed_version": "2.5.4"
     },
     "ortools": {
@@ -292,11 +292,11 @@
       "time_limit_seconds": 2.0,
       "evidence_layer": "L1",
       "replay_attribution": {
-        "solver_policy_sha256": "3da97615722da95a97a470ae3bb75aedf4a3bea479b4db3c2d7fc46099950d67",
+        "solver_policy_sha256": "0292c274d9f8007e0c9e6e3ee92a15eec656bbeb84c974dd38ff1724786570a6",
         "solver_backend": "stdlib_branch_and_bound",
         "solver_seed": 42,
         "solver_pinned_versions": {
-          "numpy": "2.5.4",
+          "numpy": "2.4.6",
           "ortools": "9.12.4544",
           "pulp": "2.9.0",
           "scipy": "1.15.2"
@@ -319,11 +319,11 @@
       "time_limit_seconds": 2.0,
       "evidence_layer": "L1",
       "replay_attribution": {
-        "solver_policy_sha256": "3da97615722da95a97a470ae3bb75aedf4a3bea479b4db3c2d7fc46099950d67",
+        "solver_policy_sha256": "0292c274d9f8007e0c9e6e3ee92a15eec656bbeb84c974dd38ff1724786570a6",
         "solver_backend": "stdlib_branch_and_bound",
         "solver_seed": 42,
         "solver_pinned_versions": {
-          "numpy": "2.5.4",
+          "numpy": "2.4.6",
           "ortools": "9.12.4544",
           "pulp": "2.9.0",
           "scipy": "1.15.2"
@@ -350,5 +350,5 @@
   "upgrade_ready": false,
   "evidence_chain_eligible": false,
   "dataset_sha256": "51db05d9f8a5a2577b3ecfb0a5293d5c15e0ed0e9d2d2a31340065cbd16baf00",
-  "report_sha256": "3af0606b0519b972f1226235556ad770c61d6d1fa16333fd3db5a96df0013e97"
+  "report_sha256": "bbda107ff540ed2648ff28e91b1127fecc75e25872eb58e78e16cac868935070"
 }

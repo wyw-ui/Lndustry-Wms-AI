@@ -114,7 +114,7 @@ def probe_solver_backend(
         )
     order = [preferred] if preferred else ["ortools_cp_sat", "scipy_milp_highs", "pulp_milp"]
     chosen = "stdlib_branch_and_bound"
-    for backend in order:
+    for backend in ([] if preferred == "stdlib_branch_and_bound" else order):
         match = next(
             (pkg for pkg, spec in deps.items() if isinstance(spec, Mapping) and spec.get("backend") == backend),
             None,

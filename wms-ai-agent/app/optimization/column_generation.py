@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time
 from decimal import Decimal
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from .wave_exact import _resource_ok
 
@@ -119,6 +119,7 @@ def enhance_upper_bound_by_column_generation(
     max_pricing_rounds: int = MAX_PRICING_ROUNDS,
     max_pool_size: int = MAX_POOL_SIZE,
     node_budget: int = MAX_NODES,
+    initial_columns: Sequence[Sequence[int]] | None = None,
 ) -> dict[str, Any]:
     """生成可行列并求解受限主问题；仅在覆盖数严格小于 ub 时返回改进解。"""
     started = time.monotonic()
@@ -139,6 +140,11 @@ def enhance_upper_bound_by_column_generation(
         return out
 
     pool: set[tuple[int, ...]] = {tuple([i]) for i in range(n)}
+    # 第96轮：可选接入 LP 对偶定价生成的负 reduced-cost 列，仍做独立可行性校验。
+    for raw in initial_columns or ():
+        col = tuple(sorted(set(int(i) for i in raw)))
+        if col and all(0 <= i < n for i in col) and _resource_ok(list(col), items, cap):
+            pool.add(col)
     # 亲和度矩阵仅用于生成确定性对偶扰动，不参与可行性判定。
     neighbor_sum = [sum(affinity[i]) for i in range(n)]
     max_neighbor = max(neighbor_sum) if neighbor_sum else 1.0

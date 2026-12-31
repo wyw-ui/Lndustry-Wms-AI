@@ -65,12 +65,61 @@ def check() -> list[str]:
     sc_src = (ROOT / "app" / "forecast" / "sequential_conformal.py").read_text(encoding="utf-8")
     if '"cqr_applied": False' not in sc_src or '"decision_usable": False' not in sc_src:
         errors.append("序列共形原型必须声明未实现 CQR 且 decision_usable=false")
+    if '"lb_refined_by_lp_dual"' not in wave_src:
+        errors.append("wave_exact 必须显式归因 LP 对偶下界抬升")
+
+    lp_src = (ROOT / "app" / "optimization" / "lp_dual_pricing.py").read_text(encoding="utf-8")
+    for marker in ('"dual_feasible_proven": False', "pricing_exact", "_exact_pricing", '"unavailable_missing_dependency"'):
+        if marker not in lp_src:
+            errors.append(f"LP 对偶定价缺少严谨性标记: {marker}")
+
+    cqr_src = (ROOT / "app" / "forecast" / "conformal_quantile_regression.py").read_text(encoding="utf-8")
+    for marker in ('"cqr_applied": False', '"conditional_coverage_guaranteed": False', '"decision_usable": False'):
+        if marker not in cqr_src:
+            errors.append(f"CQR 只读原型缺少边界声明: {marker}")
+
+    ctx_src = (ROOT / "app" / "agent" / "context_projection.py").read_text(encoding="utf-8")
+    for marker in ('"full_tool_results_in_context": False', '"runtime_enforced": False', '"ep1_orchestrator_integrated": False'):
+        if marker not in ctx_src:
+            errors.append(f"渐进披露上下文投影缺少边界声明: {marker}")
+
+    scipy_pin = str((deps.get("scipy") or {}).get("pinned_version") or "")
+    numpy_pin = str((deps.get("numpy") or {}).get("pinned_version") or "")
+    if scipy_pin == "1.15.2" and numpy_pin.count(".") >= 2:
+        try:
+            numpy_minor = int(numpy_pin.split(".")[1])
+        except ValueError:
+            numpy_minor = -1
+        if numpy_minor >= 5:
+            errors.append("scipy==1.15.2 要求 numpy<2.5，白名单 numpy 版本不兼容")
 
     forbidden = set(deps) | {"scipy", "ortools", "pulp"}
-    for rel in ("app/optimization/column_generation.py", "app/forecast/sequential_conformal.py"):
+    for rel in (
+        "app/optimization/column_generation.py",
+        "app/forecast/sequential_conformal.py",
+    ):
         bad = _imported_modules(ROOT / rel) & forbidden
         if bad:
             errors.append(f"只读算法原型 {rel} 违规导入可选依赖: {sorted(bad)}")
+    # 白名单延迟导入路径：顶层禁止导入可选依赖，必须经固定版本探测守卫后才可延迟导入。
+    for rel in (
+        "app/optimization/lp_dual_pricing.py",
+        "app/forecast/conformal_quantile_regression.py",
+    ):
+        path = ROOT / rel
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        top_level = set()
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                top_level.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top_level.add(node.module.split(".")[0])
+        bad = top_level & forbidden
+        if bad:
+            errors.append(f"白名单延迟导入模块 {rel} 顶层违规导入可选依赖: {sorted(bad)}")
+        src = path.read_text(encoding="utf-8")
+        if 'probe_optional_dependency' not in src or '"available_pinned"' not in src:
+            errors.append(f"白名单延迟导入模块 {rel} 缺少固定版本探测守卫")
     for rel in policy.get("core_stdlib_paths") or []:
         target = ROOT / rel
         paths = [target] if target.is_file() else sorted(target.rglob("*.py")) if target.is_dir() else []

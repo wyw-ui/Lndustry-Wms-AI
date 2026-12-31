@@ -38,13 +38,24 @@ def _items(quantities: list[int]) -> list[dict]:
 def test_solver_policy_pinned_versions_and_stdlib_fallback():
     probe = probe_solver_backend()
     assert probe["core_paths_stdlib_only"] is True
-    assert probe["backend"] == "stdlib_branch_and_bound"
+    expected_backend = (
+        "scipy_milp_highs"
+        if probe["dependency_probes"]["scipy"]["status"] == "available_pinned"
+        else "stdlib_branch_and_bound"
+    )
+    assert probe["backend"] == expected_backend
     assert probe["dependency_probes"]["ortools"]["status"] == "not_installed"
     assert probe["dependency_probes"]["ortools"]["pinned_version"] == "9.12.4544"
     ortools_spec = load_solver_policy()["optional_dependencies"]["ortools"]
     assert ortools_spec["offline_wheel"] == f"ortools-{ortools_spec['pinned_version']}-cp313-cp313-win_amd64.whl"
     assert ortools_spec["offline_wheel_dependencies"]
-    assert probe["dependency_probes"]["numpy"]["status"] == "available_pinned"
+    # 第96轮：numpy pin 修正为 2.4.6 以兼容 scipy==1.15.2 (numpy<2.5)；
+    # 本地预装 2.5.4 时必须显式报 version_mismatch 并降级，不得静默换口径。
+    numpy_probe = probe["dependency_probes"]["numpy"]
+    assert numpy_probe["pinned_version"] == "2.4.6"
+    if numpy_probe["installed_version"] is not None:
+        expected = "available_pinned" if numpy_probe["installed_version"] == "2.4.6" else "version_mismatch"
+        assert numpy_probe["status"] == expected
     assert probe["fallback_policy"] == "explicit_degrade_no_optimality_claim"
     assert probe["replay_attribution"]["solver_policy_sha256"]
 
@@ -67,13 +78,14 @@ def test_lower_bound_is_valid_on_random_instances():
 
 def test_branch_and_bound_proves_optimality_when_bfd_is_suboptimal():
     qs = [3, 8, 8, 3, 5, 3, 8, 2, 3, 5]
-    out = solve_wave_assignment(_items(qs), _cap())
+    out = solve_wave_assignment(_items(qs), _cap(), backend="stdlib_branch_and_bound")
     assert out["feasible"] is True
     assert out["status"] == "proven_optimal"
     assert out["optimality_claim"] is True
     assert out["optimality_gap"] == 0.0
     assert out["lower_bound"] == out["upper_bound"] == 6
-    assert out["lower_bound_detail"]["lb_refined_by_exhaustive_infeasibility"] is True
+    detail = out["lower_bound_detail"]
+    assert detail["lb_refined_by_lp_dual"] or detail["lb_refined_by_exhaustive_infeasibility"]
     assert out["constraint_violations"] == []
     assert out["decision_usable"] is False
     assert out["release_allowed"] is False

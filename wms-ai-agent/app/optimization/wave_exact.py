@@ -537,13 +537,30 @@ def solve_wave_assignment(
         return {**base, "feasible": False, "status": "infeasible_input", "reason": "NO_FEASIBLE_PACKING", "skipped_orders": skipped}
     best = _local_search(bfd, clean, cap, affinity)
     ub = len(best)
+    lp_dual_report: dict[str, Any] | None = None
+    lb_refined_by_lp_dual = False
     cg_report: dict[str, Any] | None = None
+    solver_status = "lower_bound_matches_upper_bound" if lb == ub else "heuristic_upper_bound"
+    if ub > lb:
+        from .lp_dual_pricing import enhance_lower_bound_by_lp_dual_pricing
+
+        # 第96轮：受限 LP + 精确 reduced-cost 定价；仅全局对偶可行时抬升下界。
+        lp_dual_report = enhance_lower_bound_by_lp_dual_pricing(
+            clean, cap, lb=lb, ub=ub,
+            deadline=min(deadline, started + limit * 0.30),
+            policy=policy,
+        )
+        if lp_dual_report["dual_feasible_proven"] and lp_dual_report["lower_bound_after"] > lb:
+            lb = int(lp_dual_report["lower_bound_after"])
+            lb_refined_by_lp_dual = True
+            solver_status = "lp_dual_feasible_lower_bound_refined"
     if ub > lb:
         from .column_generation import enhance_upper_bound_by_column_generation
 
         cg_report = enhance_upper_bound_by_column_generation(
             clean, cap, affinity, lb=lb, ub=ub, seed=use_seed,
             deadline=min(deadline, started + limit * 0.45),
+            initial_columns=(lp_dual_report or {}).get("generated_columns"),
         )
         cg_cover = cg_report.get("coverage")
         if cg_cover and len(cg_cover) < ub:
@@ -551,7 +568,6 @@ def solve_wave_assignment(
             ub = len(best)
             solver_status = "column_generation_upper_bound_improved"
     nodes = 0
-    solver_status = "lower_bound_matches_upper_bound" if lb == ub else "heuristic_upper_bound"
     affinity_model = "stdlib_bfd_local_search"
     cp_sat_proof: dict[str, Any] | None = None
 
@@ -630,10 +646,12 @@ def solve_wave_assignment(
         "upper_bound": ub,
         "lower_bound_detail": {
             **bounds,
+            "lb_refined_by_lp_dual": lb_refined_by_lp_dual,
             "lb_refined_by_exhaustive_infeasibility": lb_refined_by_exhaustive_infeasibility,
             "lb_refined_by_cp_sat_proof": cp_sat_proven_optimal,
             "final_lower_bound": lb,
         },
+        "lp_dual_pricing": lp_dual_report,
         "optimality_gap": gap,
         "optimality_claim": optimal,
         "affinity_cost": _group_cost(best, affinity),

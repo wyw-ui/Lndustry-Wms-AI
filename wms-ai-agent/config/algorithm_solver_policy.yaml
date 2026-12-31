@@ -25,9 +25,11 @@ policy:
   # 纯标准库分支定界仍限制在 40 单内，避免指数爆炸；超出时诚实报 bounded_suboptimal。
   max_provable_orders: 400
   stdlib_bnb_max_orders: 40
-  lower_bound_method: max(resource, large_item_count, multi_order_greedy_clique)
-  # 第95轮：有界列生成仅改进可行上界，绝不抬升下界或宣称最优。
-  upper_bound_enhancement: bounded_column_generation_no_lower_bound_change
+  # 第96轮：LP 松弛对偶下界仅在精确定价确认全局对偶可行时抬升；
+  # 否则保持 max(resource, large_item_count, multi_order_greedy_clique) 不变。
+  lower_bound_method: max(resource, large_item_count, multi_order_greedy_clique, lp_dual_feasible_only)
+  # 第95轮：有界列生成仅改进可行上界；第96轮接入 LP reduced-cost 列，仍不直接宣称最优。
+  upper_bound_enhancement: bounded_column_generation_with_lp_reduced_cost_columns
   objective_order: lexicographic_wave_count_first_then_affinity
   fallback_policy: explicit_degrade_no_optimality_claim
   optimality_claim_requires: ["feasible_solution", "valid_lower_bound", "gap_is_zero"]
@@ -42,7 +44,7 @@ optional_dependencies:
     # 实测传递依赖：现场离线 wheel 须一并核验，否则 cp_model 导入失败并显式降级。
     offline_wheel_dependencies:
       - "absl-py==2.3.1"
-      - "numpy==2.5.4"
+      - "numpy==2.4.6"
       - "pandas==2.3.3"
       - "protobuf==5.29.5"
       - "immutabledict==4.2.1"
@@ -62,8 +64,9 @@ optional_dependencies:
     role: "CBC/HiGHS MILP 备选求解"
     offline_wheel: "pulp-2.9.0-py3-none-any.whl"
   numpy:
-    pinned_version: "2.5.4"
+    # 与 scipy==1.15.2 (numpy<2.5) 及 ortools==9.12.4544 共同兼容的固定版本。
+    pinned_version: "2.4.6"
     import_module: "numpy"
     backend: numeric_kernel
     role: "可选数值计算内核（纯标准库实现始终可用）"
-    offline_wheel: "numpy-2.5.4-cp313-cp313-win_amd64.whl"
+    offline_wheel: "numpy-2.4.6-cp313-cp313-win_amd64.whl"
