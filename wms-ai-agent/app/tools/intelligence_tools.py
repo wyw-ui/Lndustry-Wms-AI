@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Sequence
 
-from ..adapters.sql_adapter import SqlAdapter
+from ..adapters.sql_adapter import SqlAdapter, _offline_sample_db_mode
 from ..algorithms.params import (
     algorithm_meta,
     decision_time,
@@ -14,6 +14,8 @@ from ..algorithms.params import (
 )
 from ..algorithms.forecast_quality import apply_degradation, evaluate_forecast_quality
 from ..algorithms.intermittent import method_comparison_matrix
+from ..forecast.cqr_aci_backend import cqr_aci_interval_backend
+from ..optimization.solver_policy import load_solver_policy
 from ..forecast.interval_calibration import calibrate_conformal_interval
 from ..forecast.ml_forecast import backtest_and_forecast
 from ..algorithms.intelligence import (
@@ -114,6 +116,26 @@ def _pick_sku(adapter: SqlAdapter, sku_code: str | None, movements: list[Any]) -
     return max(counts, key=counts.get) if counts else None
 
 
+def _daily_outbound_series(
+    movements: Sequence[Any],
+    selected: str | None,
+    as_of: datetime,
+) -> list[float]:
+    """按物料聚合成真实日出库序列（不补零、不虚构日期，供区间校准只读消费）。"""
+    daily: dict[Any, float] = {}
+    for movement in movements:
+        if not _is_outbound(movement) or not movement.occurred_at:
+            continue
+        code = movement.sku_code or movement.sku_name or str(movement.sku_id)
+        if selected is not None and str(code) != str(selected):
+            continue
+        day = movement.occurred_at.date()
+        if day > as_of.date():
+            continue
+        daily[day] = daily.get(day, 0.0) + abs(float(movement.quantity))
+    return [daily[day] for day in sorted(daily)]
+
+
 def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> ToolRegistry:
     def forecast_demand_tool(sku_code: str | None = None, days: int = 7) -> dict[str, Any]:
         try:
@@ -178,6 +200,28 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     )
                 except Exception as exc:  # noqa: BLE001
                     intermittent_matrix = {"status": "error", "error": str(exc)}
+            # 第99轮：CQR+ACI 可选区间后端，默认关闭；仅在显式开启时另取 ≥16 周真实
+            # 流水构建日观察序列，经统计功效与稀疏尺度门禁，结果只进 meta 诊断，
+            # 绝不覆盖主预测区间、decision_usable 或 split conformal 契约。
+            solver_policy = load_solver_policy()
+            cqr_cfg = solver_policy.get("cqr_aci_interval_backend") or {}
+            if bool(cqr_cfg.get("enabled", False)):
+                try:
+                    long_movements = adapter.analysis_movements(since=as_of - timedelta(weeks=16))
+                    origin = "offline_sample" if _offline_sample_db_mode() else "real_execution"
+                    cqr_backend = cqr_aci_interval_backend(
+                        _daily_outbound_series(long_movements, selected, as_of),
+                        enabled=True,
+                        dataset_origin=origin,
+                        policy=solver_policy,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    cqr_backend = {
+                        "backend_status": "error", "interval_usable": False,
+                        "decision_usable": False, "error": str(exc),
+                    }
+            else:
+                cqr_backend = cqr_aci_interval_backend([], enabled=False, dataset_origin="unknown")
             return ToolResult(
                 ok=True,
                 tool="forecast_demand",
@@ -192,6 +236,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     forecast_quality=quality,
                     ml_baseline_comparison=ml_results,
                     intermittent_method_matrix=intermittent_matrix,
+                    cqr_aci_interval_backend=cqr_backend,
                 ),
             ).model_dump()
         except Exception as exc:
@@ -557,18 +602,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
                     ok=False, tool="calibrate_forecast_interval",
                     error="无可用于区间校准的历史出库物料",
                 ).model_dump()
-            daily: dict[Any, float] = {}
-            for movement in movements:
-                if not _is_outbound(movement) or not movement.occurred_at:
-                    continue
-                code = movement.sku_code or movement.sku_name or str(movement.sku_id)
-                if str(code) != str(selected):
-                    continue
-                day = movement.occurred_at.date()
-                if day > as_of.date():
-                    continue
-                daily[day] = daily.get(day, 0.0) + abs(float(movement.quantity))
-            series = [daily[day] for day in sorted(daily)]
+            series = _daily_outbound_series(movements, selected, as_of)
             result = calibrate_conformal_interval(series, horizon=max(1, int(horizon or 1)))
             return ToolResult(
                 ok=True,

@@ -2,7 +2,7 @@
   "evidence_layer": "L1",
   "generator_version": "l1-algorithm-benchmark-v2",
   "seed": 42,
-  "solver_policy_sha256": "791bb93045826ebd27cfc6f47bbf70f886749d00f3e96bd94ac498572db3ce5f",
+  "solver_policy_sha256": "7e96ff34d3d88709148ab6ea21851dcb5fc0aec97ef6a6f97e47f4fbc61b2f99",
   "solver_backend": "stdlib_branch_and_bound",
   "dependency_probes": {
     "numpy": {
@@ -292,7 +292,7 @@
       "time_limit_seconds": 2.0,
       "evidence_layer": "L1",
       "replay_attribution": {
-        "solver_policy_sha256": "791bb93045826ebd27cfc6f47bbf70f886749d00f3e96bd94ac498572db3ce5f",
+        "solver_policy_sha256": "7e96ff34d3d88709148ab6ea21851dcb5fc0aec97ef6a6f97e47f4fbc61b2f99",
         "solver_backend": "stdlib_branch_and_bound",
         "solver_seed": 42,
         "solver_pinned_versions": {
@@ -319,7 +319,7 @@
       "time_limit_seconds": 2.0,
       "evidence_layer": "L1",
       "replay_attribution": {
-        "solver_policy_sha256": "791bb93045826ebd27cfc6f47bbf70f886749d00f3e96bd94ac498572db3ce5f",
+        "solver_policy_sha256": "7e96ff34d3d88709148ab6ea21851dcb5fc0aec97ef6a6f97e47f4fbc61b2f99",
         "solver_backend": "stdlib_branch_and_bound",
         "solver_seed": 42,
         "solver_pinned_versions": {
@@ -350,5 +350,5 @@
   "upgrade_ready": false,
   "evidence_chain_eligible": false,
   "dataset_sha256": "51db05d9f8a5a2577b3ecfb0a5293d5c15e0ed0e9d2d2a31340065cbd16baf00",
-  "report_sha256": "81e7995f6cc6bbedf8ef4eebf14bbab2c259ac1e06129525b307cef55f98416e"
+  "report_sha256": "3ae97e76bb615e0d987a7fc724dac1794ea7abc4f2172fc82e100f9cea2cff0f"
 }

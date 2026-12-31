@@ -257,11 +257,11 @@
   },
   "app/agent/orchestrator.py": {
     "_route_by_meaning": {
-      "start": 170,
-      "end": 277,
+      "start": 171,
+      "end": 278,
       "shown": [
-        170,
-        189
+        171,
+        190
       ],
       "truncated": true,
       "text": "async def _route_by_meaning(\n    question: str,\n    tool_calls: list[dict[str, Any]],\n    registry: ToolRegistry,\n    client: OllamaClient,\n) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:\n    \"\"\"主模型优先；分类器只在低置信度时兜底，且逐个调用纠正、不去重掉其他意图。\"\"\"\n    valid_names = set(registry.names())\n    calls = [call for call in tool_calls if isinstance(call, dict)]\n    # P0-5 / P0-B（第 39 轮）：疑似 Prompt 注入时禁用分类器兜底，且与非注入路径同构地\n    # 只保留已注册工具调用——绝不能因为「注入路径」反而放宽到未注册工具。\n    # 决策点披露：注入疑似时 intent.tool=None，上层 answer() 走 irrelevant=True 拒答，\n    # 不执行任何工具调用（含被劫持的 unknown 工具），也不回退到主模型原始 tool_calls。\n    if suspects_injection(question):\n        from ..observability import METRICS\n        METRICS.inc(\"intent_injection_suspected\")\n        known_only = [\n            call for call in calls\n            if str((call.get(\"function\") or {}).get(\"name\") or \"\") in valid_names\n        ]"

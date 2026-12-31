@@ -140,6 +140,8 @@ def check() -> list[str]:
         "app/agent/context_projection.py",
         "app/agent/subagent_attribution.py",
         "app/agent/domain_router.py",
+        "app/forecast/cqr_aci_backend.py",
+        "app/agent/ep1_context_channel.py",
     ):
         bad = _imported_modules(ROOT / rel) & forbidden
         if bad:
@@ -148,6 +150,7 @@ def check() -> list[str]:
     for rel in (
         "app/optimization/lp_dual_pricing.py",
         "app/optimization/node_coupled_branch_and_price.py",
+        "app/optimization/exact_node_coupled_bnp.py",
         "app/forecast/conformal_quantile_regression.py",
         "app/forecast/cqr_aci_replay.py",
     ):
@@ -195,6 +198,24 @@ def check() -> list[str]:
             '"optimality_claim": False', '"decision_usable": False',
         )),
         ("scripts/check_solver_policy.py", ('importlib.import_module(',)),
+        ("app/optimization/exact_node_coupled_bnp.py", (
+            'DEFAULT_ENABLED = False', '"proof_incomplete_budget_exhausted"',
+            '"global_lower_bound_untouched": True', '"optimality_claim": False',
+            '"ub_adopted_by_solver": False', '"available_pinned"',
+        )),
+        ("app/forecast/cqr_aci_backend.py", (
+            'MIN_REAL_DAYS = 56', '"blocked_by_statistical_power_gate"',
+            '"blocked_by_sparsity_guard"', '"interval_usable": False',
+        )),
+        ("config/algorithm_solver_policy.yaml", (
+            'node_coupled_exact_bnp:', 'cqr_aci_interval_backend:', 'enabled: false',
+        )),
+        ("app/agent/ep1_context_channel.py", (
+            '"channel_status": "disabled_by_default"', '"blocked_by_config_gate"',
+            '"orchestrator_messages_unchanged": True', '"ep1_orchestrator_integrated": False',
+            '"runtime_enforced": False',
+        )),
+        ("app/agent/orchestrator.py", ('ep1_context_channel(executed)',)),
     ):
         src = (ROOT / rel).read_text(encoding="utf-8")
         for marker in markers:
@@ -212,6 +233,9 @@ def check() -> list[str]:
         "app.optimization.column_generation",
         "app.optimization.lp_dual_pricing",
         "app.optimization.node_coupled_branch_and_price",
+        "app.optimization.exact_node_coupled_bnp",
+        "app.forecast.cqr_aci_backend",
+        "app.agent.ep1_context_channel",
     ):
         try:
             importlib.import_module(module_name)
