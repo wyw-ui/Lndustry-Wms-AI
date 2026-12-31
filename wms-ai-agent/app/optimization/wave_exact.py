@@ -360,30 +360,62 @@ def _audit_constraints(
 def _integer_coefficients(
     items: list[dict[str, Any]], cap: Mapping[str, Decimal]
 ) -> dict[str, Any] | None:
-    """Decimal 资源精确整数化；超过 6 位小数时保守取整（容量向下、订单向上）。"""
+    """Decimal 资源精确整数化；超过 6 位小数时保守取整（容量向下、订单向上）。
+
+    第97轮修正：orders 是订单计数而非缩放物理量，CP-SAT 约束 sum(x[i][k]) <= caps['orders'] * y[k]
+    必须与 sum(x) 同量纲，故取 floor(cap['orders']) 且不乘 scale。
+    对所有约束统一执行保守不变量校验：缩放容量 <= 真实容量 * scale，
+    缩放条目 >= 真实条目 * scale；任一违背即整批拒绝，杜绝乐观舍入。
+    """
+    scaled_fields = ("quantity", "volume_cm3", "weight_kg")
     values = [cap[field] for field in _RESOURCE_FIELDS]
-    values += [items[i][field] for i in range(len(items)) for field in ("quantity", "volume_cm3", "weight_kg")]
+    values += [items[i][field] for i in range(len(items)) for field in scaled_fields]
     max_dp = max((0, *(-v.as_tuple().exponent for v in values if v.is_finite())))
     lossless = max_dp <= 6
     scale = 10 ** min(max_dp, 6)
     cap_round = ROUND_CEILING if lossless else ROUND_FLOOR
     item_round = ROUND_CEILING
-    caps_int = {
-        field: int((cap[field] * scale).to_integral_value(rounding=cap_round))
-        for field in _RESOURCE_FIELDS
+    caps_int: dict[str, int] = {
+        "orders": int(cap["orders"].to_integral_value(rounding=ROUND_FLOOR)),
+        **{
+            field: int((cap[field] * scale).to_integral_value(rounding=cap_round))
+            for field in scaled_fields
+        },
     }
     if any(v <= 0 for v in caps_int.values()):
         return None
     sizes = {
         i: {
             field: int((items[i][field] * scale).to_integral_value(rounding=item_round))
-            for field in ("quantity", "volume_cm3", "weight_kg")
+            for field in scaled_fields
         }
         for i in range(len(items))
     }
     if any(v < 0 for row in sizes.values() for v in row.values()):
         return None
-    return {"scale": scale, "lossless": lossless, "caps": caps_int, "sizes": sizes}
+    # 统一保守不变量：容量不放大、条目不缩小、订单计数不放大。
+    if Decimal(caps_int["orders"]) > cap["orders"]:
+        return None
+    for field in scaled_fields:
+        if Decimal(caps_int[field]) > cap[field] * scale:
+            return None
+    for i in range(len(items)):
+        for field in scaled_fields:
+            if Decimal(sizes[i][field]) < items[i][field] * scale:
+                return None
+    return {
+        "scale": scale,
+        "lossless": lossless,
+        "caps": caps_int,
+        "sizes": sizes,
+        "rounding_policy": {
+            "scaled_resource_fields": list(scaled_fields),
+            "capacity_rounding": "ROUND_CEILING(lossless) / ROUND_FLOOR(conservative)",
+            "item_rounding": "ROUND_CEILING(always)",
+            "orders_constraint": "unscaled_floor(capacity_orders)",
+            "conservative_invariant_checked": True,
+        },
+    }
 
 
 def _solve_ortools_cp_sat_core(
@@ -567,6 +599,20 @@ def solve_wave_assignment(
             best = cg_cover
             ub = len(best)
             solver_status = "column_generation_upper_bound_improved"
+    bp_report: dict[str, Any] | None = None
+    if ub > lb:
+        from .branch_and_price import branch_and_price_upper_bound_probe
+
+        # L1 基准必须确定性：仅用节点预算，不依赖墙钟负载；其余执行仍受时间上限约束。
+        bp_report = branch_and_price_upper_bound_probe(
+            clean, cap, affinity, lb=lb, ub=ub, seed=use_seed,
+            deadline=None if evidence_layer == "L1" else min(deadline, started + limit * 0.55),
+        )
+        bp_cover = bp_report.get("coverage")
+        if bp_cover and len(bp_cover) < ub:
+            best = bp_cover
+            ub = len(best)
+            solver_status = "branch_and_price_upper_bound_improved"
     nodes = 0
     affinity_model = "stdlib_bfd_local_search"
     cp_sat_proof: dict[str, Any] | None = None
@@ -662,6 +708,10 @@ def solve_wave_assignment(
         "column_generation": (
             {k: v for k, v in cg_report.items() if k != "coverage"}
             if cg_report is not None else None
+        ),
+        "branch_and_price": (
+            {k: v for k, v in bp_report.items() if k != "coverage"}
+            if bp_report is not None else None
         ),
         "disclosure": (
             "L1 公开/合成基准口径：仅证明机制、约束满足与最优性 gap；"

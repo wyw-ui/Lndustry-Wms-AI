@@ -71,7 +71,9 @@ def run_benchmark() -> dict:
     cases = []
     for size in (8, 12, 20, 40, 60, 120):
         items = _dataset(size, SEED + size)
-        result = solve_wave_assignment(items, _capacity(), seed=SEED, evidence_layer="L1")
+        result = solve_wave_assignment(
+            items, _capacity(), seed=SEED, evidence_layer="L1", time_limit_seconds=6.0
+        )
         cases.append({
             "size": size,
             "status": result["status"],

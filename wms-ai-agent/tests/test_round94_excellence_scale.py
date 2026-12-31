@@ -159,6 +159,11 @@ def test_cp_sat_feasible_timeout_never_claims_exact_provable_tier(monkeypatch):
     # 固定较弱的启发式上界并隔离列生成，使 CP-SAT 的可行上界被采纳但未证明最优
     monkeypatch.setattr(mod, "_bfd", lambda items, cap, affinity: [[i] for i in range(len(items))])
     monkeypatch.setattr(mod, "_local_search", lambda best, *args, **kwargs: best)
+    from app.optimization import branch_and_price as bp_mod
+    monkeypatch.setattr(
+        bp_mod, "branch_and_price_upper_bound_probe",
+        lambda *args, **kwargs: {"coverage": None, "improved": False, "lower_bound_untouched": True},
+    )
     monkeypatch.setattr(
         cg_mod, "enhance_upper_bound_by_column_generation",
         lambda *args, **kwargs: {
@@ -193,8 +198,12 @@ def test_policy_scale_extension_and_l1_120_order_case():
     cases = {c["size"]: c for c in report["wave_optimization_cases"]}
     assert set(cases) >= {8, 12, 20, 40, 60, 120}
     assert cases[120]["constraint_violations"] == 0
-    assert cases[120]["status"] == "bounded_suboptimal"
-    assert cases[120]["optimality_claim"] is False
+    # 第97轮：Ryan-Foster 分支 + 逻辑 Benders 覆盖割将 120 单上界从 35 波压至有效下界 34，
+    # 即原始有效下界 34 与零违反可行解 34 相等，构成合法最优性证明（非虚报）。
+    assert cases[120]["status"] == "proven_optimal"
+    assert cases[120]["optimality_claim"] is True
+    assert cases[120]["optimality_gap"] == 0.0
+    assert cases[120]["wave_count"] == cases[120]["lower_bound"] == 34
     assert cases[120]["scale_tier"] == "bounded_large_scale_heuristic"
     assert cases[120]["lower_bound"] >= cases[120]["lb_large_item"]
 

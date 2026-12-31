@@ -25,11 +25,13 @@ policy:
   # 纯标准库分支定界仍限制在 40 单内，避免指数爆炸；超出时诚实报 bounded_suboptimal。
   max_provable_orders: 400
   stdlib_bnb_max_orders: 40
-  # 第96轮：LP 松弛对偶下界仅在精确定价确认全局对偶可行时抬升；
+  # 第96轮：LP 松弛对偶下界仅在精确定价确认全局对偶可行时抬升（第97轮改为按
+  # ceil(sum(pi)/max(1, pricing_max_value) - tol) 缩放取整，杜绝容差放大虚抬）；
   # 否则保持 max(resource, large_item_count, multi_order_greedy_clique) 不变。
-  lower_bound_method: max(resource, large_item_count, multi_order_greedy_clique, lp_dual_feasible_only)
-  # 第95轮：有界列生成仅改进可行上界；第96轮接入 LP reduced-cost 列，仍不直接宣称最优。
-  upper_bound_enhancement: bounded_column_generation_with_lp_reduced_cost_columns
+  lower_bound_method: max(resource, large_item_count, multi_order_greedy_clique, lp_dual_feasible_scaled_only)
+  # 第95轮：有界列生成仅改进可行上界；第96轮接入 LP reduced-cost 列；
+  # 第97轮增加 Ryan-Foster 分支 + 逻辑 Benders 覆盖割，仍仅改进 UB、不抬升下界。
+  upper_bound_enhancement: bounded_column_generation_plus_ryan_foster_branch_and_benders_cover
   objective_order: lexicographic_wave_count_first_then_affinity
   fallback_policy: explicit_degrade_no_optimality_claim
   optimality_claim_requires: ["feasible_solution", "valid_lower_bound", "gap_is_zero"]

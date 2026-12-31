@@ -9,15 +9,55 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Mapping
 
 _SCHEMA_VERSION = "subagent-attribution-schema-v1"
 # 与 app/audit/api.py::fingerprint_hash 严格同口径：SHA-256 小写 64 位十六进制。
 _PARENT_FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
 _AUDIT_HASH_CONVENTION = "sha256(json.dumps(sort_keys=True, ensure_ascii=False, separators=(',', ':')))"
+AUDIT_FINGERPRINT_SOURCE = "app/audit/api.py::session_fingerprint"
+PARENT_FINGERPRINT_INPUT_FIELDS = (
+    "request_id", "client_ip", "user_agent", "confirmed_at", "suggestion_id"
+)
+
+
+def _audit_fingerprint_hash(fingerprint: Mapping[str, Any]) -> str:
+    """与 app/audit/api.py::fingerprint_hash 同口径的纯标准库计算。"""
+    payload = json.dumps(fingerprint, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def verify_parent_fingerprint_against_source(
+    parent_fingerprint_sha256: str,
+    source_fingerprint: Mapping[str, Any],
+) -> dict[str, Any]:
+    """只读核验父指纹是否由审计流同源字段计算，防止上游口径污染传递。"""
+    parent = str(parent_fingerprint_sha256 or "").strip()
+    expected = _audit_fingerprint_hash(dict(source_fingerprint)) if isinstance(source_fingerprint, Mapping) else ""
+    ok = bool(_PARENT_FINGERPRINT_RE.fullmatch(parent)) and bool(expected) and hmac.compare_digest(parent, expected)
+    return {
+        "schema_version": _SCHEMA_VERSION,
+        "parent_fingerprint_origin_verified": ok,
+        "reason": "PARENT_FINGERPRINT_ORIGIN_MATCH" if ok else "PARENT_FINGERPRINT_ORIGIN_MISMATCH",
+        "audit_fingerprint_source": AUDIT_FINGERPRINT_SOURCE,
+        "source_fingerprint_input_fields": list(PARENT_FINGERPRINT_INPUT_FIELDS),
+        "audit_stream_hash_convention": _AUDIT_HASH_CONVENTION,
+        "attribution_only": True,
+        "execution_allowed": False,
+        "runtime_enforced": False,
+        "single_account_shared": True,
+        "identity_authorization": False,
+        "auto_approval_allowed": False,
+        "decision_usable": False,
+        "release_allowed": False,
+        "evidence_chain_eligible": False,
+        "upgrade_ready": False,
+        "requires_confirmation": True,
+    }
 
 
 def build_subagent_fingerprint(
@@ -39,6 +79,8 @@ def build_subagent_fingerprint(
             "subagent_session_fingerprint": None,
             "reason": reason,
             "audit_stream_hash_convention": _AUDIT_HASH_CONVENTION,
+            "audit_fingerprint_source": AUDIT_FINGERPRINT_SOURCE,
+            "source_fingerprint_input_fields": list(PARENT_FINGERPRINT_INPUT_FIELDS),
             "attribution_only": True,
             "execution_allowed": False,
             "runtime_enforced": False,
@@ -74,6 +116,8 @@ def build_subagent_fingerprint(
         "schema_version": _SCHEMA_VERSION,
         "subagent_session_fingerprint": digest,
         "audit_stream_hash_convention": _AUDIT_HASH_CONVENTION,
+        "audit_fingerprint_source": AUDIT_FINGERPRINT_SOURCE,
+        "source_fingerprint_input_fields": list(PARENT_FINGERPRINT_INPUT_FIELDS),
         "parent_session_fingerprint_sha256": parent,
         "session_id": sid,
         "node_id": nid,

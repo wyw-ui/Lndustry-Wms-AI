@@ -79,9 +79,47 @@ def check() -> list[str]:
             errors.append(f"CQR 只读原型缺少边界声明: {marker}")
 
     ctx_src = (ROOT / "app" / "agent" / "context_projection.py").read_text(encoding="utf-8")
-    for marker in ('"full_tool_results_in_context": False', '"runtime_enforced": False', '"ep1_orchestrator_integrated": False'):
+    for marker in (
+        '"full_tool_results_in_context": False', '"runtime_enforced": False',
+        '"ep1_orchestrator_integrated": False', '"node_summary_char_limit"',
+        '"key_fields_preserved_policy"', '"compression_ratio"',
+    ):
         if marker not in ctx_src:
             errors.append(f"渐进披露上下文投影缺少边界声明: {marker}")
+
+    # 第97轮：毛细血管断言加固与三代差只读预备的静态锁定。
+    for rel, markers in (
+        ("app/optimization/lp_dual_pricing.py", (
+            'DUAL_TOL = 1e-9', 'LB_TOL = 1e-9', '"dual_feasibility_assertion"',
+            'scale_factor = max(1.0', 'dual_value_scaled',
+        )),
+        ("app/optimization/wave_exact.py", (
+            '"unscaled_floor(capacity_orders)"', '"conservative_invariant_checked": True',
+            '"branch_and_price":',
+        )),
+        ("app/forecast/sequential_conformal.py", (
+            'gamma * (alpha - miss)', '"alpha_bound_guard"', 'ALPHA_BOUND_GUARD_VIOLATION',
+        )),
+        ("app/agent/subagent_attribution.py", (
+            'verify_parent_fingerprint_against_source', 'PARENT_FINGERPRINT_INPUT_FIELDS',
+        )),
+        ("app/optimization/branch_and_price.py", (
+            '"lower_bound_untouched": True', '"optimality_claim": False',
+            '"benders_cut_form"', '"branch_rule": "ryan_foster_same_wave_vs_different_wave"',
+        )),
+        ("app/agent/domain_router.py", (
+            '"orchestrator_behavior_unchanged": True', '"runtime_enforced": False',
+            '"subagent_execution_enabled": False',
+        )),
+        ("app/forecast/cqr_aci_replay.py", (
+            '"conditional_coverage_guaranteed": False', '"interval_usable": False',
+            '"online_asymptotic_only": True',
+        )),
+    ):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        for marker in markers:
+            if marker not in src:
+                errors.append(f"{rel} 缺少第97轮断言/边界标记: {marker}")
 
     scipy_pin = str((deps.get("scipy") or {}).get("pinned_version") or "")
     numpy_pin = str((deps.get("numpy") or {}).get("pinned_version") or "")
@@ -96,7 +134,11 @@ def check() -> list[str]:
     forbidden = set(deps) | {"scipy", "ortools", "pulp"}
     for rel in (
         "app/optimization/column_generation.py",
+        "app/optimization/branch_and_price.py",
         "app/forecast/sequential_conformal.py",
+        "app/agent/context_projection.py",
+        "app/agent/subagent_attribution.py",
+        "app/agent/domain_router.py",
     ):
         bad = _imported_modules(ROOT / rel) & forbidden
         if bad:
@@ -105,6 +147,7 @@ def check() -> list[str]:
     for rel in (
         "app/optimization/lp_dual_pricing.py",
         "app/forecast/conformal_quantile_regression.py",
+        "app/forecast/cqr_aci_replay.py",
     ):
         path = ROOT / rel
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

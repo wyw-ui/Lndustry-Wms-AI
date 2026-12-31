@@ -2,7 +2,7 @@
   "evidence_layer": "L1",
   "generator_version": "l1-algorithm-benchmark-v2",
   "seed": 42,
-  "solver_policy_sha256": "0292c274d9f8007e0c9e6e3ee92a15eec656bbeb84c974dd38ff1724786570a6",
+  "solver_policy_sha256": "791bb93045826ebd27cfc6f47bbf70f886749d00f3e96bd94ac498572db3ce5f",
   "solver_backend": "stdlib_branch_and_bound",
   "dependency_probes": {
     "numpy": {
@@ -114,17 +114,17 @@
     },
     {
       "size": 120,
-      "status": "bounded_suboptimal",
+      "status": "proven_optimal",
       "solver_backend": "stdlib_branch_and_bound",
-      "solver_status": "heuristic_upper_bound",
+      "solver_status": "branch_and_price_upper_bound_improved",
       "scale_tier": "bounded_large_scale_heuristic",
       "affinity_model": "stdlib_bfd_local_search",
-      "wave_count": 35,
+      "wave_count": 34,
       "lower_bound": 34,
       "lb_large_item": 21,
       "lb_clique": 1,
-      "optimality_gap": 0.029412,
-      "optimality_claim": false,
+      "optimality_gap": 0.0,
+      "optimality_claim": true,
       "constraint_violations": 0,
       "nodes_explored": 0
     }
@@ -292,7 +292,7 @@
       "time_limit_seconds": 2.0,
       "evidence_layer": "L1",
       "replay_attribution": {
-        "solver_policy_sha256": "0292c274d9f8007e0c9e6e3ee92a15eec656bbeb84c974dd38ff1724786570a6",
+        "solver_policy_sha256": "791bb93045826ebd27cfc6f47bbf70f886749d00f3e96bd94ac498572db3ce5f",
         "solver_backend": "stdlib_branch_and_bound",
         "solver_seed": 42,
         "solver_pinned_versions": {
@@ -319,7 +319,7 @@
       "time_limit_seconds": 2.0,
       "evidence_layer": "L1",
       "replay_attribution": {
-        "solver_policy_sha256": "0292c274d9f8007e0c9e6e3ee92a15eec656bbeb84c974dd38ff1724786570a6",
+        "solver_policy_sha256": "791bb93045826ebd27cfc6f47bbf70f886749d00f3e96bd94ac498572db3ce5f",
         "solver_backend": "stdlib_branch_and_bound",
         "solver_seed": 42,
         "solver_pinned_versions": {
@@ -350,5 +350,5 @@
   "upgrade_ready": false,
   "evidence_chain_eligible": false,
   "dataset_sha256": "51db05d9f8a5a2577b3ecfb0a5293d5c15e0ed0e9d2d2a31340065cbd16baf00",
-  "report_sha256": "bbda107ff540ed2648ff28e91b1127fecc75e25872eb58e78e16cac868935070"
+  "report_sha256": "81e7995f6cc6bbedf8ef4eebf14bbab2c259ac1e06129525b307cef55f98416e"
 }

@@ -127,8 +127,16 @@ def adaptive_conformal_probe(
         pin_interval.append(pl + ph)
         pin_point.append(ppl + pph)
         ratios.append(actual / pred)
-        # ACI 更新：未覆盖时抬高名义 α_t（放宽区间），覆盖时逐步收紧。
-        alpha_t = min(MAX_ALPHA, max(MIN_ALPHA, alpha_t + gamma * (miss - alpha)))
+        # 标准 ACI 更新（Gibbs & Candès）：α_t ← α_t + γ(α - err_t)。
+        # 未覆盖 err=1 时 α_t 下降 ⇒ 目标覆盖率 1-α_t 上升 ⇒ 分位数更靠外 ⇒ 区间放宽；
+        # 覆盖 err=0 时 α_t 回升 ⇒ 区间逐步收紧。原 γ(miss-α) 方向相反会加剧未覆盖。
+        candidate_alpha = alpha_t + gamma * (alpha - miss)
+        if not math.isfinite(candidate_alpha):
+            return {**result, "eval_samples": total, "reason": "ALPHA_UPDATE_NONFINITE"}
+        alpha_t = min(MAX_ALPHA, max(MIN_ALPHA, candidate_alpha))
+        # 显式边界断言：任何越界即视为实现缺陷，fail-closed 拒绝输出。
+        if not (MIN_ALPHA <= alpha_t <= MAX_ALPHA):
+            return {**result, "eval_samples": total, "reason": "ALPHA_BOUND_GUARD_VIOLATION"}
     if total < min_eval_samples:
         return {**result, "conformal_samples": len(ratios), "eval_samples": total,
                 "reason": "INSUFFICIENT_VALID_EVAL_SAMPLES"}
@@ -148,6 +156,11 @@ def adaptive_conformal_probe(
         "alpha_final": alpha_trace[-1],
         "alpha_min": round(min(alpha_trace), 6),
         "alpha_max": round(max(alpha_trace), 6),
+        "alpha_bound_guard": {
+            "alpha_min": MIN_ALPHA,
+            "alpha_max": MAX_ALPHA,
+            "clamped_within_bounds": bool(all(MIN_ALPHA <= a <= MAX_ALPHA for a in alpha_trace)),
+        },
         "low_pct_final": low_factors[-1],
         "high_pct_final": high_factors[-1],
         "reason": "L1_ADAPTIVE_MECHANISM_ONLY_SITE_UNLOCK_REQUIRED",

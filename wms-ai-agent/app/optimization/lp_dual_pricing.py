@@ -6,8 +6,10 @@
 - 任意**全局对偶可行** π 由弱对偶给出 Σ_i π_i ≤ z_LP ≤ z_IP，故
   ceil(Σ_i π_i - tol) 是合法整数下界；
 - 受限列池 LP 的对偶解只保证池内列满足 Σ_{i∈c} π_i ≤ 1，**不是**全局对偶可行；
-  只有在精确定价子问题求得 max_{c∈C_all} Σ_{i∈c} π_i ≤ 1 + tol 时，
-  才能确认 π 全局对偶可行并抬升下界；
+  只有在精确定价子问题求得 max_{c∈C_all} Σ_{i∈c} π_i ≤ 1 + tol 时，才可抬升下界；
+  且此时严格可行对偶为 π / max(1, pricing_max_value)，合法整数下界必须按
+  ceil(Σ_i π_i / max(1, pricing_max_value) - tol) 保守取整，禁止直接用未缩放
+  Σ_i π_i 抬升（否则浮点容差会被 Σ_i π_i 放大，可能虚抬 1 波）；
 - 定价子问题（多维 0/1 背包）为纯标准库有界精确分支定界，预算耗尽即
   pricing_exact=False，绝不抬升下界；
 - 受限主问题 LP 仅使用白名单固定版本 SciPy linprog；缺失/版本不符显式降级，
@@ -25,8 +27,10 @@ from .wave_exact import _resource_ok
 
 MAX_PRICING_ROUNDS = 32
 MAX_PRICING_NODES = 20_000
-DUAL_TOL = 1e-7
-LB_TOL = 1e-7
+# 第97轮加固：容差收紧至 1e-9，定价剪枝用更严格的 1e-12 防低估 max_value。
+DUAL_TOL = 1e-9
+LB_TOL = 1e-9
+PRICING_PRUNE_TOL = 1e-12
 
 
 def _weights(item: Mapping[str, Any], cap: Mapping[str, Decimal]) -> list[float]:
@@ -91,7 +95,7 @@ def _exact_pricing(
         if nodes > node_budget or time.monotonic() > deadline:
             exact = False
             return
-        if current + _fractional_ub(start, left) <= best_value + DUAL_TOL:
+        if current + _fractional_ub(start, left) <= best_value + PRICING_PRUNE_TOL:
             return
         if start >= len(pos):
             if current > best_value:
@@ -225,6 +229,9 @@ def enhance_lower_bound_by_lp_dual_pricing(
         "generated_columns": [],
         "primal_support_columns": [],
         "lower_bound_untouched_until_dual_feasible": True,
+        "dual_tolerance": DUAL_TOL,
+        "lb_tolerance": LB_TOL,
+        "dual_feasibility_assertion": None,
         "optimality_claim": False,
         "decision_usable": False,
         "release_allowed": False,
@@ -286,12 +293,32 @@ def enhance_lower_bound_by_lp_dual_pricing(
             break
         if pricing["max_value"] <= 1.0 + DUAL_TOL:
             dual_value = sum(dual)
-            # ceil(dual_value - tol)：整数波次 ≥ dual_value 时向上取整，tol 保守防浮点抬高。
-            candidate_lb = int(math.ceil(dual_value - LB_TOL))
-            out["lp_dual_value"] = round(dual_value, 9)
-            if candidate_lb > ub:
+            # 严格数学保守化：已知 Σ_{i∈c} π_i ≤ pricing_max_value = 1+ε，
+            # 则 π/(1+ε) 是严格可行对偶，只能以缩放后的值抬升整数下界。
+            scale_factor = max(1.0, float(pricing["max_value"]))
+            scaled_dual_value = dual_value / scale_factor
+            candidate_lb = int(math.ceil(scaled_dual_value - LB_TOL))
+            assertion = {
+                "pricing_exact": bool(pricing["pricing_exact"]),
+                "pricing_max_value": round(float(pricing["max_value"]), 12),
+                "dual_tolerance": DUAL_TOL,
+                "dual_feasible_within_tol": bool(pricing["max_value"] <= 1.0 + DUAL_TOL),
+                "scale_factor": round(scale_factor, 12),
+                "dual_value_raw": round(dual_value, 12),
+                "dual_value_scaled": round(scaled_dual_value, 12),
+                "lb_formula": "ceil(sum(pi) / max(1, pricing_max_value) - LB_TOL)",
+                "candidate_lb": candidate_lb,
+            }
+            out["dual_feasibility_assertion"] = assertion
+            if not (
+                assertion["pricing_exact"]
+                and assertion["dual_feasible_within_tol"]
+                and math.isfinite(scaled_dual_value)
+                and candidate_lb <= ub
+            ):
                 out["lp_relaxation_status"] = "inconsistent_bound_rejected"
                 break
+            out["lp_dual_value"] = round(scaled_dual_value, 9)
             out["lp_dual_lower_bound"] = max(lb, candidate_lb)
             out["lower_bound_after"] = max(lb, candidate_lb)
             out["dual_feasible_proven"] = True
