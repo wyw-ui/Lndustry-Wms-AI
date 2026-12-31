@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import random
 import sys
 from pathlib import Path
@@ -26,7 +25,7 @@ from app.optimization.solver_policy import probe_solver_backend  # noqa: E402
 from app.optimization.wave_exact import solve_wave_assignment  # noqa: E402
 
 SEED = 42
-GENERATOR_VERSION = "l1-algorithm-benchmark-v1"
+GENERATOR_VERSION = "l1-algorithm-benchmark-v2"
 OUTPUT = ROOT / "docs" / "ai-fulltest" / "L1_ALGORITHM_BENCHMARK.json"
 FORBIDDEN_TRUE = ("decision_usable", "release_allowed", "upgrade_ready", "evidence_chain_eligible")
 
@@ -70,7 +69,7 @@ def _capacity() -> dict:
 def run_benchmark() -> dict:
     probe = probe_solver_backend()
     cases = []
-    for size in (8, 12, 20, 40, 60):
+    for size in (8, 12, 20, 40, 60, 120):
         items = _dataset(size, SEED + size)
         result = solve_wave_assignment(items, _capacity(), seed=SEED, evidence_layer="L1")
         cases.append({
@@ -78,8 +77,12 @@ def run_benchmark() -> dict:
             "status": result["status"],
             "solver_backend": result["solver_backend"],
             "solver_status": result["solver_status"],
+            "scale_tier": result["scale_tier"],
+            "affinity_model": result["affinity_model"],
             "wave_count": result["wave_count"],
             "lower_bound": result["lower_bound"],
+            "lb_large_item": result["lower_bound_detail"]["lb_large_item"],
+            "lb_clique": result["lower_bound_detail"]["lb_clique"],
             "optimality_gap": result["optimality_gap"],
             "optimality_claim": result["optimality_claim"],
             "constraint_violations": len(result["constraint_violations"]),
@@ -141,7 +144,7 @@ def main() -> None:
     dataset = {
         "seed": SEED,
         "generator_version": GENERATOR_VERSION,
-        "sizes": [8, 12, 20, 40, 60],
+        "sizes": [8, 12, 20, 40, 60, 120],
         "capacity": _capacity(),
     }
     report["dataset_sha256"] = _hash(dataset)

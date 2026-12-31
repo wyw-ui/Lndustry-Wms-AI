@@ -6,8 +6,6 @@ import ast
 import sys
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.optimization.solver_policy import load_solver_policy  # noqa: E402
@@ -47,6 +45,17 @@ def check() -> list[str]:
         errors.append("fallback_policy 必须为 explicit_degrade_no_optimality_claim")
     if "silent_fallback" not in (policy_cfg.get("forbidden") or []):
         errors.append("forbidden 必须包含 silent_fallback")
+    if int(policy_cfg.get("max_provable_orders") or 0) <= 0:
+        errors.append("max_provable_orders 必须为正整数")
+    if int(policy_cfg.get("stdlib_bnb_max_orders") or 0) <= 0:
+        errors.append("stdlib_bnb_max_orders 必须为正整数")
+    if policy_cfg.get("objective_order") != "lexicographic_wave_count_first_then_affinity":
+        errors.append("objective_order 必须为严格字典序（波次数绝对优先）")
+    wave_src = (ROOT / "app" / "optimization" / "wave_exact.py").read_text(encoding="utf-8")
+    if "M = max_secondary + 1" not in wave_src:
+        errors.append("CP-SAT 主目标权重必须严格大于次级目标上界")
+    if "_integer_coefficients" not in wave_src or "_large_item_count_lb" not in wave_src:
+        errors.append("缺少精确整数系数或大件计数下界")
 
     forbidden = set(deps) | {"scipy", "ortools", "pulp"}
     for rel in policy.get("core_stdlib_paths") or []:

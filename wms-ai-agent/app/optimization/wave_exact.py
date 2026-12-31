@@ -1,13 +1,15 @@
-"""有界精确波次组合求解（第93轮）：可行解 + 可证明下界 + 最优性 gap + 约束违反审计。
+"""有界精确波次组合求解（第93/94轮）：可行解 + 可证明下界 + 最优性 gap + 约束违反审计。
 
 问题：把订单分配到若干波次，满足每波订单数/件数/体积/重量硬容量，
 最小化波次数，其次最小化波内不相似度（SKU Jaccard 距离 + 可选坐标距离）。
 
 口径纪律：
-- 下界 LB = max(资源下界, 冲突图贪心团下界)，两者都是任意可行解的有效下界；
+- 下界 LB = max(资源下界, 大件计数下界, 多序冲突图贪心团下界)，
+  每一项都是任意可行解的有效下界，取 max 仍为有效下界；
 - 上界 UB = 实际可行解的波次数；gap = (UB - LB) / LB；只有 gap == 0 且可行解
   通过独立约束审计才宣称 proven_optimal，否则一律 bounded_suboptimal / budget_exhausted；
 - 外部求解器（CP-SAT / HiGHS MILP / CBC）只作为可选白名单固定版本后端，
+  系数经 Decimal 精确整数缩放，目标严格字典序（波次数为主），
   结果一律经独立约束违反审计复核，不得绕过契约与回归锁；
 - 任何依赖缺失或版本不符显式降级到纯标准库分支定界，decision_usable 恒 False。
 """
@@ -15,7 +17,7 @@ from __future__ import annotations
 
 import math
 import time
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from typing import Any, Mapping, Sequence
 
 from .solver_policy import probe_solver_backend
@@ -117,16 +119,55 @@ def _resource_ok(ids: Sequence[int], items: list[dict[str, Any]], cap: Mapping[s
     )
 
 
+_RESOURCE_FIELDS = ("orders", "quantity", "volume_cm3", "weight_kg")
+
+
+def _large_item_count_lb(
+    items: list[dict[str, Any]], cap: Mapping[str, Decimal]
+) -> dict[str, Any]:
+    """大件计数下界：对资源 r 与 k>=2，单件 a_ir > C_r/k 的订单每波最多 k-1 件。
+
+    若 k 件均超过 C_r/k，则其和必大于 C_r，故不可能同波；
+    因此波次数 >= ceil(count/(k-1))。该界对多资源逐项取最大，恒为有效下界。
+    注：加权资源比值的凸组合上界不超过单资源最大比值，故不采用冗余的加权资源下界。
+    """
+    best = 0
+    witness: dict[str, Any] = {}
+    for field in ("quantity", "volume_cm3", "weight_kg"):
+        limit = cap[field]
+        for k in (2, 3, 4, 5):
+            threshold = limit / Decimal(k)
+            count = sum(1 for item in items if item[field] > threshold)
+            val = math.ceil(count / (k - 1))
+            if val > best:
+                best, witness = int(val), {"field": field, "k": k, "count": count}
+    return {"lb_large_item": best, "large_item_witness": witness}
+
+
+def _greedy_clique(conflict: list[list[bool]], order: Sequence[int]) -> int:
+    best = 1
+    for start in order:
+        clique = [start]
+        for candidate in order:
+            if candidate == start:
+                continue
+            if all(conflict[candidate][member] for member in clique):
+                clique.append(candidate)
+        best = max(best, len(clique))
+    return best
+
+
 def _lower_bounds(items: list[dict[str, Any]], cap: Mapping[str, Decimal]) -> dict[str, Any]:
-    """资源下界 + 两两冲突图贪心团下界，均为任意可行解的有效下界。"""
+    """资源下界 + 大件计数下界 + 多序冲突图贪心团下界，均为有效下界。"""
     n = len(items)
     if n == 0:
-        return {"lb_resource": 0, "lb_clique": 0, "lower_bound": 0, "method": "empty"}
+        return {"lb_resource": 0, "lb_large_item": 0, "lb_clique": 0, "lower_bound": 0, "method": "empty"}
     resource_lb = max(
         math.ceil(sum((items[i][field] for i in range(n)), Decimal("0")) / cap[field])
         for field in ("quantity", "volume_cm3", "weight_kg")
     )
     resource_lb = max(resource_lb, math.ceil(n / float(cap["orders"])))
+    large_item = _large_item_count_lb(items, cap)
     conflict = [[False] * n for _ in range(n)]
     for i in range(n):
         for j in range(i + 1, n):
@@ -134,18 +175,23 @@ def _lower_bounds(items: list[dict[str, Any]], cap: Mapping[str, Decimal]) -> di
                       for field in ("quantity", "volume_cm3", "weight_kg"))
             if bad:
                 conflict[i][j] = conflict[j][i] = True
-    best_clique = 1
-    for start in range(n):
-        clique = [start]
-        for candidate in range(start + 1, n):
-            if all(conflict[candidate][member] for member in clique):
-                clique.append(candidate)
-        best_clique = max(best_clique, len(clique))
+    degree = [sum(1 for j in range(n) if conflict[i][j]) for i in range(n)]
+    orderings = (
+        range(n),
+        sorted(range(n), key=lambda i: (-degree[i], i)),
+        sorted(range(n), key=lambda i: (
+            -max(float(items[i][field]) / float(cap[field]) for field in ("quantity", "volume_cm3", "weight_kg")),
+            i,
+        )),
+    )
+    best_clique = max(_greedy_clique(conflict, order) for order in orderings)
     return {
         "lb_resource": int(resource_lb),
+        "lb_large_item": int(large_item["lb_large_item"]),
+        "large_item_witness": large_item["large_item_witness"],
         "lb_clique": int(best_clique),
-        "lower_bound": int(max(resource_lb, best_clique)),
-        "method": "max(ceil(sum_resource/cap_resource), greedy_clique_conflict_graph)",
+        "lower_bound": int(max(resource_lb, large_item["lb_large_item"], best_clique)),
+        "method": "max(ceil(sum_resource/cap_resource), ceil(large_item_count/(k-1)), multi_order_greedy_clique)",
     }
 
 
@@ -232,7 +278,13 @@ def _branch_and_bound(
         group_items: list[list[int]] = []
         group_totals: list[dict[str, Decimal]] = []
 
-        def _dfs(pos: int, used_bins: int) -> bool:
+        def _dfs(
+            pos: int,
+            used_bins: int,
+            group_items: list[list[int]] = group_items,
+            group_totals: list[dict[str, Decimal]] = group_totals,
+            target: int = target,
+        ) -> bool:
             nonlocal nodes, best
             nodes += 1
             if nodes > node_budget or time.monotonic() > deadline:
@@ -305,6 +357,118 @@ def _audit_constraints(
     return violations
 
 
+def _integer_coefficients(
+    items: list[dict[str, Any]], cap: Mapping[str, Decimal]
+) -> dict[str, Any] | None:
+    """Decimal 资源精确整数化；超过 6 位小数时保守取整（容量向下、订单向上）。"""
+    values = [cap[field] for field in _RESOURCE_FIELDS]
+    values += [items[i][field] for i in range(len(items)) for field in ("quantity", "volume_cm3", "weight_kg")]
+    max_dp = max((0, *(-v.as_tuple().exponent for v in values if v.is_finite())))
+    lossless = max_dp <= 6
+    scale = 10 ** min(max_dp, 6)
+    cap_round = ROUND_CEILING if lossless else ROUND_FLOOR
+    item_round = ROUND_CEILING
+    caps_int = {
+        field: int((cap[field] * scale).to_integral_value(rounding=cap_round))
+        for field in _RESOURCE_FIELDS
+    }
+    if any(v <= 0 for v in caps_int.values()):
+        return None
+    sizes = {
+        i: {
+            field: int((items[i][field] * scale).to_integral_value(rounding=item_round))
+            for field in ("quantity", "volume_cm3", "weight_kg")
+        }
+        for i in range(len(items))
+    }
+    if any(v < 0 for row in sizes.values() for v in row.values()):
+        return None
+    return {"scale": scale, "lossless": lossless, "caps": caps_int, "sizes": sizes}
+
+
+def _solve_ortools_cp_sat_core(
+    items: list[dict[str, Any]],
+    cap: Mapping[str, Decimal],
+    affinity: list[list[float]],
+    *,
+    K: int,
+    seed: int,
+    time_limit: float,
+) -> dict[str, Any]:
+    """白名单 CP-SAT 后端：精确整数系数 + 严格字典序目标（波次数绝对优先）。
+
+    小规模使用精确二次波内不相似度；大规模退化为线性决胜项，
+    并由外层确定性局部搜索在不增加波次数前提下优化亲和度。
+    """
+    from ortools.sat.python import cp_model
+
+    coeffs = _integer_coefficients(items, cap)
+    if coeffs is None:
+        return {"waves": None, "status": "integer_scale_failed", "lossless": False,
+                "objective_bound": None, "wave_lb_from_bound": None, "affinity_model": "none"}
+    n = len(items)
+    use_pairwise = n <= 40 and K <= 20
+    model = cp_model.CpModel()
+    x = [[model.NewBoolVar(f"x_{i}_{k}") for k in range(K)] for i in range(n)]
+    y = [model.NewBoolVar(f"y_{k}") for k in range(K)]
+    for i in range(n):
+        model.AddExactlyOne(x[i])
+    for k in range(K):
+        for field in ("quantity", "volume_cm3", "weight_kg"):
+            model.Add(sum(coeffs["sizes"][i][field] * x[i][k] for i in range(n)) <= coeffs["caps"][field])
+        model.Add(sum(x[i][k] for i in range(n)) <= coeffs["caps"]["orders"] * y[k])
+        for i in range(n):
+            model.Add(x[i][k] <= y[k])
+    secondary_terms: list[Any] = []
+    if use_pairwise:
+        pair_w = {(i, j): int(round(affinity[i][j] * 100)) for i in range(n) for j in range(i + 1, n)}
+        max_secondary = sum(pair_w.values())
+        for k in range(K):
+            for (i, j), w in pair_w.items():
+                if w <= 0:
+                    continue
+                both = model.NewBoolVar(f"both_{i}_{j}_{k}")
+                model.Add(both >= x[i][k] + x[j][k] - 1)
+                secondary_terms.append(w * both)
+        affinity_model = "pairwise_exact_jaccard_and_coords"
+    else:
+        for i in range(n):
+            c = ((i * 37) % 97) + 1
+            for k in range(K):
+                secondary_terms.append(c * x[i][k])
+        affinity_model = "linear_deterministic_tiebreak_then_local_search"
+    # M 严格大于任何可行解的次级目标上界，保证波次数绝对优先，杜绝以更多波次换取亲和度。
+    M = max_secondary + 1
+    model.Minimize(M * sum(y) + sum(secondary_terms))
+    solver = cp_model.CpSolver()
+    solver.parameters.random_seed = seed
+    solver.parameters.num_search_workers = 1
+    solver.parameters.max_time_in_seconds = time_limit
+    solver.parameters.log_search_progress = False
+    status_code = solver.Solve(model)
+    status = {
+        cp_model.OPTIMAL: "proven_optimal",
+        cp_model.FEASIBLE: "feasible_upper_bound",
+        cp_model.INFEASIBLE: "infeasible",
+        cp_model.UNKNOWN: "unknown",
+    }.get(status_code, "unknown")
+    objective_bound = solver.BestObjectiveBound()
+    wave_lb = (int(math.floor(objective_bound / M)) if coeffs["lossless"] and objective_bound >= 0 else None)
+    if status_code not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return {"waves": None, "status": status, "lossless": coeffs["lossless"],
+                "scale": coeffs["scale"], "objective_bound": objective_bound,
+                "wave_lb_from_bound": wave_lb, "affinity_model": affinity_model}
+    groups = [[i for i in range(n) if solver.Value(x[i][k])] for k in range(K)]
+    groups = [g for g in groups if g]
+    if sum(len(g) for g in groups) != n:
+        return {"waves": None, "status": "incomplete_assignment", "lossless": coeffs["lossless"],
+                "scale": coeffs["scale"], "objective_bound": objective_bound,
+                "wave_lb_from_bound": wave_lb, "affinity_model": affinity_model}
+    return {"waves": groups, "status": status, "lossless": coeffs["lossless"],
+            "scale": coeffs["scale"], "objective_bound": objective_bound,
+            "wave_lb_from_bound": wave_lb, "affinity_model": affinity_model}
+
+
 def _solve_ortools_cp_sat(
     items: list[dict[str, Any]],
     cap: Mapping[str, Decimal],
@@ -314,37 +478,8 @@ def _solve_ortools_cp_sat(
     seed: int,
     time_limit: float,
 ) -> list[list[int]] | None:
-    """可选白名单 CP-SAT 后端；独立审计在前，异常显式返回 None 触发降级。"""
-    from ortools.sat.python import cp_model
-
-    n = len(items)
-    model = cp_model.CpModel()
-    x = [[model.NewBoolVar(f"x_{i}_{k}") for k in range(K)] for i in range(n)]
-    y = [model.NewBoolVar(f"y_{k}") for k in range(K)]
-    scale = 1000
-    for i in range(n):
-        model.AddExactlyOne(x[i])
-    for k in range(K):
-        for field in ("quantity", "volume_cm3", "weight_kg"):
-            coeff = int(cap[field] * scale)
-            model.Add(sum(int(items[i][field] * scale) * x[i][k] for i in range(n)) <= coeff)
-        model.Add(sum(x[i][k] for i in range(n)) <= n * y[k])
-    # 目标：波次数为主，波内不相似度为次（权重确保不颠倒主目标）。
-    pair_weight = 1
-    model.Minimize(
-        sum(y) * (n * max(1, max(max(row) for row in affinity)) * pair_weight + 1)
-        + sum(int(affinity[i][j] * scale) * x[i][k] * x[j][k]
-              for k in range(K) for i in range(n) for j in range(i + 1, n))
-    )
-    solver = cp_model.CpSolver()
-    solver.parameters.random_seed = seed
-    solver.parameters.num_search_workers = 1
-    solver.parameters.max_time_in_seconds = time_limit
-    status = solver.Solve(model)
-    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        return None
-    groups = [[i for i in range(n) if solver.Value(x[i][k])] for k in range(K)]
-    return [g for g in groups if g]
+    """兼容包装：仅返回波次分组；证明信息由 _solve_ortools_cp_sat_core 提供。"""
+    return _solve_ortools_cp_sat_core(items, cap, affinity, K=K, seed=seed, time_limit=time_limit)["waves"]
 
 
 def solve_wave_assignment(
@@ -393,7 +528,9 @@ def solve_wave_assignment(
     bounds = _lower_bounds(clean, cap)
     lb = int(bounds["lower_bound"])
     deadline = started + limit
-    max_provable = int((policy or {}).get("policy", {}).get("max_provable_orders", 40))
+    policy_cfg = (policy or {}).get("policy") or {}
+    max_provable = max(1, int(policy_cfg.get("max_provable_orders", 400)))
+    max_bnb = max(1, int(policy_cfg.get("stdlib_bnb_max_orders", 40)))
 
     bfd = _bfd(clean, cap, affinity)
     if bfd is None:
@@ -402,23 +539,35 @@ def solve_wave_assignment(
     ub = len(best)
     nodes = 0
     solver_status = "lower_bound_matches_upper_bound" if lb == ub else "heuristic_upper_bound"
+    affinity_model = "stdlib_bfd_local_search"
+    cp_sat_proof: dict[str, Any] | None = None
 
     if chosen == "ortools_cp_sat" and len(clean) <= max_provable:
         try:
-            exact = _solve_ortools_cp_sat(clean, cap, affinity, K=ub, seed=use_seed, time_limit=min(limit, max(0.05, deadline - time.monotonic())))
-            if exact is not None and len(exact) <= ub:
-                best = exact
+            cp_sat_proof = _solve_ortools_cp_sat_core(
+                clean, cap, affinity, K=ub, seed=use_seed,
+                time_limit=min(limit, max(0.05, deadline - time.monotonic())),
+            )
+            waves_cp = cp_sat_proof.get("waves")
+            if waves_cp and len(waves_cp) <= ub:
+                best = waves_cp
                 ub = len(best)
-                solver_status = "cp_sat_returned_feasible"
+                solver_status = "cp_sat_" + str(cp_sat_proof.get("status"))
+                affinity_model = str(cp_sat_proof.get("affinity_model"))
+                if affinity_model != "pairwise_exact_jaccard_and_coords":
+                    best = _local_search(best, clean, cap, affinity)
+                    ub = len(best)
             else:
                 solver_status = "cp_sat_degraded_to_stdlib"
+                cp_sat_proof = None
                 chosen = "stdlib_branch_and_bound"
         except Exception as exc:  # noqa: BLE001 - 外部求解器异常显式降级
             solver_status = f"cp_sat_error_degraded:{type(exc).__name__}"
+            cp_sat_proof = None
             chosen = "stdlib_branch_and_bound"
 
     lb_refined_by_exhaustive_infeasibility = False
-    if chosen == "stdlib_branch_and_bound" and len(clean) <= max_provable and ub > lb:
+    if chosen == "stdlib_branch_and_bound" and len(clean) <= max_bnb and ub > lb:
         best_bb, bb_status, nodes = _branch_and_bound(
             clean, cap, affinity, lb, ub, deadline=deadline, node_budget=20_000
         )
@@ -432,15 +581,36 @@ def solve_wave_assignment(
             lb_refined_by_exhaustive_infeasibility = True
 
     violations = _audit_constraints(best, clean, cap)
+    cp_sat_proven_optimal = False
+    if not violations and cp_sat_proof and cp_sat_proof.get("lossless"):
+        bound_lb = cp_sat_proof.get("wave_lb_from_bound")
+        if isinstance(bound_lb, int) and bound_lb > lb:
+            lb = min(bound_lb, ub)
+        if cp_sat_proof.get("status") == "proven_optimal":
+            lb = ub
+            cp_sat_proven_optimal = True
     gap = round((ub - lb) / lb, 6) if lb > 0 and ub >= lb else None
     optimal = bool(not violations and lb > 0 and ub == lb)
     status = "proven_optimal" if optimal else ("bounded_suboptimal" if not violations and gap is not None else "audit_failed")
+    within_provable_tier = (
+        (chosen == "ortools_cp_sat" and len(clean) <= max_provable)
+        or (chosen == "stdlib_branch_and_bound" and len(clean) <= max_bnb)
+    )
+    # 只有实际产出最优性证明时才标 exact_provable：后端超时返回可行上界不得虚报可证明层级。
+    scale_tier = (
+        "exact_provable" if within_provable_tier and optimal
+        else "bounded_suboptimal_within_provable_tier" if within_provable_tier
+        else "bounded_large_scale_heuristic"
+    )
     return {
         **base,
         "feasible": not violations,
         "status": status,
         "solver_backend": chosen,
         "solver_status": solver_status,
+        "affinity_model": affinity_model,
+        "scale_tier": scale_tier,
+        "provable_order_limit": max_provable if chosen == "ortools_cp_sat" else max_bnb,
         "waves": [[clean[i]["order_no"] for i in group] for group in best],
         "wave_count": ub,
         "lower_bound": lb,
@@ -448,6 +618,7 @@ def solve_wave_assignment(
         "lower_bound_detail": {
             **bounds,
             "lb_refined_by_exhaustive_infeasibility": lb_refined_by_exhaustive_infeasibility,
+            "lb_refined_by_cp_sat_proof": cp_sat_proven_optimal,
             "final_lower_bound": lb,
         },
         "optimality_gap": gap,
@@ -459,6 +630,7 @@ def solve_wave_assignment(
         "skipped_orders": skipped,
         "disclosure": (
             "L1 公开/合成基准口径：仅证明机制、约束满足与最优性 gap；"
+            "有界解不等于现场最优，超过可证明规模时诚实报 bounded_suboptimal；"
             "依赖版本/参数已写入 replay_attribution，不改变 decision_usable=false、"
             "人工审批恒需确认与 G-1~G-5 现场签字门禁。"
         ),

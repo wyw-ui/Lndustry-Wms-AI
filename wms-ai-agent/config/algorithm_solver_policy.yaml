@@ -21,17 +21,32 @@ policy:
   seed: 42
   default_time_limit_seconds: 2.0
   max_time_limit_seconds: 10.0
-  max_provable_orders: 40
+  # 第94轮：CP-SAT 可证明规模扩展到数百单（受固定 seed/time_limit 约束）；
+  # 纯标准库分支定界仍限制在 40 单内，避免指数爆炸；超出时诚实报 bounded_suboptimal。
+  max_provable_orders: 400
+  stdlib_bnb_max_orders: 40
+  lower_bound_method: max(resource, large_item_count, multi_order_greedy_clique)
+  objective_order: lexicographic_wave_count_first_then_affinity
   fallback_policy: explicit_degrade_no_optimality_claim
   optimality_claim_requires: ["feasible_solution", "valid_lower_bound", "gap_is_zero"]
   forbidden: ["silent_fallback", "unpinned_version", "blackbox_result_bypassing_contract"]
 optional_dependencies:
   ortools:
-    pinned_version: "9.11.4210"
+    pinned_version: "9.12.4544"
     import_module: "ortools.sat.python.cp_model"
     backend: ortools_cp_sat
     role: "CP-SAT 精确/有界波次组合求解"
-    offline_wheel: "ortools-9.11.4210-cp313-cp313-win_amd64.whl"
+    offline_wheel: "ortools-9.12.4544-cp313-cp313-win_amd64.whl"
+    # 实测传递依赖：现场离线 wheel 须一并核验，否则 cp_model 导入失败并显式降级。
+    offline_wheel_dependencies:
+      - "absl-py==2.3.1"
+      - "numpy==2.5.4"
+      - "pandas==2.3.3"
+      - "protobuf==5.29.5"
+      - "immutabledict==4.2.1"
+      - "pytz==2025.2"
+      - "python-dateutil==2.9.0.post0"
+      - "six==1.17.0"
   scipy:
     pinned_version: "1.15.2"
     import_module: "scipy.optimize"

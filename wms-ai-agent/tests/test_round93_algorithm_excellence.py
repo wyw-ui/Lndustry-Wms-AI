@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.forecast.interval_calibration import calibrate_conformal_interval, compare_forecast_models  # noqa: E402
-from app.optimization.solver_policy import probe_solver_backend  # noqa: E402
+from app.optimization.solver_policy import load_solver_policy, probe_solver_backend  # noqa: E402
 from app.optimization.wave_exact import (  # noqa: E402
     _audit_constraints,
     _bfd,
@@ -40,7 +40,10 @@ def test_solver_policy_pinned_versions_and_stdlib_fallback():
     assert probe["core_paths_stdlib_only"] is True
     assert probe["backend"] == "stdlib_branch_and_bound"
     assert probe["dependency_probes"]["ortools"]["status"] == "not_installed"
-    assert probe["dependency_probes"]["ortools"]["pinned_version"] == "9.11.4210"
+    assert probe["dependency_probes"]["ortools"]["pinned_version"] == "9.12.4544"
+    ortools_spec = load_solver_policy()["optional_dependencies"]["ortools"]
+    assert ortools_spec["offline_wheel"] == f"ortools-{ortools_spec['pinned_version']}-cp313-cp313-win_amd64.whl"
+    assert ortools_spec["offline_wheel_dependencies"]
     assert probe["dependency_probes"]["numpy"]["status"] == "available_pinned"
     assert probe["fallback_policy"] == "explicit_degrade_no_optimality_claim"
     assert probe["replay_attribution"]["solver_policy_sha256"]
@@ -117,9 +120,15 @@ def test_ortools_dispatch_is_audited_and_attributed(monkeypatch):
     import app.optimization.wave_exact as mod
 
     def _fake_ortools(items, cap, affinity, *, K, seed, time_limit):
-        return [[0, 1], [2]]
+        return {
+            "waves": [[0, 1], [2]],
+            "status": "feasible_upper_bound",
+            "lossless": True,
+            "wave_lb_from_bound": 2,
+            "affinity_model": "pairwise_exact_jaccard_and_coords",
+        }
 
-    monkeypatch.setattr(mod, "_solve_ortools_cp_sat", _fake_ortools)
+    monkeypatch.setattr(mod, "_solve_ortools_cp_sat_core", _fake_ortools)
     forced = {
         "backend": "ortools_cp_sat",
         "seed": 11,
@@ -130,7 +139,7 @@ def test_ortools_dispatch_is_audited_and_attributed(monkeypatch):
     monkeypatch.setattr(mod, "probe_solver_backend", lambda **kwargs: forced)
     out = solve_wave_assignment(_items([3, 4, 5]), _cap())
     assert out["solver_backend"] == "ortools_cp_sat"
-    assert out["solver_status"] == "cp_sat_returned_feasible"
+    assert out["solver_status"] == "cp_sat_feasible_upper_bound"
     assert out["constraint_violations"] == []
     assert out["replay_attribution"]["solver_backend"] == "ortools_cp_sat"
     assert out["decision_usable"] is False

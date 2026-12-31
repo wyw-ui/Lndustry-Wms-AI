@@ -1,0 +1,85 @@
+"""子 Agent 会话指纹归因只读 schema（第94轮，纯标准库，不改变执行）。
+
+设计边界：
+- 单账号共享前提下，指纹只做「并行子 Agent 结论归因锚点」，不构成身份授权；
+- 与单账号共享审计流的 session_fingerprint_sha256 对齐，使用同一 SHA-256 口径；
+- 只提供 schema 与只读披露，不创建子 Agent、不执行工具、不写审计库、
+  不启用运行时强制，也不点亮 decision_usable / release_allowed / upgrade_ready。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+_SCHEMA_VERSION = "subagent-attribution-schema-v1"
+
+
+def build_subagent_fingerprint(
+    session_id: str,
+    parent_fingerprint_sha256: str,
+    node_id: str,
+    tool_name: str,
+    *,
+    observed_at: str | None = None,
+) -> dict[str, Any]:
+    """生成只读归因锚点；同输入确定性，且不改变任何执行或审批语义。"""
+    sid = str(session_id or "").strip()
+    parent = str(parent_fingerprint_sha256 or "").strip()
+    nid = str(node_id or "").strip()
+    tool = str(tool_name or "").strip()
+    if not sid or not parent or not nid:
+        return {
+            "schema_version": _SCHEMA_VERSION,
+            "subagent_session_fingerprint": None,
+            "reason": "MISSING_REQUIRED_ATTRIBUTION_FIELDS",
+            "attribution_only": True,
+            "execution_allowed": False,
+            "runtime_enforced": False,
+            "single_account_shared": True,
+            "identity_authorization": False,
+            "auto_approval_allowed": False,
+            "decision_usable": False,
+            "release_allowed": False,
+            "evidence_chain_eligible": False,
+            "requires_confirmation": True,
+        }
+    canonical = json.dumps(
+        {
+            "schema_version": _SCHEMA_VERSION,
+            "session_id": sid,
+            "parent_fingerprint_sha256": parent,
+            "node_id": nid,
+            "tool_name": tool,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return {
+        "schema_version": _SCHEMA_VERSION,
+        "subagent_session_fingerprint": digest,
+        "parent_session_fingerprint_sha256": parent,
+        "session_id": sid,
+        "node_id": nid,
+        "tool_name": tool,
+        "evidence_layer": "L1",
+        "attribution_only": True,
+        "execution_allowed": False,
+        "runtime_enforced": False,
+        "single_account_shared": True,
+        "identity_authorization": False,
+        "auto_approval_allowed": False,
+        "decision_usable": False,
+        "release_allowed": False,
+        "evidence_chain_eligible": False,
+        "upgrade_ready": False,
+        "requires_confirmation": True,
+        "observed_at": observed_at or datetime.now(timezone.utc).isoformat(),
+        "disclosure": (
+            "单账号共享审计流下的只读子 Agent 归因锚点；指纹用于并行结论溯源，"
+            "不代表身份授权或执行许可，不创建子 Agent、不改变编排器与发布门禁。"
+        ),
+    }

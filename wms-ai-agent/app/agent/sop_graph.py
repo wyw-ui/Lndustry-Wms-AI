@@ -225,27 +225,57 @@ def validate_sop_graph(
 
 
 def plan_sop(graph: Mapping[str, Any], executed_nodes: Iterable[str]) -> dict[str, Any]:
-    """只读覆盖性规划：给出已覆盖度、缺失必需节点与当前就绪节点（不执行任何动作）。"""
+    """只读覆盖性规划：给出已覆盖度、缺失必需节点、就绪节点与可达子图摘要（不执行任何动作）。"""
     nodes = _node_map(graph)
     executed = {str(x) for x in executed_nodes if str(x) in nodes}
     predecessors: dict[str, set[str]] = {nid: set() for nid in nodes}
+    successors: dict[str, set[str]] = {nid: set() for nid in nodes}
+    edges: list[tuple[str, str]] = []
     for edge in graph.get("edges") or []:
         src, dst = str(edge.get("from") or ""), str(edge.get("to") or "")
         if src in nodes and dst in nodes:
             predecessors[dst].add(src)
-    ready = [nid for nid, preds in predecessors.items() if nid not in executed and preds <= executed]
+            successors[src].add(dst)
+            edges.append((src, dst))
+    ready = sorted(nid for nid, preds in predecessors.items() if nid not in executed and preds <= executed)
     missing = [nid for nid in (graph.get("required_node_ids") or []) if nid not in executed]
     groups: dict[str, list[str]] = {}
     for nid, node in nodes.items():
         group = str(node.get("parallel_group") or "").strip()
         if group:
             groups.setdefault(group, []).append(nid)
+
+    # 渐进披露只读 schema：仅暴露当前可达子图与节点摘要，不加载全量工具结果、不改编排器。
+    reachable: set[str] = set()
+    queue = deque(ready)
+    while queue:
+        current = queue.popleft()
+        if current in reachable:
+            continue
+        reachable.add(current)
+        queue.extend(sorted(successors[current] - reachable))
+    subgraph_edges = [{"from": src, "to": dst} for src, dst in edges if src in reachable and dst in reachable]
+    max_chars = 120
+    node_summaries = {
+        nid: {
+            "id": nid,
+            "kind": str(nodes[nid].get("kind") or ""),
+            "tool": str(nodes[nid].get("tool") or ""),
+            "parallel_group": str(nodes[nid].get("parallel_group") or ""),
+            "pass_criteria_predicate": str(nodes[nid].get("pass_criteria_predicate") or ""),
+            "inputs": sorted(_declared_keys(nodes[nid], "inputs")),
+            "outputs": sorted(_declared_keys(nodes[nid], "outputs")),
+            "preconditions_excerpt": str(nodes[nid].get("preconditions") or "")[:max_chars],
+            "pass_criteria_excerpt": str(nodes[nid].get("pass_criteria") or "")[:max_chars],
+        }
+        for nid in sorted(reachable)
+    }
     return {
         "sop_id": str(graph.get("id") or ""),
         "executed_nodes": sorted(executed),
         "coverage_complete": not missing,
         "missing_required_nodes": missing,
-        "ready_nodes": sorted(ready),
+        "ready_nodes": ready,
         "unmet_predecessors": {
             nid: sorted(preds - executed)
             for nid, preds in predecessors.items()
@@ -256,11 +286,27 @@ def plan_sop(graph: Mapping[str, Any], executed_nodes: Iterable[str]) -> dict[st
             for group, members in groups.items()
             if any(nid in ready for nid in members)
         },
+        "reachable_subgraph": {
+            "node_ids": sorted(reachable),
+            "edges": subgraph_edges,
+            "node_count": len(reachable),
+            "edge_count": len(subgraph_edges),
+        },
+        "node_summaries": node_summaries,
+        "progressive_disclosure": {
+            "schema_only": True,
+            "enabled": False,
+            "orchestrator_behavior_unchanged": True,
+            "runtime_enforced": False,
+            "max_summary_chars": max_chars,
+            "context_growth_policy": "one_node_summary_per_node_no_full_tool_results",
+        },
         "enforcement_mode": _ENFORCEMENT_MODE,
         "runtime_enforced": False,
         "graph_contract_scope": _GRAPH_CONTRACT_SCOPE,
         "disclosure": (
             "SOP 图仅做事前静态校验与只读覆盖性规划，运行时不强制主 Agent 沿图执行；"
+            "可达子图与节点摘要为渐进披露只读 schema，不改变编排器上下文和执行顺序；"
             "不替代人工审批，也不改变发布门禁。"
         ),
     }

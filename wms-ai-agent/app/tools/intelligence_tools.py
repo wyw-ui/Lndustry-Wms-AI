@@ -693,7 +693,7 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
         ToolDefinition(
             side_effect_free=True,
             name="calibrate_forecast_interval",
-            description="按真实历史出库做滚动留出保形分位数区间校准，输出低/高倍率、经验覆盖率与相对 pinball 比值；样本不足或 pinball 不优于零宽参照时 interval_usable=false；只读，decision_usable 恒 false。",
+            description="按真实历史出库做滚动留出保形分位数区间校准（校准窗内点预测器选优 + 漂移诊断），输出低/高倍率、经验覆盖率、相对 pinball 比值与边际覆盖语义披露；交换性假设漂移、样本不足或 pinball 不优于零宽参照时 interval_usable=false；只读，decision_usable 恒 false。",
             parameters={
                 "type": "object",
                 "properties": {
