@@ -26,6 +26,8 @@ policy:
   max_provable_orders: 400
   stdlib_bnb_max_orders: 40
   lower_bound_method: max(resource, large_item_count, multi_order_greedy_clique)
+  # 第95轮：有界列生成仅改进可行上界，绝不抬升下界或宣称最优。
+  upper_bound_enhancement: bounded_column_generation_no_lower_bound_change
   objective_order: lexicographic_wave_count_first_then_affinity
   fallback_policy: explicit_degrade_no_optimality_claim
   optimality_claim_requires: ["feasible_solution", "valid_lower_bound", "gap_is_zero"]

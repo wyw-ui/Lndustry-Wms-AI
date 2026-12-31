@@ -537,6 +537,19 @@ def solve_wave_assignment(
         return {**base, "feasible": False, "status": "infeasible_input", "reason": "NO_FEASIBLE_PACKING", "skipped_orders": skipped}
     best = _local_search(bfd, clean, cap, affinity)
     ub = len(best)
+    cg_report: dict[str, Any] | None = None
+    if ub > lb:
+        from .column_generation import enhance_upper_bound_by_column_generation
+
+        cg_report = enhance_upper_bound_by_column_generation(
+            clean, cap, affinity, lb=lb, ub=ub, seed=use_seed,
+            deadline=min(deadline, started + limit * 0.45),
+        )
+        cg_cover = cg_report.get("coverage")
+        if cg_cover and len(cg_cover) < ub:
+            best = cg_cover
+            ub = len(best)
+            solver_status = "column_generation_upper_bound_improved"
     nodes = 0
     solver_status = "lower_bound_matches_upper_bound" if lb == ub else "heuristic_upper_bound"
     affinity_model = "stdlib_bfd_local_search"
@@ -628,6 +641,10 @@ def solve_wave_assignment(
         "elapsed_seconds": round(max(0.0, time.monotonic() - started), 4),
         "constraint_violations": violations,
         "skipped_orders": skipped,
+        "column_generation": (
+            {k: v for k, v in cg_report.items() if k != "coverage"}
+            if cg_report is not None else None
+        ),
         "disclosure": (
             "L1 公开/合成基准口径：仅证明机制、约束满足与最优性 gap；"
             "有界解不等于现场最优，超过可证明规模时诚实报 bounded_suboptimal；"

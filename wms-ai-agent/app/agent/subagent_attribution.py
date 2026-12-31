@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
 _SCHEMA_VERSION = "subagent-attribution-schema-v1"
+# 与 app/audit/api.py::fingerprint_hash 严格同口径：SHA-256 小写 64 位十六进制。
+_PARENT_FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
+_AUDIT_HASH_CONVENTION = "sha256(json.dumps(sort_keys=True, ensure_ascii=False, separators=(',', ':')))"
 
 
 def build_subagent_fingerprint(
@@ -29,11 +33,12 @@ def build_subagent_fingerprint(
     parent = str(parent_fingerprint_sha256 or "").strip()
     nid = str(node_id or "").strip()
     tool = str(tool_name or "").strip()
-    if not sid or not parent or not nid:
+    def _rejected(reason: str) -> dict[str, Any]:
         return {
             "schema_version": _SCHEMA_VERSION,
             "subagent_session_fingerprint": None,
-            "reason": "MISSING_REQUIRED_ATTRIBUTION_FIELDS",
+            "reason": reason,
+            "audit_stream_hash_convention": _AUDIT_HASH_CONVENTION,
             "attribution_only": True,
             "execution_allowed": False,
             "runtime_enforced": False,
@@ -43,8 +48,15 @@ def build_subagent_fingerprint(
             "decision_usable": False,
             "release_allowed": False,
             "evidence_chain_eligible": False,
+            "upgrade_ready": False,
             "requires_confirmation": True,
         }
+
+    if not sid or not parent or not nid:
+        return _rejected("MISSING_REQUIRED_ATTRIBUTION_FIELDS")
+    # 父指纹必须是审计流真实 SHA-256 哈希，禁止任意字符串伪造归因链。
+    if not _PARENT_FINGERPRINT_RE.fullmatch(parent):
+        return _rejected("INVALID_PARENT_FINGERPRINT_SHA256")
     canonical = json.dumps(
         {
             "schema_version": _SCHEMA_VERSION,
@@ -61,6 +73,7 @@ def build_subagent_fingerprint(
     return {
         "schema_version": _SCHEMA_VERSION,
         "subagent_session_fingerprint": digest,
+        "audit_stream_hash_convention": _AUDIT_HASH_CONVENTION,
         "parent_session_fingerprint_sha256": parent,
         "session_id": sid,
         "node_id": nid,

@@ -12,7 +12,9 @@
   auto_approval_allowed 在本系统中恒为 false（任何建议都必须经人工确认，该字段仅作
   机器可读的负向门禁信号，绝不表示存在自动审批许可）；
   并行/串行分组无法从单轮执行轨迹判定，显式标注 not_evaluated，不伪造结论。
-- 升级决策由五条闸门和数据触发，不由架构完备性触发。
+- 升级决策由五条闸门和数据触发，不由架构完备性触发；即使 U1~U5 全部满足，
+  切 enforce 前仍须满足渐进披露与上下文截断风险前置（EP1/EP2）：只切 enforce
+  而不补渐进披露，全量工具结果会把必需节点挤出上下文，使安全增益退化为正确性风险。
 """
 from __future__ import annotations
 
@@ -427,8 +429,10 @@ def upgrade_readiness(
     match_rules_signed_off: bool = False,
     g4_or_g5_signed: bool = False,
     human_skip_path_audited: bool = False,
+    progressive_disclosure_enforced: bool = False,
+    context_truncation_risk_disclosed: bool = False,
 ) -> dict[str, Any]:
-    """五条升级闸门；任一不满足即 ready=False，不伪称通过。"""
+    """五条升级闸门 + 渐进披露前置；任一不满足即 ready=False，不伪称通过。"""
     stats = SHADOW_STATS.snapshot()
     conditions = [
         {
@@ -462,10 +466,32 @@ def upgrade_readiness(
             "observed": {"audited_skip_path": bool(human_skip_path_audited)},
         },
     ]
+    enforce_prerequisites = [
+        {
+            "id": "EP1",
+            "rule": "图引导执行已启用渐进披露（主 Agent 仅消费可达子图与节点摘要，非全量工具结果）",
+            "met": bool(progressive_disclosure_enforced),
+            "observed": {
+                "schema_ready_in_code": True,
+                "orchestrator_integrated": bool(progressive_disclosure_enforced),
+            },
+        },
+        {
+            "id": "EP2",
+            "rule": "上下文膨胀导致必需节点被截断的风险已由现场评审并披露",
+            "met": bool(context_truncation_risk_disclosed),
+            "observed": {"context_truncation_risk_disclosed": bool(context_truncation_risk_disclosed)},
+        },
+    ]
     return {
-        "ready": all(item["met"] for item in conditions),
+        "ready": all(item["met"] for item in conditions)
+                 and all(item["met"] for item in enforce_prerequisites),
         "conditions": conditions,
-        "note": "升级为运行时强制须五条全部满足；未满足时保持 shadow，禁止默认 enforce。",
+        "enforce_prerequisites": enforce_prerequisites,
+        "note": (
+            "升级为运行时强制须五条影子闸门全部满足，且 EP1/EP2 渐进披露前置全部满足；"
+            "未满足时保持 shadow，禁止默认 enforce，禁止只切 enforce 而不补渐进披露。"
+        ),
     }
 
 

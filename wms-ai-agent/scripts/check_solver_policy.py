@@ -56,8 +56,21 @@ def check() -> list[str]:
         errors.append("CP-SAT 主目标权重必须严格大于次级目标上界")
     if "_integer_coefficients" not in wave_src or "_large_item_count_lb" not in wave_src:
         errors.append("缺少精确整数系数或大件计数下界")
+    if "if cg_cover and len(cg_cover) < ub:" not in wave_src:
+        errors.append("列生成仅在严格改进可行上界时才可采纳")
+
+    cg_src = (ROOT / "app" / "optimization" / "column_generation.py").read_text(encoding="utf-8")
+    if '"lower_bound_untouched": True' not in cg_src or '"optimality_claim": False' not in cg_src:
+        errors.append("列生成必须声明不触碰下界且不宣称最优")
+    sc_src = (ROOT / "app" / "forecast" / "sequential_conformal.py").read_text(encoding="utf-8")
+    if '"cqr_applied": False' not in sc_src or '"decision_usable": False' not in sc_src:
+        errors.append("序列共形原型必须声明未实现 CQR 且 decision_usable=false")
 
     forbidden = set(deps) | {"scipy", "ortools", "pulp"}
+    for rel in ("app/optimization/column_generation.py", "app/forecast/sequential_conformal.py"):
+        bad = _imported_modules(ROOT / rel) & forbidden
+        if bad:
+            errors.append(f"只读算法原型 {rel} 违规导入可选依赖: {sorted(bad)}")
     for rel in policy.get("core_stdlib_paths") or []:
         target = ROOT / rel
         paths = [target] if target.is_file() else sorted(target.rglob("*.py")) if target.is_dir() else []

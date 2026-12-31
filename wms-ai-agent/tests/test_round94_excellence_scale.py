@@ -153,10 +153,20 @@ def test_cp_sat_feasible_timeout_never_claims_exact_provable_tier(monkeypatch):
             "affinity_model": "pairwise_exact_jaccard_and_coords",
         }
 
+    import app.optimization.column_generation as cg_mod
+
     monkeypatch.setattr(mod, "_solve_ortools_cp_sat_core", _fake_core)
-    # 固定一个较弱的启发式上界，使 CP-SAT 的可行上界被采纳但未证明最优
+    # 固定较弱的启发式上界并隔离列生成，使 CP-SAT 的可行上界被采纳但未证明最优
     monkeypatch.setattr(mod, "_bfd", lambda items, cap, affinity: [[i] for i in range(len(items))])
     monkeypatch.setattr(mod, "_local_search", lambda best, *args, **kwargs: best)
+    monkeypatch.setattr(
+        cg_mod, "enhance_upper_bound_by_column_generation",
+        lambda *args, **kwargs: {
+            "status": "no_improvement", "coverage": None, "column_pool_size": 0,
+            "pricing_rounds": 0, "nodes_explored": 0, "lower_bound_untouched": True,
+            "optimality_claim": False, "decision_usable": False, "release_allowed": False,
+        },
+    )
     forced = {
         "backend": "ortools_cp_sat",
         "seed": 11,
@@ -241,8 +251,9 @@ def test_plan_sop_progressive_disclosure_is_read_only_schema():
 
 
 def test_subagent_fingerprint_is_deterministic_and_never_authorizes():
-    a = build_subagent_fingerprint("sess-1", "parent-hash", "node-a", "suggest_waves", observed_at="2026-12-31T00:00:00Z")
-    b = build_subagent_fingerprint("sess-1", "parent-hash", "node-a", "suggest_waves", observed_at="2026-12-31T01:00:00Z")
+    parent_hash = "0" * 64
+    a = build_subagent_fingerprint("sess-1", parent_hash, "node-a", "suggest_waves", observed_at="2026-12-31T00:00:00Z")
+    b = build_subagent_fingerprint("sess-1", parent_hash, "node-a", "suggest_waves", observed_at="2026-12-31T01:00:00Z")
     assert a["subagent_session_fingerprint"] == b["subagent_session_fingerprint"]
     assert a["attribution_only"] is True
     assert a["execution_allowed"] is False
@@ -253,6 +264,9 @@ def test_subagent_fingerprint_is_deterministic_and_never_authorizes():
     assert a["release_allowed"] is False
     assert a["evidence_chain_eligible"] is False
     assert a["upgrade_ready"] is False
-    bad = build_subagent_fingerprint("", "parent-hash", "node-a", "suggest_waves")
+    bad = build_subagent_fingerprint("", parent_hash, "node-a", "suggest_waves")
     assert bad["subagent_session_fingerprint"] is None
     assert bad["reason"] == "MISSING_REQUIRED_ATTRIBUTION_FIELDS"
+    forged = build_subagent_fingerprint("sess-1", "parent-hash", "node-a", "suggest_waves")
+    assert forged["subagent_session_fingerprint"] is None
+    assert forged["reason"] == "INVALID_PARENT_FINGERPRINT_SHA256"
