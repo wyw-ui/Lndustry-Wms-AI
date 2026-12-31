@@ -149,13 +149,11 @@ def _pack_with_constraints(
     return [sorted(w) for w in waves]
 
 
-def _ryan_foster_pairs(
+def _ryan_foster_candidate_pool(
     waves: Sequence[Sequence[int]],
     affinity: Sequence[Sequence[float]],
-    *,
-    max_pairs: int,
 ) -> list[tuple[int, int]]:
-    """选择高亲和度但位于不同波的订单对作为 Ryan-Foster 分支候选。"""
+    """全量 Ryan-Foster 候选对（按亲和度降序），用于披露分支对预算截断。"""
     wave_of = {i: k for k, group in enumerate(waves) for i in group}
     candidates: list[tuple[float, int, int]] = []
     for i in sorted(wave_of):
@@ -165,7 +163,17 @@ def _ryan_foster_pairs(
             if affinity[i][j] > 0:
                 candidates.append((-affinity[i][j], i, j))
     candidates.sort()
-    return [(i, j) for _, i, j in candidates[:max_pairs]]
+    return [(i, j) for _, i, j in candidates]
+
+
+def _ryan_foster_pairs(
+    waves: Sequence[Sequence[int]],
+    affinity: Sequence[Sequence[float]],
+    *,
+    max_pairs: int,
+) -> list[tuple[int, int]]:
+    """选择高亲和度但位于不同波的订单对作为 Ryan-Foster 分支候选。"""
+    return _ryan_foster_candidate_pool(waves, affinity)[:max_pairs]
 
 
 def branch_and_price_upper_bound_probe(
@@ -190,6 +198,12 @@ def branch_and_price_upper_bound_probe(
         "seed": seed,
         "nodes_explored": 0,
         "node_budget": max(1, max_nodes),
+        "branch_pair_budget": MAX_BRANCH_PAIRS,
+        "max_nodes_default": MAX_NODES,
+        "ryan_foster_candidate_pair_pool": 0,
+        "branch_pair_budget_exhausted": False,
+        "ub_quality_degraded_on_budget_exhaustion": False,
+        "attains_global_lower_bound": False,
         "ub_before": ub,
         "ub_after": ub,
         "improved": False,
@@ -202,6 +216,12 @@ def branch_and_price_upper_bound_probe(
         "upgrade_ready": False,
         "evidence_chain_eligible": False,
         "requires_confirmation": True,
+        "disclosure": (
+            "有界 L1 上界增强子模块：MAX_BRANCH_PAIRS=12 与 MAX_NODES=64 是分支对/节点搜索预算，"
+            "与可证明规模上限 max_provable_orders（CP-SAT 后端上限）不是同一口径；"
+            "分支对预算耗尽或节点预算耗尽时可能错过更优可行上界，须显式标注质量降级；"
+            "本模块绝不抬升下界、绝不宣称最优，不点亮 decision_usable/release_allowed。"
+        ),
     }
     if ub <= lb or len(items) <= 1:
         return out
@@ -216,12 +236,18 @@ def branch_and_price_upper_bound_probe(
     if waves is None:
         return {**out, "reason": "root_node_infeasible_under_cover_cuts"}
     best = waves
-    branches = _ryan_foster_pairs(best, affinity, max_pairs=MAX_BRANCH_PAIRS)
+    # coverage 与 ub_after/improved 必须在每次更新时同步，避免任何提前返回丢失已采纳的可行解。
+    out["coverage"] = best
+    pool = _ryan_foster_candidate_pool(best, affinity)
+    branches = pool[:MAX_BRANCH_PAIRS]
+    out["ryan_foster_candidate_pair_pool"] = len(pool)
+    out["branch_pair_budget_exhausted"] = len(pool) > MAX_BRANCH_PAIRS
     out["ryan_foster_candidate_pairs"] = [list(p) for p in branches]
     for i, j in branches:
         for mode in ("same_wave", "different_wave"):
             if out["nodes_explored"] >= out["node_budget"] or time.monotonic() >= stop_at:
                 out["reason"] = "budget_exhausted"
+                out["ub_quality_degraded_on_budget_exhaustion"] = len(best) > lb
                 return out
             out["nodes_explored"] += 1
             same_pairs = [(i, j)] if mode == "same_wave" else ()
@@ -235,12 +261,15 @@ def branch_and_price_upper_bound_probe(
             if violations:
                 continue
             best = candidate
+            out["coverage"] = best
             out["ub_after"] = len(best)
             out["improved"] = True
             out["reason"] = "upper_bound_improved_zero_violations"
             if len(best) == lb:
+                out["attains_global_lower_bound"] = True
                 return out
+    if out["branch_pair_budget_exhausted"] and out["ub_after"] > lb:
+        out["ub_quality_degraded_on_budget_exhaustion"] = True
     if not out["improved"]:
         out["reason"] = "no_strict_improvement_within_budget"
-    out["coverage"] = best
     return out

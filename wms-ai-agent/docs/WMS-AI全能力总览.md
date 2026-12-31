@@ -1,6 +1,6 @@
 # WMS AI 全能力总览
 
-> **当前态**：契约 1.1.4；全量 `pytest 868 passed, 1 warning`；世界模型契约 `world_model_contract.yaml(1.0.0)`。`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），真源为 `config/world_model_contract.yaml` + `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
+> **当前态**：契约 1.1.4；全量 `pytest 874 passed, 1 warning`；世界模型契约 `world_model_contract.yaml(1.0.0)`。`GET /twin/world-model` 与 `POST /twin/world-model/reconcile` 为只读状态/对账辅助端点，不纳入对外业务 API 契约 `config/api-contract.json`（`schemaVersion=1.1.4` 不 bump），真源为 `config/world_model_contract.yaml` + `scripts/check_algorithm_contract.py`，独立校验输出 `[world-model-contract] PASS`（见 6.10）。
 > **对外口径**：代码侧工程收口完成，**发布未就绪**——`GET /release-gate` 默认 `release_allowed=false`，G-1~G-5 未签；机器阻断以 `/release-gate` 实时计算为准（单账号下 M-1=`NOT_APPLICABLE_SINGLE_ACCOUNT`，切换多账号即恒 BLOCKED；已移除部署包新鲜度门禁，不参与放行判定）。消除前不得称「工程可交付」，决策质量待客户真实数据验收。
 > **阅读约定**：每项能力标注数据来源（真实 / 软件仿真 / 样例验证 / 未连接），不冒充真实；边界与口径就地写在对应能力处，第 9 章只做主题归纳与机器校验锚点。源码片段由 `scripts/docgen/extract_code.py` 实时抽取（默认节选前 20 行，完整源码以仓库代码为准），CI 逐段校验防漂移；口径真源见 `config/algorithm_contract.yaml`、`config/api-contract.json`、`config/world_model_contract.yaml`、`config/write_tool_contract.yaml`、`app/audit/state.py`、`config/release_gate.json`。
 
@@ -59,7 +59,7 @@
 | 业务算法 | 12 个 | 第 5.1–5.3 章 |
 | 仿真算法 | 3 个 | 第 5.4 章 |
 | AI 端点 / WMS 端点 | 53 / 280 | 契约真源 |
-| 全量测试 | 868 passed（当前批次） | 实测；历史批次 388 / 464 |
+| 全量测试 | 874 passed（当前批次） | 实测；历史批次 388 / 464 |
 | 评测与证据基线 | `scripts/test_coverage_report.py`（pytest 用例分类/四层/混沌统计，非行覆盖率）+ `scripts/core_algorithm_coverage.py`（核心算法行覆盖率 87.28%）+ `scripts/agent_quality_eval.py` | 《当前评测与证据基线.md》（两脚本并存、职责不同，均为离线证据） |
 | 算法实测 / 全菜单问答 | 14/14 PASS / 29/29 PASS | 历史批次实测 |
 | 模型 | qwen2.5:14b（Ollama/vLLM） | 部署配置 |
@@ -188,7 +188,7 @@ flowchart LR
 | asyncua | OPC UA 只读通道（复用后台） |
 | PyYAML | 18 份配置热加载（算法参数/意图/表单/字段/审计/契约等） |
 | httpx | 调用 WMS 后端 API（后台融合推荐、ApiExecutor） |
-| pytest | 全量测试（868 passed，当前批次） |
+| pytest | 全量测试（874 passed，当前批次） |
 | ruff | lint（CI 语法门槛必过，完整规则报告不阻断） |
 
 ### 3.3 健壮性与回归用环境变量
@@ -1613,7 +1613,7 @@ AI 服务 53 个 AI 端点、WMS 后端 280 个端点，前端统一从 `contrac
 - 算法业务前提（预测区间、权重、阈值、路径距离、仿真/MAPF/JOBASRP 口径等）逐条列在《算法假设与业务确认清单.md》，必须由客户/业务专家确认后才能作为决策依据。
 
 ### 9.5 验证结果（当前态）
-- 全量 pytest `868 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
+- 全量 pytest `874 passed, 1 warning`（唯一 warning 为 starlette/httpx 测试客户端弃用提示，与业务无关）；`vite build`、`git diff --check` 通过；数字孪生页 7 个 tab 浏览器实测通过。
 - 算法回测（可复跑 `scripts/algorithm_backtest.py`，详见《当前评测与证据基线.md》）：本地样例留出期 `forecast_demand` WMAPE 18.7%（302.41/1620.00）、MAPE 21.5%，仅 3 SKU / 11 标签 < 30、`insufficient_power`、全局 `decision_usable=false`；区间 `[0.8, 20]` 宽度 3.07×点预测、覆盖率 100% 但 pinball 1.572>1（劣于零宽参照），**仅作经验包络，不得用于决策**。
 - LLM 评测与测试覆盖度见《当前评测与证据基线.md》；现场验收前须用客户 50–100 条真实问法重跑 `--live`，合成与历史批次数字均不构成现场精度承诺。
 

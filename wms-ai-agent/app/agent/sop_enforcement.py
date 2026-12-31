@@ -22,7 +22,7 @@ import logging
 import os
 import threading
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
 from .behavior_drift import tool_category
@@ -495,6 +495,85 @@ def upgrade_readiness(
     }
 
 
+def _parse_utc_timestamp(raw: Any) -> datetime | None:
+    """严格解析 UTC ISO 时间戳；naive 或非法格式一律返回 None（fail-closed）。"""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def validate_external_window_summary(
+    external_summary: Mapping[str, Any],
+    *,
+    current_stats: Mapping[str, Any] | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """校验外部 7 天窗口汇总与进程内统计的重启断层；只读，不点亮任何升级/决策门禁。
+
+    进程内 _ShadowStats 重启清零，不能冒充 7 天窗口；外部汇总必须满足：
+    1) 显式标注来源与 UTC 起止时间，窗口 >= 7 天；
+    2) 覆盖当前进程启动时刻（否则存在未汇总的进程段）；
+    3) 汇总 matched >= 当前进程内 matched（否则判重启断层或汇总过期）；
+    4) 误拦率必须来自人工复核标注，不得直接把 would_block_rate 当作误拦率。
+    """
+    reasons: list[str] = []
+    status = "rejected"
+    reference_now = now or datetime.now(timezone.utc)
+    if reference_now.tzinfo is None:
+        reference_now = reference_now.replace(tzinfo=timezone.utc)
+    started = _parse_utc_timestamp(external_summary.get("started_at"))
+    ended = _parse_utc_timestamp(external_summary.get("ended_at"))
+    if started is None or ended is None:
+        reasons.append("INVALID_OR_MISSING_UTC_WINDOW")
+    elif ended <= started:
+        reasons.append("INVERTED_WINDOW")
+    elif ended - started < timedelta(days=7):
+        reasons.append("INSUFFICIENT_7D_WINDOW")
+    elif ended > reference_now + timedelta(minutes=5):
+        reasons.append("FUTURE_WINDOW_END")
+    if external_summary.get("source") != "external_7d_aggregation":
+        reasons.append("NOT_EXTERNAL_7D_AGGREGATION")
+    ext_matched = external_summary.get("matched")
+    if not isinstance(ext_matched, int) or isinstance(ext_matched, bool) or ext_matched < 0:
+        reasons.append("INVALID_EXTERNAL_MATCHED_COUNT")
+    if "human_reviewed_false_block_rate" not in external_summary:
+        reasons.append("FALSE_BLOCK_RATE_REQUIRES_HUMAN_REVIEW")
+    discontinuity = False
+    if current_stats is not None:
+        proc_started = _parse_utc_timestamp(current_stats.get("started_at"))
+        proc_matched = current_stats.get("matched")
+        if isinstance(ext_matched, int) and isinstance(proc_matched, int):
+            if ext_matched < proc_matched:
+                discontinuity = True
+                reasons.append("PROCESS_RESTART_DISCONTINUITY_OR_STALE_SUMMARY")
+        if started is not None and ended is not None and proc_started is not None:
+            if not (started <= proc_started <= ended):
+                discontinuity = True
+                reasons.append("PROCESS_START_OUTSIDE_EXTERNAL_WINDOW")
+    if not reasons:
+        status = "validated"
+    return {
+        "window_validation_status": status,
+        "reasons": reasons,
+        "restart_discontinuity_detected": discontinuity,
+        "external_7d_window_required": True,
+        "external_review_required": True,
+        "decision_usable": False,
+        "upgrade_ready": False,
+        "release_allowed": False,
+        "note": (
+            "进程内 _ShadowStats 重启清零，长期统计须由外部采集系统按 7 天 UTC 窗口汇总；"
+            "本校验仅拒绝断层/过期/误拦率口径错误的汇总，不替代人工复核与 U1~U5 签字。"
+        ),
+    }
+
+
 def shadow_report(**readiness_kwargs: Any) -> dict[str, Any]:
     """按周误拦率报告的进程内真值源；长期留档由外部采集系统汇总。"""
     stats = SHADOW_STATS.snapshot()
@@ -529,9 +608,33 @@ def shadow_report(**readiness_kwargs: Any) -> dict[str, Any]:
             "而非应强制走图的执行意图；放宽触发词前须人工复核质量构成，不得据数量上限自动放宽。"
         ),
     }
+    proc_started = _parse_utc_timestamp(stats["started_at"])
+    uptime_seconds = (
+        round(max(0.0, (datetime.now(timezone.utc) - proc_started).total_seconds()), 2)
+        if proc_started is not None else None
+    )
     return {
         "window": "process_lifetime",
         "external_aggregation_required": True,
+        "restart_discontinuity": {
+            "process_started_at": stats["started_at"],
+            "process_uptime_seconds": uptime_seconds,
+            "process_lifetime_reset_on_restart": True,
+            "external_window_span_days": 7,
+            "external_window_validation_function": "validate_external_window_summary",
+            "rejection_rules": [
+                "INVALID_OR_MISSING_UTC_WINDOW",
+                "INSUFFICIENT_7D_WINDOW",
+                "PROCESS_RESTART_DISCONTINUITY_OR_STALE_SUMMARY",
+                "PROCESS_START_OUTSIDE_EXTERNAL_WINDOW",
+                "FALSE_BLOCK_RATE_REQUIRES_HUMAN_REVIEW",
+            ],
+            "note": (
+                "进程内统计重启清零，不得把 process_lifetime 的 matched 直接等同 7 天窗口样本；"
+                "外部汇总须经 validate_external_window_summary 校验且误拦率由人工复核标注，"
+                "否则重启断层会被误读为连续影子运行并破坏 U1 样本口径。"
+            ),
+        },
         "configured_mode": enforcement_mode(),
         "stats": stats,
         "match_coverage": {

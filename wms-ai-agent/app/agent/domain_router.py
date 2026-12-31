@@ -91,11 +91,23 @@ def route_domain_request(
     ambiguous = len(ordered) > 1 and ordered[0][1] == ordered[1][1]
     if ambiguous:
         selected = None
+    if not allowed:
+        route_status = "no_allowed_domains"
+    elif ambiguous:
+        route_status = "ambiguous"
+    elif selected is None:
+        route_status = "unmatched"
+    else:
+        route_status = "routed"
+    unmatched = route_status in ("unmatched", "ambiguous", "no_allowed_domains")
     tools = list(DOMAIN_TOOL_SUBSETS[selected]) if selected else []
     return {
         "schema_version": _SCHEMA_VERSION,
         "evidence_layer": "L1",
         "selected_domain": selected,
+        "route_status": route_status,
+        "unmatched": unmatched,
+        "default_domain_fallback": False,
         "candidate_domains": [{"domain": d, "keyword_hits": s} for d, s in ordered],
         "ambiguous": ambiguous,
         "dedicated_agent_tool_subset": tools,
@@ -119,6 +131,7 @@ def route_domain_request(
         "requires_confirmation": True,
         "disclosure": (
             "只读域路由 schema：仅展示中央编排+专用子 Agent 的域划分与工具子集；"
-            "不派发子 Agent、不执行工具、不改变现有编排器与审批语义。"
+            "未命中或歧义时显式返回 unmatched/ambiguous 且 selected_domain=null、工具子集为空，"
+            "绝不静默回退到默认域；不派发子 Agent、不执行工具、不改变现有编排器与审批语义。"
         ),
     }

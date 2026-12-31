@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import sys
 from pathlib import Path
 
@@ -146,6 +147,7 @@ def check() -> list[str]:
     # 白名单延迟导入路径：顶层禁止导入可选依赖，必须经固定版本探测守卫后才可延迟导入。
     for rel in (
         "app/optimization/lp_dual_pricing.py",
+        "app/optimization/node_coupled_branch_and_price.py",
         "app/forecast/conformal_quantile_regression.py",
         "app/forecast/cqr_aci_replay.py",
     ):
@@ -172,6 +174,49 @@ def check() -> list[str]:
             bad = _imported_modules(path) & forbidden
             if bad:
                 errors.append(f"核心路径 {rel} 违规导入可选依赖: {sorted(bad)}")
+
+    # 第98轮：复核意见四项加固的静态锁定 + 只读原型 CI 可导入性冒烟（防路径/命名漂移）。
+    for rel, markers in (
+        ("app/optimization/branch_and_price.py", (
+            '"branch_pair_budget": MAX_BRANCH_PAIRS', '"branch_pair_budget_exhausted"',
+            '"ub_quality_degraded_on_budget_exhaustion"', '"attains_global_lower_bound"',
+            'out["coverage"] = best',
+        )),
+        ("app/agent/domain_router.py", (
+            '"route_status"', '"unmatched"', '"default_domain_fallback": False',
+        )),
+        ("app/agent/sop_enforcement.py", (
+            'def validate_external_window_summary', '"restart_discontinuity"',
+            '"PROCESS_RESTART_DISCONTINUITY_OR_STALE_SUMMARY"',
+            '"FALSE_BLOCK_RATE_REQUIRES_HUMAN_REVIEW"',
+        )),
+        ("app/optimization/node_coupled_branch_and_price.py", (
+            '"global_lower_bound_untouched": True', '"ub_adopted_by_solver": False',
+            '"optimality_claim": False', '"decision_usable": False',
+        )),
+        ("scripts/check_solver_policy.py", ('importlib.import_module(',)),
+    ):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        for marker in markers:
+            if marker not in src:
+                errors.append(f"{rel} 缺少第98轮加固标记: {marker}")
+
+    for module_name in (
+        "app.forecast.cqr_aci_replay",
+        "app.forecast.conformal_quantile_regression",
+        "app.forecast.sequential_conformal",
+        "app.agent.domain_router",
+        "app.agent.context_projection",
+        "app.agent.subagent_attribution",
+        "app.optimization.branch_and_price",
+        "app.optimization.column_generation",
+        "app.optimization.lp_dual_pricing",
+        "app.optimization.node_coupled_branch_and_price",
+    ):
+        try:
+            importlib.import_module(module_name)
+        except Exception as exc:  # noqa: BLE001 - 门禁需捕获任意导入/命名漂移
+            errors.append(f"只读原型导入冒烟失败 {module_name}: {type(exc).__name__}: {exc}")
     return errors
 
 
