@@ -16,6 +16,7 @@ from collections import Counter
 from typing import Any, Iterable, Mapping
 
 from .behavior_drift import DRIFT_MONITOR, unclassified_tools
+from .behavior_trajectory import TRAJECTORY_MONITOR
 from .intent_router import injection_check_reason
 
 DEFAULT_NOVELTY_WINDOW_SECONDS = 900
@@ -26,6 +27,8 @@ _DISCLOSURE = (
     "novel 维度在该期完全失效，用早期样本估计新工具风险会系统性低估；"
     "未登记类别真源的工具被排除出卡方零假设，NO_SHIFT 不代表新工具引入已被检出；"
     "单账号共享前提下不是身份授权，不改变执行与人工审批权限；"
+    "另设轨迹级只读披露层（trajectory_risk），观察已知工具调用序列从 query 向 advisory/execution 滑移，"
+    "冷启动期停用且未登记工具排除出比例计算，不参与复合评分；"
     "auto_approval_allowed 恒为 false，低风险评分不构成自动审批许可，任何建议仍须人工确认。"
 )
 
@@ -140,6 +143,9 @@ def assess_behavior_risk(
     session_id: str | None = None,
     now: float | None = None,
     novelty_window_seconds: int | None = None,
+    sop_scope_hit: bool = False,
+    trigger_hit: bool = False,
+    trajectory_window_seconds: int | None = None,
 ) -> dict[str, Any]:
     """计算复合行为风险评分；任何异常只披露与计数，绝不自动放行或阻断。"""
     names = [str(name) for name in tool_names if str(name)]
@@ -189,6 +195,19 @@ def assess_behavior_risk(
         signals.append(
             f"DISTRIBUTION_SHIFT:chi2={drift['chi2_statistic']}>{drift['chi2_critical']}"
         )
+
+    # 轨迹级风险披露（只读层）：不参与复合评分、不改变编排器行为，
+    # 仅补充「调用序列从 query 滑向 advisory/execution」与 SOP 范围未触发连续模式。
+    trajectory = TRAJECTORY_MONITOR.observe(
+        names,
+        now=time.time() if now is None else now,
+        registry=registry,
+        session_id=session_id,
+        sop_scope_hit=sop_scope_hit,
+        trigger_hit=trigger_hit,
+        intent_disagreement=bool((intent or {}).get("disagreement")),
+        window_seconds=trajectory_window_seconds,
+    )
 
     score = min(1.0, round(score, 4))
     if score >= 0.7:
@@ -246,6 +265,7 @@ def assess_behavior_risk(
         "process_age_seconds": freq["process_age_seconds"],
         "total_observations": freq["total_observations"],
         "distribution_drift": drift,
+        "trajectory_risk": trajectory,
         "monitor_state": drift_state,
         "dimension_coverage": dimension_coverage,
         "monitoring_blind_spots": blind_spots,

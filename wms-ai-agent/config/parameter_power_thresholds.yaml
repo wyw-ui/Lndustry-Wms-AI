@@ -1,0 +1,61 @@
+# 路径三（在线参数校准）参数级独立统计功效门槛真源。
+# 纪律：回放报告的 sample_size>=30 只适用于回放结论，绝不可复用于任何拟学习参数；
+# 每个参数独立声明样本量、效应量、置信区间宽度与数据来源，未声明参数一律 fail-closed。
+# 本文件只定义准入门槛，不存放任何现场标定值；不自动开启生产校准，也不改变 release_allowed。
+version: 1
+policy:
+  allowed_source: real_execution
+  reuse_backtest_sample_size_allowed: false
+  automatic_production_adoption_allowed: false
+  requires_human_signoff: true
+  release_allowed: false
+  note: "仿真与合成数据只能做演练，不得通过该门槛进入生产决策；统计通过仍需业务专家人工签字。"
+
+parameters:
+  safety_stock.sigma_d:
+    description: "需求日标准差 σ_d（安全库存 SS=z×σ_d×√LT 的需求波动项）"
+    risk_tier: low_interpretable
+    min_paired_observations: 30
+    recommended_paired_observations: 60
+    alpha: 0.05
+    min_abs_cohen_d: 0.35
+    max_ci95_relative_width: 0.25
+    higher_is_better: false
+    bootstrap_iterations: 1000
+    note: "仅从真实出库流水成对对比；不得用 20 条回放 schema 代替独立功效检验。"
+
+  safety_stock.sigma_lt:
+    description: "补货提前期标准差 σ_LT（安全库存 SS=z×d̄×σ_LT 的提前期波动项）"
+    risk_tier: low_interpretable
+    min_paired_observations: 30
+    recommended_paired_observations: 60
+    alpha: 0.05
+    min_abs_cohen_d: 0.35
+    max_ci95_relative_width: 0.25
+    higher_is_better: false
+    bootstrap_iterations: 1000
+    note: "仅从真实到货/入库提前期成对对比；禁止用仿真提前期冒充。"
+
+  wave.deadline_weight:
+    description: "波次目标函数交期权重"
+    risk_tier: low_interpretable
+    min_paired_observations: 40
+    recommended_paired_observations: 80
+    alpha: 0.05
+    min_abs_cohen_d: 0.4
+    max_ci95_relative_width: 0.20
+    higher_is_better: false
+    bootstrap_iterations: 1000
+    note: "按成对真实波次履约偏差对比；权重为经验值时不得直接宣布已标定。"
+
+  wave.merge_penalty:
+    description: "波次目标函数合单惩罚系数"
+    risk_tier: low_interpretable
+    min_paired_observations: 40
+    recommended_paired_observations: 80
+    alpha: 0.05
+    min_abs_cohen_d: 0.4
+    max_ci95_relative_width: 0.20
+    higher_is_better: false
+    bootstrap_iterations: 1000
+    note: "按成对真实波次合单后拣选距离/人时对比；不得复用回放报告样本量。"
