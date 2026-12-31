@@ -1,4 +1,4 @@
-"""图引导多 Agent 执行骨架契约（第100轮，默认关闭，数据通路→执行通路预备）。
+"""图引导多 Agent 执行骨架契约（第100轮，第101/102轮加固，默认关闭，数据通路→执行通路预备）。
 
 回应「ep1_context_channel 与 domain_router 是最后两块只读数据通路，执行通路尚未点亮」：
 - 把「主 Agent 只消费可达子图摘要 + 独立节点委托并行子 Agent + 只返回结构化结论 +
@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -21,7 +22,10 @@ from typing import Any, Mapping, Sequence
 
 from .context_projection import project_progressive_context
 from .sop_graph import load_sop_graphs, plan_sop
-from .subagent_attribution import build_subagent_fingerprint
+from .subagent_attribution import (
+    build_subagent_fingerprint,
+    verify_parent_fingerprint_against_source,
+)
 
 ENV_VAR = "WMS_GRAPH_EXECUTION_SKELETON"
 VALID_MODES = frozenset({"off", "plan_only", "message_injection_contract"})
@@ -38,6 +42,13 @@ STRUCTURED_RESULT_FIELDS = (
     "branch_id", "parent_session_fingerprint_sha256", "blocking", "fail_closed",
     "data_source", "evidence_hash",
 )
+# 第102轮第一道锁：未来真正回收并行子 Agent 结构化结论时的硬性必填字段；
+# 缺失任一字段即拒绝回收并披露，决不静默进入主 Agent 上下文或审计归因链。
+REQUIRED_RESULT_RECOVERY_FIELDS = (
+    "branch_id", "parent_session_fingerprint_sha256", "blocking", "fail_closed", "evidence_hash",
+)
+_BRANCH_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+_EVIDENCE_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _branch_id(sop_id: str, parent_fingerprint: str, layer_index: int, node_id: str) -> str:
@@ -141,6 +152,8 @@ def graph_execution_skeleton(
         "parallel_subagents_dispatched": 0,
         "tools_executed_by_skeleton": 0,
         "structured_result_schema": list(STRUCTURED_RESULT_FIELDS),
+        "required_result_recovery_fields": list(REQUIRED_RESULT_RECOVERY_FIELDS),
+        "subagent_result_recovery_schema_enforced": False,
         "safety_summary_fields": list(SAFETY_SUMMARY_FIELDS),
         "parallel_degree_cap": MAX_PARALLEL_AGENTS,
         "subagent_recursion_forbidden": True,
@@ -162,6 +175,7 @@ def graph_execution_skeleton(
             "U1~U5 影子样本（≥2 周、≥50 真实命中、人工复核误拦率 ≤5%、业务专家签字、G-4/G-5 至少一签、人工跳过路径审计）",
             "EP1 编排器运行时渐进披露集成与 EP2 上下文截断风险现场评审",
             "并行子 Agent 持久化代码执行、实时数据访问与结构化结论回收的架构评审",
+            "子 Agent 结构化结论回收契约校验（branch_id / 父指纹 / blocking / fail_closed / evidence_hash）通过",
             "父指纹来源与审计流 SHA-256 同口径核验（64 位小写）",
         ],
     }
@@ -300,3 +314,156 @@ def graph_execution_skeleton(
         }
         result["projection_diagnostic"] = projection
     return result
+
+
+def validate_subagent_result_recovery(
+    conclusions: Sequence[Mapping[str, Any]] | None,
+    skeleton_contract: Mapping[str, Any] | None,
+    *,
+    parent_fingerprint_source: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """第102轮第一道锁：未来并行子 Agent 结构化结论的回收契约校验（不派发、不执行、不点亮）。
+
+    任何结论缺失 branch_id / parent_session_fingerprint_sha256 / blocking /
+    fail_closed / evidence_hash 之一，或分支未授权、父指纹与调度契约不一致、
+    安全标志非布尔、证据哈希非 64 位小写 SHA-256，一律拒绝回收并披露原因。
+    """
+    base: dict[str, Any] = {
+        "method": "subagent_structured_result_recovery_contract",
+        "evidence_layer": "L1",
+        "recovery_status": "disabled_by_default",
+        "accepted_conclusions": [],
+        "rejected": [],
+        "required_fields": list(REQUIRED_RESULT_RECOVERY_FIELDS),
+        "contract_branch_count": 0,
+        "accepted_branch_count": 0,
+        "rejected_branch_count": 0,
+        "parent_fingerprint_origin_verified": None,
+        "blocking_accepted_count": 0,
+        "fail_closed_accepted_count": 0,
+        "orchestrator_messages_unchanged": True,
+        "orchestrator_context_consumed": False,
+        "parallel_subagents_dispatched": 0,
+        "tools_executed_by_skeleton": 0,
+        "runtime_enforced": False,
+        "subagent_result_recovery_schema_enforced": False,
+        "subgraph_completion_claim_allowed": False,
+        "auto_approval_allowed": False,
+        "human_approval_required": True,
+        "decision_usable": False,
+        "release_allowed": False,
+        "upgrade_ready": False,
+        "evidence_chain_eligible": False,
+        "requires_confirmation": True,
+        "single_account_shared": True,
+        "disclosure": (
+            "子 Agent 结构化结论回收契约：仅校验结论字段与分支/父指纹绑定，"
+            "绝不派发子 Agent、绝不执行工具、绝不把结论写入主 Agent 上下文或现场门禁。"
+        ),
+    }
+    if not isinstance(conclusions, (list, tuple)):
+        return {**base, "recovery_status": "invalid_conclusions_fail_closed"}
+    if skeleton_contract is None or not isinstance(skeleton_contract, Mapping):
+        return {**base, "recovery_status": "no_contract_fail_closed"}
+    if skeleton_contract.get("channel_status") != "skeleton_contract_ready_l1_only":
+        return {
+            **base,
+            "recovery_status": "invalid_contract_fail_closed",
+            "contract_status": skeleton_contract.get("channel_status"),
+        }
+    expected_by_branch: dict[str, dict[str, Any]] = {}
+    parents: set[str] = set()
+    for layer in skeleton_contract.get("parallel_execution_layers") or []:
+        for contract in (layer or {}).get("node_contracts") or []:
+            bid = str((contract or {}).get("branch_id") or "")
+            parent = str((contract or {}).get("parent_session_fingerprint_sha256") or "")
+            if bid and parent and bid not in expected_by_branch:
+                expected_by_branch[bid] = dict(contract)
+                parents.add(parent)
+    base["contract_branch_count"] = len(expected_by_branch)
+    if not expected_by_branch or len(parents) != 1:
+        return {
+            **base,
+            "recovery_status": "attribution_unbound_fail_closed",
+            "reason": "MISSING_OR_AMBIGUOUS_PARENT_FINGERPRINT",
+        }
+    expected_parent = next(iter(parents))
+    if parent_fingerprint_source is not None:
+        origin = verify_parent_fingerprint_against_source(expected_parent, parent_fingerprint_source)
+        if not origin["parent_fingerprint_origin_verified"]:
+            return {
+                **base,
+                "recovery_status": "parent_fingerprint_origin_rejected",
+                "parent_fingerprint_origin_verified": False,
+            }
+        base["parent_fingerprint_origin_verified"] = True
+
+    accepted: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, conclusion in enumerate(conclusions):
+        if not isinstance(conclusion, Mapping):
+            rejected.append({"index": idx, "reason": "conclusion_not_mapping_rejected"})
+            continue
+        branch = conclusion.get("branch_id")
+        missing = [k for k in REQUIRED_RESULT_RECOVERY_FIELDS if k not in conclusion]
+        if missing:
+            rejected.append({
+                "index": idx,
+                "branch_id": branch,
+                "reason": "result_recovery_rejected",
+                "missing_required_fields": missing,
+            })
+            continue
+        bid = str(branch)
+        if not _BRANCH_ID_RE.fullmatch(bid) or bid not in expected_by_branch:
+            rejected.append({"index": idx, "branch_id": bid, "reason": "unauthorized_branch_rejected"})
+            continue
+        if bid in seen:
+            rejected.append({"index": idx, "branch_id": bid, "reason": "duplicate_branch_rejected"})
+            continue
+        seen.add(bid)
+        contract = expected_by_branch[bid]
+        parent = conclusion["parent_session_fingerprint_sha256"]
+        expected_node_parent = str(contract.get("parent_session_fingerprint_sha256") or "")
+        if (not isinstance(parent, str) or not _PARENT_FINGERPRINT_RE.fullmatch(parent)
+                or not hmac.compare_digest(parent, expected_parent)
+                or not hmac.compare_digest(parent, expected_node_parent)):
+            rejected.append({"index": idx, "branch_id": bid, "reason": "parent_fingerprint_mismatch_rejected"})
+            continue
+        # 禁止字符串 "false"/0 绕过安全标志：必须严格布尔类型。
+        if type(conclusion["blocking"]) is not bool or type(conclusion["fail_closed"]) is not bool:
+            rejected.append({"index": idx, "branch_id": bid, "reason": "safety_flag_type_invalid_rejected"})
+            continue
+        evidence_hash = conclusion["evidence_hash"]
+        if not isinstance(evidence_hash, str) or not _EVIDENCE_HASH_RE.fullmatch(evidence_hash):
+            rejected.append({"index": idx, "branch_id": bid, "reason": "evidence_hash_invalid_rejected"})
+            continue
+        if "node_id" in conclusion and str(conclusion["node_id"]) != str(contract.get("node_id") or ""):
+            rejected.append({"index": idx, "branch_id": bid, "reason": "node_id_mismatch_rejected"})
+            continue
+        anchor = contract.get("subagent_fingerprint_anchor") or {}
+        expected_sub = anchor.get("subagent_session_fingerprint")
+        if "subagent_session_fingerprint" in conclusion and expected_sub:
+            got_sub = conclusion["subagent_session_fingerprint"]
+            if not isinstance(got_sub, str) or not hmac.compare_digest(got_sub, str(expected_sub)):
+                rejected.append({"index": idx, "branch_id": bid, "reason": "subagent_fingerprint_mismatch_rejected"})
+                continue
+        accepted.append(dict(conclusion))
+
+    if accepted and not rejected:
+        status = "all_accepted_l1_only"
+    elif not conclusions:
+        status = "no_conclusions_fail_closed"
+    else:
+        status = "partial_or_full_rejected_fail_closed"
+    return {
+        **base,
+        "recovery_status": status,
+        "accepted_conclusions": accepted,
+        "rejected": rejected,
+        "accepted_branch_count": len(accepted),
+        "rejected_branch_count": len(rejected),
+        "blocking_accepted_count": sum(1 for c in accepted if c["blocking"]),
+        "fail_closed_accepted_count": sum(1 for c in accepted if c["fail_closed"]),
+    }

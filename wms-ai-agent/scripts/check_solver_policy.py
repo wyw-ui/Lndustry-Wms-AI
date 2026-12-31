@@ -246,6 +246,26 @@ def check() -> list[str]:
             if marker not in src:
                 errors.append(f"{rel} 缺少第98轮加固标记: {marker}")
 
+    # 第102轮第一道锁：子 Agent 结构化结论回收契约（默认关闭，不派发、不执行、不点亮）。
+    for rel, markers in (
+        ("app/agent/graph_execution_skeleton.py", (
+            'REQUIRED_RESULT_RECOVERY_FIELDS = (',
+            'def validate_subagent_result_recovery(',
+            '"required_result_recovery_fields": list(REQUIRED_RESULT_RECOVERY_FIELDS)',
+            '"subagent_result_recovery_schema_enforced": False',
+            '"result_recovery_rejected"',
+            '"unauthorized_branch_rejected"',
+            '"parent_fingerprint_mismatch_rejected"',
+            '"safety_flag_type_invalid_rejected"',
+            '"evidence_hash_invalid_rejected"',
+            '"subgraph_completion_claim_allowed": False',
+        )),
+    ):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        for marker in markers:
+            if marker not in src:
+                errors.append(f"{rel} 缺少第102轮结论回收契约标记: {marker}")
+
     for module_name in (
         "app.forecast.cqr_aci_replay",
         "app.forecast.conformal_quantile_regression",
