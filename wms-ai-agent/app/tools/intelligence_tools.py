@@ -14,8 +14,10 @@ from ..algorithms.params import (
 )
 from ..algorithms.forecast_quality import apply_degradation, evaluate_forecast_quality
 from ..algorithms.intermittent import method_comparison_matrix
+from ..forecast.interval_calibration import calibrate_conformal_interval
 from ..forecast.ml_forecast import backtest_and_forecast
 from ..algorithms.intelligence import (
+    _is_outbound,
     detect_anomalies,
     forecast_demand,
     forecast_labor,
@@ -544,6 +546,47 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
         except Exception as exc:
             return ToolResult(ok=False, tool="suggest_pick_path", error=str(exc)).model_dump()
 
+    def calibrate_forecast_interval_tool(sku_code: str | None = None, horizon: int = 1) -> dict[str, Any]:
+        """第93轮：滚动留出保形分位数区间校准；样本不足或 pinball 不优于零宽参照时拒绝输出可用区间。"""
+        try:
+            as_of = decision_time()
+            movements = _movements(adapter, as_of)
+            selected = _pick_sku(adapter, sku_code, movements)
+            if not selected:
+                return ToolResult(
+                    ok=False, tool="calibrate_forecast_interval",
+                    error="无可用于区间校准的历史出库物料",
+                ).model_dump()
+            daily: dict[Any, float] = {}
+            for movement in movements:
+                if not _is_outbound(movement) or not movement.occurred_at:
+                    continue
+                code = movement.sku_code or movement.sku_name or str(movement.sku_id)
+                if str(code) != str(selected):
+                    continue
+                day = movement.occurred_at.date()
+                if day > as_of.date():
+                    continue
+                daily[day] = daily.get(day, 0.0) + abs(float(movement.quantity))
+            series = [daily[day] for day in sorted(daily)]
+            result = calibrate_conformal_interval(series, horizon=max(1, int(horizon or 1)))
+            return ToolResult(
+                ok=True,
+                tool="calibrate_forecast_interval",
+                data={"sku_code": selected, **result},
+                meta=algorithm_meta(
+                    requires_confirmation=True,
+                    as_of=as_of.isoformat(),
+                    horizon_days=max(1, int(horizon or 1)),
+                    daily_observations=len(series),
+                    evidence_layer="L1",
+                    decision_usable=False,
+                    reason_code=reason_code(len(series), no_data=not series),
+                ),
+            ).model_dump()
+        except Exception as exc:  # noqa: BLE001
+            return ToolResult(ok=False, tool="calibrate_forecast_interval", error=str(exc)).model_dump()
+
     definitions = [
         (
             "forecast_demand",
@@ -646,4 +689,20 @@ def register_intelligence_tools(registry: ToolRegistry, adapter: SqlAdapter) -> 
             ),
             handlers[handler_spec[0]],
         )
+    registry.register(
+        ToolDefinition(
+            side_effect_free=True,
+            name="calibrate_forecast_interval",
+            description="按真实历史出库做滚动留出保形分位数区间校准，输出低/高倍率、经验覆盖率与相对 pinball 比值；样本不足或 pinball 不优于零宽参照时 interval_usable=false；只读，decision_usable 恒 false。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "sku_code": {"type": "string", "description": "物料编码或名称，可选"},
+                    "horizon": {"type": "integer", "description": "预测步长天数，默认1", "soft_minimum": 1, "soft_maximum": 14},
+                },
+                "required": [],
+            },
+        ),
+        calibrate_forecast_interval_tool,
+    )
     return registry

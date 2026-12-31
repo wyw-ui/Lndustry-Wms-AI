@@ -1,0 +1,275 @@
+{
+  "evidence_layer": "L1",
+  "generator_version": "l1-algorithm-benchmark-v1",
+  "seed": 42,
+  "solver_policy_sha256": "b358fd257b70dad1201495533524cb29880aeb9becaab402a4c025df27a9461d",
+  "solver_backend": "stdlib_branch_and_bound",
+  "dependency_probes": {
+    "numpy": {
+      "package": "numpy",
+      "status": "available_pinned",
+      "pinned_version": "2.5.4",
+      "installed_version": "2.5.4"
+    },
+    "ortools": {
+      "package": "ortools",
+      "status": "not_installed",
+      "pinned_version": "9.11.4210",
+      "installed_version": null
+    },
+    "pulp": {
+      "package": "pulp",
+      "status": "not_installed",
+      "pinned_version": "2.9.0",
+      "installed_version": null
+    },
+    "scipy": {
+      "package": "scipy",
+      "status": "not_installed",
+      "pinned_version": "1.15.2",
+      "installed_version": null
+    }
+  },
+  "layer_scope": "L1 机制与约束验证：固定 seed、可复现脚本、负样本；不构成客户现场精度或收益承诺；L2 本地样例样本不足，L3 需 ≥8 周客户真实数据 + G-3/G-4 签字。",
+  "wave_optimization_cases": [
+    {
+      "size": 8,
+      "status": "proven_optimal",
+      "solver_backend": "stdlib_branch_and_bound",
+      "solver_status": "lower_bound_matches_upper_bound",
+      "wave_count": 3,
+      "lower_bound": 3,
+      "optimality_gap": 0.0,
+      "optimality_claim": true,
+      "constraint_violations": 0,
+      "nodes_explored": 0
+    },
+    {
+      "size": 12,
+      "status": "proven_optimal",
+      "solver_backend": "stdlib_branch_and_bound",
+      "solver_status": "lower_bound_matches_upper_bound",
+      "wave_count": 4,
+      "lower_bound": 4,
+      "optimality_gap": 0.0,
+      "optimality_claim": true,
+      "constraint_violations": 0,
+      "nodes_explored": 0
+    },
+    {
+      "size": 20,
+      "status": "proven_optimal",
+      "solver_backend": "stdlib_branch_and_bound",
+      "solver_status": "lower_bound_matches_upper_bound",
+      "wave_count": 6,
+      "lower_bound": 6,
+      "optimality_gap": 0.0,
+      "optimality_claim": true,
+      "constraint_violations": 0,
+      "nodes_explored": 0
+    },
+    {
+      "size": 40,
+      "status": "proven_optimal",
+      "solver_backend": "stdlib_branch_and_bound",
+      "solver_status": "lower_bound_matches_upper_bound",
+      "wave_count": 12,
+      "lower_bound": 12,
+      "optimality_gap": 0.0,
+      "optimality_claim": true,
+      "constraint_violations": 0,
+      "nodes_explored": 0
+    },
+    {
+      "size": 60,
+      "status": "bounded_suboptimal",
+      "solver_backend": "stdlib_branch_and_bound",
+      "solver_status": "heuristic_upper_bound",
+      "wave_count": 18,
+      "lower_bound": 17,
+      "optimality_gap": 0.058824,
+      "optimality_claim": false,
+      "constraint_violations": 0,
+      "nodes_explored": 0
+    }
+  ],
+  "conformal_interval_cases": {
+    "stable_informative": {
+      "method": "split_conformal_multiplicative_residual_quantile",
+      "alpha": 0.1,
+      "tau_low": 0.05,
+      "tau_high": 0.95,
+      "nominal_coverage": 0.9,
+      "sample_size": 120,
+      "min_conformal_samples": 30,
+      "interval_usable": true,
+      "decision_usable": false,
+      "release_allowed": false,
+      "requires_confirmation": true,
+      "conformal_samples": 76,
+      "eval_samples": 30,
+      "q_low_correction": 0.051948,
+      "q_high_correction": 0.961039,
+      "low_pct": 0.956052,
+      "high_pct": 1.054994,
+      "multiplier_clipped": false,
+      "empirical_coverage": 0.9,
+      "min_coverage": 0.85,
+      "pinball_mean": 0.002635,
+      "pinball_point_mean": 0.013224,
+      "pinball_ratio_to_point": 0.199283,
+      "reason": "INFORMATIVE_CONFORMAL_INTERVAL"
+    },
+    "drift_rejected": {
+      "method": "split_conformal_multiplicative_residual_quantile",
+      "alpha": 0.1,
+      "tau_low": 0.05,
+      "tau_high": 0.95,
+      "nominal_coverage": 0.9,
+      "sample_size": 120,
+      "min_conformal_samples": 30,
+      "interval_usable": false,
+      "decision_usable": false,
+      "release_allowed": false,
+      "requires_confirmation": true,
+      "conformal_samples": 76,
+      "eval_samples": 30,
+      "q_low_correction": 0.051948,
+      "q_high_correction": 0.961039,
+      "low_pct": 1.035547,
+      "high_pct": 1.12405,
+      "multiplier_clipped": false,
+      "empirical_coverage": 0.733333,
+      "min_coverage": 0.85,
+      "pinball_mean": 0.002947,
+      "pinball_point_mean": 0.021671,
+      "pinball_ratio_to_point": 0.135983,
+      "reason": "PINBALL_NOT_BETTER_THAN_POINT_OR_CLIPPED"
+    },
+    "short_series_rejected": {
+      "method": "split_conformal_multiplicative_residual_quantile",
+      "alpha": 0.1,
+      "tau_low": 0.05,
+      "tau_high": 0.95,
+      "nominal_coverage": 0.9,
+      "sample_size": 20,
+      "min_conformal_samples": 30,
+      "interval_usable": false,
+      "decision_usable": false,
+      "release_allowed": false,
+      "requires_confirmation": true,
+      "reason": "INSUFFICIENT_ROLLING_ORIGIN_SAMPLES"
+    }
+  },
+  "model_comparison": {
+    "selected_model": null,
+    "best_descriptive_model": "mean",
+    "paired_sample_size": 40,
+    "min_paired_samples": 30,
+    "wmape": {
+      "mean": 0.053905,
+      "shifted": 0.063523
+    },
+    "significance_vs_runner_up": {
+      "sample_size": 40,
+      "alpha": 0.05,
+      "min_samples": 30,
+      "recommended_samples": 30,
+      "mean_diff": -0.096503,
+      "mean_diff_pct": -15.1419,
+      "sd_diff": 0.44484,
+      "t_stat": -1.372037,
+      "df": 39,
+      "p_value": 0.177893,
+      "cohen_d": -0.216938,
+      "ci95_mean_diff": [
+        -0.218629,
+        0.038652
+      ],
+      "ci95_improvement_pct": [
+        -30.981853,
+        7.10867
+      ],
+      "significant": false,
+      "statistical_conclusion_allowed": true,
+      "power_status": "sufficient",
+      "power_note": "成对样本 40 ≥ 最低门槛 30，具备基础统计功效",
+      "higher_is_better": false,
+      "interpretation": "无统计显著差异，不得据此宣称收益提升",
+      "sample_size_note": "当前 40 对；建议累计 ≥30 对再做正式结论（bootstrap=2000）"
+    },
+    "statistical_gate_passed": false,
+    "decision_usable": false,
+    "release_allowed": false,
+    "requires_confirmation": true,
+    "reason": "NO_SIGNIFICANT_ADVANTAGE"
+  },
+  "negative_samples": {
+    "uncalibrated_capacity": {
+      "objective": "minimize_wave_count_then_affinity",
+      "solver_backend": "stdlib_branch_and_bound",
+      "solver_status": "not_attempted",
+      "seed": 42,
+      "time_limit_seconds": 2.0,
+      "evidence_layer": "L1",
+      "replay_attribution": {
+        "solver_policy_sha256": "b358fd257b70dad1201495533524cb29880aeb9becaab402a4c025df27a9461d",
+        "solver_backend": "stdlib_branch_and_bound",
+        "solver_seed": 42,
+        "solver_pinned_versions": {
+          "numpy": "2.5.4",
+          "ortools": "9.11.4210",
+          "pulp": "2.9.0",
+          "scipy": "1.15.2"
+        }
+      },
+      "decision_usable": false,
+      "requires_confirmation": true,
+      "release_allowed": false,
+      "optimality_claim": false,
+      "constraint_violations": [],
+      "feasible": false,
+      "status": "infeasible_input",
+      "reason": "CAPACITY_UNCALIBRATED_OR_MISSING"
+    },
+    "self_over_capacity": {
+      "objective": "minimize_wave_count_then_affinity",
+      "solver_backend": "stdlib_branch_and_bound",
+      "solver_status": "not_attempted",
+      "seed": 42,
+      "time_limit_seconds": 2.0,
+      "evidence_layer": "L1",
+      "replay_attribution": {
+        "solver_policy_sha256": "b358fd257b70dad1201495533524cb29880aeb9becaab402a4c025df27a9461d",
+        "solver_backend": "stdlib_branch_and_bound",
+        "solver_seed": 42,
+        "solver_pinned_versions": {
+          "numpy": "2.5.4",
+          "ortools": "9.11.4210",
+          "pulp": "2.9.0",
+          "scipy": "1.15.2"
+        }
+      },
+      "decision_usable": false,
+      "requires_confirmation": true,
+      "release_allowed": false,
+      "optimality_claim": false,
+      "constraint_violations": [],
+      "feasible": false,
+      "status": "infeasible_input",
+      "reason": "INVALID_OR_SELF_OVER_CAPACITY_ORDER",
+      "skipped_orders": [
+        {
+          "order_no": "BIG",
+          "reason": "SELF_OVER_CAPACITY:quantity"
+        }
+      ]
+    }
+  },
+  "decision_usable": false,
+  "release_allowed": false,
+  "upgrade_ready": false,
+  "evidence_chain_eligible": false,
+  "dataset_sha256": "e6471ec12d7540c38e65588f68224dee6180ae526ef28fe351f43bf0b54003c0",
+  "report_sha256": "0e090c6986745e8b022b4bc898804bef33eea8d1e69fe92e4674d687e0023406"
+}

@@ -36,6 +36,7 @@ QUERY_TOOLS = frozenset({
 
 ADVISORY_TOOLS = frozenset({
     "forecast_demand",
+    "calibrate_forecast_interval",
     "predict_stockout",
     "suggest_replenishment",
     "suggest_transfer",
@@ -45,6 +46,7 @@ ADVISORY_TOOLS = frozenset({
     "predict_maintenance",
     "suggest_pick_path",
     "suggest_waves",
+    "optimize_wave_assignment",
     "suggest_locations",
     "suggest_reslot",
     "run_simulation",

@@ -4,7 +4,7 @@
 - 粒度真源：tool_call（工具调用级）。observe(names) 接收一次请求的完整工具调用列表，
   逐个工具追加类别；一次请求调用 N 个工具就追加 N 个样本，而非只按请求主导类别记 1 个样本。
   因此零假设是「工具调用类别分布与冻结基线一致」，对「每请求工具调用量结构性上升」敏感。
-- 类别真源：config/intent_examples.yaml 的 27 个已注册工具；未登记工具归入 unclassified，
+- 类别真源：config/intent_examples.yaml 的 29 个已注册工具；未登记工具归入 unclassified，
   只计数与披露、不纳入卡方检验，绝不猜测类别或伪造统计结论。
 - 监控层自指盲区：卡方检验只能发现「已知四类」比例变化，对「第五类工具出现」不敏感；
   因此每次检验均显式披露 coverage_status / blind_spots / unclassified_tools_in_request，
@@ -34,12 +34,14 @@ _CATEGORY_MAP: dict[str, str] = {
     "opcua_browse_nodes": "query",
     # 建议/预测类
     "suggest_waves": "suggestion",
+    "optimize_wave_assignment": "suggestion",
     "suggest_locations": "suggestion",
     "suggest_reslot": "suggestion",
     "suggest_pick_path": "suggestion",
     "suggest_replenishment": "suggestion",
     "suggest_transfer": "suggestion",
     "forecast_demand": "suggestion",
+    "calibrate_forecast_interval": "suggestion",
     "predict_stockout": "suggestion",
     "forecast_labor": "suggestion",
     "detect_anomalies": "suggestion",

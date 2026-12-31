@@ -26,6 +26,7 @@ from ..algorithms.slotting import suggest_locations
 from ..algorithms.wave import PRODUCTION_WAVE_STRATEGIES, evaluate_savings_demotion, suggest_waves
 from ..analytics.objective import compare_wave_strategies
 from ..audit.strategy_health import strategy_health_guard
+from ..optimization.wave_exact import solve_wave_assignment
 from ..domain.models import ToolResult
 from .registry import ToolRegistry, ToolDefinition
 
@@ -567,6 +568,90 @@ def register_algorithm_tools(registry: ToolRegistry, adapter: SqlAdapter) -> Too
             },
         ),
         suggest_waves_tool,
+    )
+    def optimize_wave_assignment_tool(
+        warehouse_code: str | None = None,
+        time_limit_seconds: float | None = None,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        """第93轮：有界精确波次组合求解（可行解 + 下界 + gap + 约束违反审计），只读不自动成波。"""
+        try:
+            drift = verify_params_contract()
+            if drift:
+                return ToolResult(ok=False, tool="optimize_wave_assignment", error=drift).model_dump()
+            orders = adapter.pending_outbound_orders(warehouse_code=warehouse_code or None)
+            locations = adapter.list_locations(warehouse_code=None)
+            coords_by_code = {
+                location.code: (float(location.row_no), float(location.col_no))
+                for location in locations
+                if location.row_no is not None and location.col_no is not None
+            }
+            items: list[dict[str, Any]] = []
+            for order in orders:
+                lines = order.lines or []
+                first_code = next((line.location_code for line in lines if line.location_code), None)
+                items.append({
+                    "order_no": order.order_no,
+                    "quantity": sum((abs(line.quantity) for line in lines), Decimal("0")),
+                    "volume_cm3": sum((abs(line.volume_cm3) for line in lines), Decimal("0")),
+                    "weight_kg": sum((abs(line.weight_kg) for line in lines), Decimal("0")),
+                    "skus": [str(line.sku_id) for line in lines if line.sku_id],
+                    "coords": coords_by_code.get(first_code),
+                })
+            solution = solve_wave_assignment(
+                items,
+                algorithm_section("wave"),
+                time_limit_seconds=time_limit_seconds,
+                seed=seed,
+                evidence_layer="L1",
+            )
+            warnings = [
+                "L1 基准口径：仅给出可行解、可证明下界、最优性 gap 与约束违反审计；"
+                "不构成现场精度或收益承诺，decision_usable 恒 false。",
+            ]
+            if not solution["optimality_claim"]:
+                warnings.append(
+                    f"未取得零 gap 证明（gap={solution['optimality_gap']}，"
+                    f"backend={solution['solver_backend']}），只可按有界近似解披露，禁止宣称最优。"
+                )
+            if solution["constraint_violations"]:
+                warnings.append(f"约束审计发现 {len(solution['constraint_violations'])} 项违反，禁止采纳该解")
+            return ToolResult(
+                ok=bool(solution["feasible"]),
+                tool="optimize_wave_assignment",
+                data=solution,
+                meta=algorithm_meta(
+                    requires_confirmation=True,
+                    as_of=decision_time().isoformat(),
+                    orders_considered=len(orders),
+                    evidence_layer="L1",
+                    decision_usable=False,
+                    solver_backend=solution["solver_backend"],
+                    optimality_claim=solution["optimality_claim"],
+                    replay_attribution=solution["replay_attribution"],
+                    warnings=warnings,
+                    reason_code=reason_code(len(orders), no_data=not orders),
+                ),
+            ).model_dump()
+        except Exception as exc:  # noqa: BLE001
+            return ToolResult(ok=False, tool="optimize_wave_assignment", error=str(exc)).model_dump()
+
+    registry.register(
+        ToolDefinition(
+            side_effect_free=True,
+            name="optimize_wave_assignment",
+            description="有界精确波次组合求解：输出可行解、可证明下界、最优性 gap、约束违反审计与求解器版本/参数归因；白名单固定版本 CP-SAT/MILP 可选，缺失显式降级纯标准库分支定界；L1 只读披露，需人工确认，不自动成波。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "warehouse_code": {"type": "string", "description": "真实仓库编码；未明确指定时不要填写，禁止编造"},
+                    "time_limit_seconds": {"type": "number", "description": "求解时间上限秒，0.1~5，默认2", "soft_minimum": 0.1, "soft_maximum": 5.0},
+                    "seed": {"type": "integer", "description": "固定随机种子，默认42"},
+                },
+                "required": [],
+            },
+        ),
+        optimize_wave_assignment_tool,
     )
     registry.register(
         ToolDefinition(

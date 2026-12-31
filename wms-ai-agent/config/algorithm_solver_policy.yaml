@@ -1,0 +1,52 @@
+# 算法求解与统计层白名单可选依赖真源（第93轮）。
+# 纪律：
+#   - 核心执行、审计、门禁路径保持纯标准库，禁止导入下列可选依赖；
+#   - 算法求解/统计层只允许白名单依赖，版本固定、离线 wheel 现场核验；
+#   - 依赖缺失或版本不匹配必须显式降级并披露，禁止静默改变算法口径或伪装最优；
+#   - 所有求解固定 seed 与时间上限，输出可行解、下界/最优性 gap、约束违反审计；
+#   - 依赖版本与参数写入回放报告哈希归因，不绕开三哈希与 decision_usable=false。
+version: 1
+core_paths_stdlib_only: true
+core_stdlib_paths:
+  - app/audit
+  - app/agent
+  - app/main.py
+  - app/security.py
+  - scripts/check_algorithm_contract.py
+  - scripts/check_rollback_outbox.py
+  - scripts/check_synthetic_boundary.py
+offline_wheel_dir: release/WMS-AI-AllInOne/deps/offline-wheels
+wheel_sha256_verification_required_on_site: true
+policy:
+  seed: 42
+  default_time_limit_seconds: 2.0
+  max_time_limit_seconds: 10.0
+  max_provable_orders: 40
+  fallback_policy: explicit_degrade_no_optimality_claim
+  optimality_claim_requires: ["feasible_solution", "valid_lower_bound", "gap_is_zero"]
+  forbidden: ["silent_fallback", "unpinned_version", "blackbox_result_bypassing_contract"]
+optional_dependencies:
+  ortools:
+    pinned_version: "9.11.4210"
+    import_module: "ortools.sat.python.cp_model"
+    backend: ortools_cp_sat
+    role: "CP-SAT 精确/有界波次组合求解"
+    offline_wheel: "ortools-9.11.4210-cp313-cp313-win_amd64.whl"
+  scipy:
+    pinned_version: "1.15.2"
+    import_module: "scipy.optimize"
+    backend: scipy_milp_highs
+    role: "HiGHS MILP 波次组合求解与统计函数"
+    offline_wheel: "scipy-1.15.2-cp313-cp313-win_amd64.whl"
+  pulp:
+    pinned_version: "2.9.0"
+    import_module: "pulp"
+    backend: pulp_milp
+    role: "CBC/HiGHS MILP 备选求解"
+    offline_wheel: "pulp-2.9.0-py3-none-any.whl"
+  numpy:
+    pinned_version: "2.5.4"
+    import_module: "numpy"
+    backend: numeric_kernel
+    role: "可选数值计算内核（纯标准库实现始终可用）"
+    offline_wheel: "numpy-2.5.4-cp313-cp313-win_amd64.whl"

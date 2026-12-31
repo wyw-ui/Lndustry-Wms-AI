@@ -110,20 +110,21 @@ def test_tool_call_returns_standard_data():
     assert result["data"]["total_items"] == 1
 
 
-def test_six_read_only_tools_are_registered():
+def test_seven_read_only_tools_are_registered():
     from app.adapters.sql_adapter import SqlAdapter
     from app.tools.algorithm_tools import register_algorithm_tools
 
     registry = build_inventory_tools(FakeAdapter())
     registry = register_algorithm_tools(registry, SqlAdapter.__new__(SqlAdapter))
-    assert len(registry.names()) == 6
+    assert len(registry.names()) == 7
     assert all(defn.read_only for defn in registry.definitions())
+    assert "optimize_wave_assignment" in registry.names()
     assert "suggest_waves" in registry.names()
     assert "suggest_locations" in registry.names()
     assert "suggest_reslot" in registry.names()
 
 
-def test_fifteen_read_only_tools_are_registered():
+def test_seventeen_read_only_tools_are_registered():
     from app.adapters.sql_adapter import SqlAdapter
     from app.tools.algorithm_tools import register_algorithm_tools
     from app.tools.intelligence_tools import register_intelligence_tools
@@ -133,7 +134,7 @@ def test_fifteen_read_only_tools_are_registered():
         register_algorithm_tools(registry, SqlAdapter.__new__(SqlAdapter)),
         SqlAdapter.__new__(SqlAdapter),
     )
-    assert len(registry.names()) == 15
+    assert len(registry.names()) == 17
     assert all(defn.read_only for defn in registry.definitions())
     for name in (
         "forecast_demand", "predict_stockout", "suggest_replenishment", "suggest_transfer",
