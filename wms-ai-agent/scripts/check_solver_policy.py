@@ -143,6 +143,7 @@ def check() -> list[str]:
         "app/forecast/cqr_aci_backend.py",
         "app/agent/ep1_context_channel.py",
         "app/agent/graph_execution_skeleton.py",
+        "app/agent/ep1_message_builder.py",
     ):
         bad = _imported_modules(ROOT / rel) & forbidden
         if bad:
@@ -226,6 +227,19 @@ def check() -> list[str]:
             'graph_execution_skeleton:', 'enabled: false',
         )),
         ("app/agent/orchestrator.py", ('graph_execution_skeleton(executed)',)),
+        ("app/agent/graph_execution_skeleton.py", (
+            '"allowed_tools": [tool] if tool else []', '"spawn_subagent_allowed": False',
+            '"required_node_skip_blocked": True', '"parallel_degree_cap_exceeded"',
+            '"branch_id": _branch_id', '"subgraph_completion_claim_allowed": False',
+        )),
+        ("app/agent/context_projection.py", (
+            "SAFETY_SUMMARY_FIELDS = (", "PROTECTED_SUMMARY_FIELDS =",
+        )),
+        ("app/agent/ep1_message_builder.py", (
+            '"safety_field_missing_fail_closed"', '"full_tool_result_leak_fail_closed"',
+            '"applied": False', '"orchestrator_integrated": False',
+        )),
+        ("config/agent_quality_eval.yaml", ('ep1_message_builder:',)),
     ):
         src = (ROOT / rel).read_text(encoding="utf-8")
         for marker in markers:
@@ -247,6 +261,7 @@ def check() -> list[str]:
         "app.forecast.cqr_aci_backend",
         "app.agent.ep1_context_channel",
         "app.agent.graph_execution_skeleton",
+        "app.agent.ep1_message_builder",
     ):
         try:
             importlib.import_module(module_name)

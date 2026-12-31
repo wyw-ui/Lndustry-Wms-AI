@@ -18,8 +18,13 @@ from .sop_graph import plan_sop
 
 DEFAULT_SUMMARY_CHAR_BUDGET = 4000
 MAX_NODE_SUMMARY_CHARS = 1600
-# 关键字段保留优先级：节点标识、状态与执行契约优先，长文本 excerpt 最后截断。
-KEY_SUMMARY_FIELDS = (
+# 启用期安全字段优先保留：摘要层禁止「美化」掉 blocking / fail_closed / 数据来源与证据哈希。
+SAFETY_SUMMARY_FIELDS = (
+    "blocking", "fail_closed", "data_source", "evidence_hash",
+    "unavailable_policy", "auto_approval_allowed", "requires_confirmation",
+)
+# 关键字段保留优先级：安全字段与节点标识、状态与执行契约优先，长文本 excerpt 最后截断。
+KEY_SUMMARY_FIELDS = SAFETY_SUMMARY_FIELDS + (
     "id",
     "kind",
     "tool",
@@ -31,6 +36,7 @@ KEY_SUMMARY_FIELDS = (
     "pass_criteria_excerpt",
 )
 CORE_SUMMARY_FIELDS = ("id", "kind", "tool", "parallel_group", "inputs", "outputs")
+PROTECTED_SUMMARY_FIELDS = SAFETY_SUMMARY_FIELDS + CORE_SUMMARY_FIELDS
 
 
 def _project_node_summary(summary: Any, max_chars: int) -> tuple[Any, bool, list[str]]:
@@ -64,11 +70,11 @@ def _project_node_summary(summary: Any, max_chars: int) -> tuple[Any, bool, list
                 kept[key] = str(value)[:remain] + "[TRUNCATED]"
                 used += overhead + len(kept[key])
     # 核心字段必须存在；若仍未纳入则强制最小投影，并逐字段截断，绝不突破上限。
-    for key in CORE_SUMMARY_FIELDS:
+    for key in PROTECTED_SUMMARY_FIELDS:
         if key not in kept and key in payload:
             fallback: dict[str, Any] = {}
             remain = limit
-            for k in CORE_SUMMARY_FIELDS:
+            for k in PROTECTED_SUMMARY_FIELDS:
                 if k not in payload:
                     continue
                 value = payload[k]

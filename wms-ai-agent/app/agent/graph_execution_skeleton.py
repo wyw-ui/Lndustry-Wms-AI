@@ -13,7 +13,10 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 from typing import Any, Mapping, Sequence
 
 from .context_projection import project_progressive_context
@@ -23,9 +26,27 @@ from .subagent_attribution import build_subagent_fingerprint
 ENV_VAR = "WMS_GRAPH_EXECUTION_SKELETON"
 VALID_MODES = frozenset({"off", "plan_only", "message_injection_contract"})
 DEFAULT_CONFIG: dict[str, Any] = {"graph_execution_skeleton": {"enabled": False}}
+MAX_PARALLEL_AGENTS = 4
+_PARENT_FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
+# 摘要层强制保留的安全字段，禁止「美化」掉 blocking / fail_closed / 证据来源等硬约束。
+SAFETY_SUMMARY_FIELDS = (
+    "blocking", "fail_closed", "data_source", "evidence_hash",
+    "unavailable_policy", "auto_approval_allowed", "requires_confirmation",
+)
 STRUCTURED_RESULT_FIELDS = (
     "ok", "node_id", "tool", "evidence_ref", "summary", "violations", "concluded_at",
+    "branch_id", "parent_session_fingerprint_sha256", "blocking", "fail_closed",
+    "data_source", "evidence_hash",
 )
+
+
+def _branch_id(sop_id: str, parent_fingerprint: str, layer_index: int, node_id: str) -> str:
+    """确定性分支 ID；与父会话指纹和节点绑定，杜绝并发审计归因交错。"""
+    payload = json.dumps(
+        {"sop_id": sop_id, "parent": parent_fingerprint, "layer": layer_index, "node_id": node_id},
+        sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _load_config(config: Mapping[str, Any] | None) -> Mapping[str, Any]:
@@ -120,6 +141,17 @@ def graph_execution_skeleton(
         "parallel_subagents_dispatched": 0,
         "tools_executed_by_skeleton": 0,
         "structured_result_schema": list(STRUCTURED_RESULT_FIELDS),
+        "safety_summary_fields": list(SAFETY_SUMMARY_FIELDS),
+        "parallel_degree_cap": MAX_PARALLEL_AGENTS,
+        "subagent_recursion_forbidden": True,
+        "spawn_subagent_allowed": False,
+        "out_of_graph_tool_call_forbidden": True,
+        "tool_execution_guard_required": True,
+        "sql_readonly_whitelist_required": True,
+        "audit_write_idempotent_outbox_required": True,
+        "single_account_shared": True,
+        "required_node_skip_blocked": False,
+        "subgraph_completion_claim_allowed": False,
         "auto_approval_allowed": False,
         "decision_usable": False,
         "release_allowed": False,
@@ -142,6 +174,15 @@ def graph_execution_skeleton(
     if not bool(skeleton_cfg.get("enabled", False)):
         return {**out, "channel_status": "blocked_by_config_gate"}
     try:
+        requested_cap = int(skeleton_cfg.get("max_parallel_agents", MAX_PARALLEL_AGENTS))
+    except (TypeError, ValueError):
+        return {**out, "channel_status": "invalid_parallel_degree_cap_fail_closed"}
+    cap = max(1, min(MAX_PARALLEL_AGENTS, requested_cap))
+    out["parallel_degree_cap"] = cap
+    out["parallel_degree_cap_clamped"] = cap != requested_cap
+    if parent_fingerprint_sha256 and not _PARENT_FINGERPRINT_RE.fullmatch(str(parent_fingerprint_sha256)):
+        return {**out, "channel_status": "branch_fingerprint_invalid_fail_closed"}
+    try:
         selected_graph = graph
         if selected_graph is None:
             _cfg, sops = load_sop_graphs()
@@ -160,28 +201,69 @@ def graph_execution_skeleton(
         layers, layer_error = _topological_layers(selected_graph, done_ids, reachable)
         if layer_error is not None:
             return {**out, "channel_status": "dag_layer_integrity_fail_closed", "reason": layer_error}
+        # 必需节点被跳过 / UNAVAILABLE / blocking 时硬阻断，禁止「子图跑完即成功」。
+        required_ids = {str(x) for x in (selected_graph.get("required_node_ids") or [])}
+        tool_to_nodes: dict[str, list[str]] = {}
+        for node in selected_graph.get("nodes") or []:
+            nid, tool = str(node.get("id") or ""), str(node.get("tool") or "")
+            if nid and tool:
+                tool_to_nodes.setdefault(tool, []).append(nid)
+        skipped_required: list[str] = []
+        for call in executed or []:
+            if not (bool(call.get("skipped")) or bool(call.get("fail_closed")) or bool(call.get("blocking"))
+                    or str(call.get("status") or "").upper() in ("UNAVAILABLE", "BLOCKED", "SKIPPED")):
+                continue
+            for nid in tool_to_nodes.get(str(call.get("tool") or ""), []):
+                if nid in required_ids and nid not in skipped_required:
+                    skipped_required.append(nid)
+        if skipped_required:
+            return {
+                **out,
+                "channel_status": "required_node_skip_blocked",
+                "required_node_skip_blocked": True,
+                "skipped_required_nodes": skipped_required,
+                "missing_required_nodes": list(plan.get("missing_required_nodes") or []),
+            }
         nodes = {str(n.get("id") or ""): dict(n) for n in (selected_graph.get("nodes") or [])}
         dispatch_plan: list[dict[str, Any]] = []
         for layer in layers or []:
+            if len(layer["parallelizable_nodes"]) > cap:
+                return {
+                    **out,
+                    "channel_status": "parallel_degree_cap_exceeded",
+                    "layer_index": layer["layer_index"],
+                    "parallelizable_nodes": layer["parallelizable_nodes"],
+                    "reason": "LAYER_WIDE_EXCEEDS_PARALLEL_DEGREE_CAP",
+                }
             contracts: list[dict[str, Any]] = []
             for nid in layer["parallelizable_nodes"]:
                 node = nodes[nid]
                 tool = str(node.get("tool") or "")
+                parent = str(parent_fingerprint_sha256 or "")
                 anchor = (
                     build_subagent_fingerprint(
-                        str(session_id or ""), str(parent_fingerprint_sha256 or ""), nid, tool
+                        str(session_id or ""), parent, nid, tool
                     )
-                    if session_id and parent_fingerprint_sha256
+                    if session_id and parent
                     else {"status": "attribution_unbound", "requires_parent_fingerprint_sha256": True}
                 )
                 contracts.append({
                     "node_id": nid,
                     "tool": tool,
+                    "allowed_tools": [tool] if tool else [],
+                    "out_of_graph_tool_call_forbidden": True,
+                    "spawn_subagent_allowed": False,
+                    "recursive_generation_forbidden": True,
+                    "branch_id": _branch_id(str(plan.get("sop_id") or ""), parent, layer["layer_index"], nid),
+                    "parent_session_fingerprint_sha256": parent or None,
                     "kind": str(node.get("kind") or ""),
                     "parallel_group": str(node.get("parallel_group") or ""),
                     "declared_inputs": sorted(str(x) for x in (node.get("inputs") or [])),
                     "declared_outputs": sorted(str(x) for x in (node.get("outputs") or [])),
                     "pass_criteria_predicate": str(node.get("pass_criteria_predicate") or ""),
+                    "safety_summary_fields": list(SAFETY_SUMMARY_FIELDS),
+                    "tool_execution_guard_required": True,
+                    "sql_readonly_whitelist_required": True,
                     "subagent_fingerprint_anchor": anchor,
                     "structured_result_required": True,
                 })
@@ -196,6 +278,9 @@ def graph_execution_skeleton(
         "sop_graph_selection": "default_first_graph_l1_probe" if graph is None else "caller_provided_graph",
         "executed_nodes": list(plan.get("executed_nodes") or []),
         "reachable_subgraph": plan.get("reachable_subgraph") or {},
+        "missing_required_nodes": list(plan.get("missing_required_nodes") or []),
+        "required_nodes_incomplete": not bool(plan.get("coverage_complete")),
+        "subgraph_completion_claim_allowed": bool(plan.get("coverage_complete")),
         "parallel_execution_layers": dispatch_plan,
         "disclosure": (
             "图引导多 Agent 执行骨架只读计划：仅输出可达子图的 DAG 并行分层、子 Agent 调度契约与"

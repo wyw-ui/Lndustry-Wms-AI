@@ -83,8 +83,8 @@ def test_subagent_fingerprint_parent_validation():
     bad = graph_execution_skeleton(
         [], mode="plan_only", config=CFG, session_id="s1", parent_fingerprint_sha256="BAD"
     )
-    anchor_bad = bad["parallel_execution_layers"][0]["node_contracts"][0]["subagent_fingerprint_anchor"]
-    assert anchor_bad["subagent_session_fingerprint"] is None
+    assert bad["channel_status"] == "branch_fingerprint_invalid_fail_closed"
+    assert "parallel_execution_layers" not in bad
     good = graph_execution_skeleton(
         [], mode="plan_only", config=CFG, session_id="s1", parent_fingerprint_sha256="a" * 64
     )

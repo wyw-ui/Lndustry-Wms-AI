@@ -174,3 +174,7 @@ multi_turn_cases:
 graph_execution_skeleton:
   enabled: false
   mode: off
+
+# 第101轮：EP1 可验证消息构造器（默认关闭，不接入编排器）
+ep1_message_builder:
+  enabled: false

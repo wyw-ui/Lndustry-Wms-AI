@@ -1,0 +1,143 @@
+{
+  "bnp_degradation": {
+    "budget_exhausted": {
+      "global_lower_bound_untouched": true,
+      "optimality_claim": false,
+      "proof_status": "proof_incomplete_pricing_rounds_exhausted"
+    },
+    "disabled_by_policy": {
+      "global_lower_bound_untouched": true,
+      "optimality_claim": false,
+      "proof_status": "disabled_by_policy"
+    }
+  },
+  "bnp_stress": {
+    "cases": [
+      {
+        "global_lower_bound_untouched": true,
+        "optimality_claim": false,
+        "orders": 120,
+        "proof_status": "proof_incomplete_pricing_rounds_exhausted",
+        "reference_violations": [],
+        "reference_waves": null,
+        "solver_status": "available_pinned",
+        "strict_improvement": false,
+        "ub_adopted_by_solver": false
+      },
+      {
+        "global_lower_bound_untouched": true,
+        "optimality_claim": false,
+        "orders": 200,
+        "proof_status": "proof_incomplete_pricing_rounds_exhausted",
+        "reference_violations": [],
+        "reference_waves": null,
+        "solver_status": "available_pinned",
+        "strict_improvement": false,
+        "ub_adopted_by_solver": false
+      },
+      {
+        "global_lower_bound_untouched": true,
+        "optimality_claim": false,
+        "orders": 300,
+        "proof_status": "proof_incomplete_pricing_rounds_exhausted",
+        "reference_violations": [],
+        "reference_waves": null,
+        "solver_status": "available_pinned",
+        "strict_improvement": false,
+        "ub_adopted_by_solver": false
+      },
+      {
+        "global_lower_bound_untouched": true,
+        "optimality_claim": false,
+        "orders": 500,
+        "proof_status": "proof_incomplete_pricing_rounds_exhausted",
+        "reference_violations": [],
+        "reference_waves": null,
+        "solver_status": "available_pinned",
+        "strict_improvement": false,
+        "ub_adopted_by_solver": false
+      }
+    ]
+  },
+  "cqr_aci_stress": {
+    "cases": {
+      "non_finite_filtered": {
+        "backend_status": "replayed_l1_only",
+        "decision_usable": false,
+        "empirical_coverage": 0.8,
+        "interval_usable": false,
+        "pinball_ratio_to_fixed_cqr": 1.013114,
+        "reason": "L1_OPTIONAL_BACKEND_ONLY_SITE_CALIBRATION_AND_G4_SIGNATURE_REQUIRED",
+        "replay_status": "cqr_plus_aci_offline_replayed",
+        "scale_explosion_risk": false,
+        "zero_fraction": 0.0
+      },
+      "short_30d": {
+        "backend_status": "blocked_by_statistical_power_gate",
+        "decision_usable": false,
+        "empirical_coverage": null,
+        "interval_usable": false,
+        "pinball_ratio_to_fixed_cqr": null,
+        "reason": "INSUFFICIENT_REAL_DAYS_LT_8_WEEKS",
+        "replay_status": null,
+        "scale_explosion_risk": false,
+        "zero_fraction": 0.0
+      },
+      "sparse_95pct_zero": {
+        "backend_status": "blocked_by_sparsity_guard",
+        "decision_usable": false,
+        "empirical_coverage": null,
+        "interval_usable": false,
+        "pinball_ratio_to_fixed_cqr": null,
+        "reason": "SPARSE_OR_HEAVY_TAILED_SERIES_SCALE_EXPLOSION_RISK",
+        "replay_status": null,
+        "scale_explosion_risk": true,
+        "zero_fraction": 0.95
+      },
+      "steady_140d": {
+        "backend_status": "replayed_l1_only",
+        "decision_usable": false,
+        "empirical_coverage": 0.8,
+        "interval_usable": false,
+        "pinball_ratio_to_fixed_cqr": 1.013114,
+        "reason": "L1_OPTIONAL_BACKEND_ONLY_SITE_CALIBRATION_AND_G4_SIGNATURE_REQUIRED",
+        "replay_status": "cqr_plus_aci_offline_replayed",
+        "scale_explosion_risk": false,
+        "zero_fraction": 0.0
+      },
+      "step_drift_140d": {
+        "backend_status": "replayed_l1_only",
+        "decision_usable": false,
+        "empirical_coverage": 0.914286,
+        "interval_usable": false,
+        "pinball_ratio_to_fixed_cqr": 0.989644,
+        "reason": "L1_OPTIONAL_BACKEND_ONLY_SITE_CALIBRATION_AND_G4_SIGNATURE_REQUIRED",
+        "replay_status": "cqr_plus_aci_offline_replayed",
+        "scale_explosion_risk": false,
+        "zero_fraction": 0.0
+      },
+      "synthetic_origin_rejected": {
+        "backend_status": "blocked_by_statistical_power_gate",
+        "reason": "NON_REAL_DATASET_ORIGIN_REJECTED"
+      }
+    }
+  },
+  "dataset_origin_disclosure": "SYNTHETIC_STRESS_L1_ONLY_NOT_SITE_EVIDENCE",
+  "dataset_sha256": "82f6166515a9e1bfb2db7dc3e47d1bda2cc039a0873be2ac0e583261482366fe",
+  "decision_usable": false,
+  "evidence_chain_eligible": false,
+  "evidence_layer": "L1",
+  "generator_version": "l1-stress-v1",
+  "release_allowed": false,
+  "report_sha256": "76b0dbb1ea904f9bc6ad4860adbf29d49e486227f351c89b046f3e8dc4b0aedc",
+  "requires_confirmation": true,
+  "schema_version": "L1_STRESS_OPTIONAL_BACKENDS_v1",
+  "seed": 42,
+  "site_unlock_prerequisites": [
+    "白名单固定版本 scipy==1.15.2 / ortools==9.12.4544 / numpy==2.4.6 现场核验",
+    "≥8 周客户真实出库序列与 G-4 签字",
+    "数百单真实波次算例下的收敛速度与完备证明现场验证"
+  ],
+  "solver_policy_sha256": "5351b4a0f22d1dce51f705399637c67bd0c45fd6462bdb51006482d4f0464c3c",
+  "upgrade_ready": false
+}
