@@ -1,0 +1,217 @@
+"""图引导多 Agent 执行骨架契约（第100轮，默认关闭，数据通路→执行通路预备）。
+
+回应「ep1_context_channel 与 domain_router 是最后两块只读数据通路，执行通路尚未点亮」：
+- 把「主 Agent 只消费可达子图摘要 + 独立节点委托并行子 Agent + 只返回结构化结论 +
+  会话指纹归因」的运行时骨架，以**默认关闭的确定性计划契约**形式补齐；
+- 双闸门：`WMS_GRAPH_EXECUTION_SKELETON` + 配置 `graph_execution_skeleton.enabled`；
+  默认 `off` 返回 None，非法模式 fail-closed；
+- `plan_only` 仅基于真实 SOP 可达子图输出 DAG 拓扑并行分层与子 Agent 调度契约；
+  `message_injection_contract` 仅额外给出未来消息构造草案；
+- **绝不派发子 Agent、绝不执行工具、绝不改变发给 LLM 的 messages、绝不裁剪工具结果**；
+- `runtime_enforced=false`、`ep1_orchestrator_integrated=false`、
+  `parallel_subagents_dispatched=0`，真正点亮须 U1~U5 + EP1/EP2 + 架构评审。
+"""
+from __future__ import annotations
+
+import os
+from typing import Any, Mapping, Sequence
+
+from .context_projection import project_progressive_context
+from .sop_graph import load_sop_graphs, plan_sop
+from .subagent_attribution import build_subagent_fingerprint
+
+ENV_VAR = "WMS_GRAPH_EXECUTION_SKELETON"
+VALID_MODES = frozenset({"off", "plan_only", "message_injection_contract"})
+DEFAULT_CONFIG: dict[str, Any] = {"graph_execution_skeleton": {"enabled": False}}
+STRUCTURED_RESULT_FIELDS = (
+    "ok", "node_id", "tool", "evidence_ref", "summary", "violations", "concluded_at",
+)
+
+
+def _load_config(config: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    if config is not None:
+        return config
+    try:
+        from ..config.loader import load_config  # noqa: PLC0415
+
+        loaded = load_config("agent_quality_eval.yaml")
+        return loaded if isinstance(loaded, Mapping) else DEFAULT_CONFIG
+    except Exception:  # noqa: BLE001 - 配置不可读时保守默认关闭
+        return DEFAULT_CONFIG
+
+
+def _executed_node_ids(graph: Mapping[str, Any], executed: Sequence[Mapping[str, Any]]) -> list[str]:
+    """按真实节点 tool 声明映射已执行调用到 SOP 节点 id，禁止虚构节点。"""
+    tool_to_nodes: dict[str, list[str]] = {}
+    for node in graph.get("nodes") or []:
+        nid, tool = str(node.get("id") or ""), str(node.get("tool") or "")
+        if nid and tool:
+            tool_to_nodes.setdefault(tool, []).append(nid)
+    done: list[str] = []
+    for call in executed:
+        name = str(call.get("tool") or "")
+        for nid in tool_to_nodes.get(name, []):
+            if nid not in done:
+                done.append(nid)
+    return done
+
+
+def _topological_layers(
+    graph: Mapping[str, Any],
+    executed_node_ids: Sequence[str],
+    reachable: Sequence[str],
+) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """在可达子图上做确定性拓扑分层；同层节点间保证无依赖边，才允许未来并行委托。"""
+    reachable_set = set(reachable)
+    done = set(executed_node_ids) & reachable_set
+    remaining = reachable_set - done
+    predecessors: dict[str, set[str]] = {nid: set() for nid in reachable_set}
+    for edge in graph.get("edges") or []:
+        src, dst = str(edge.get("from") or ""), str(edge.get("to") or "")
+        if src in reachable_set and dst in reachable_set and src not in done:
+            predecessors[dst].add(src)
+    layers: list[dict[str, Any]] = []
+    while remaining:
+        ready = sorted(nid for nid in remaining if predecessors[nid] <= done)
+        if not ready:
+            return None, "cycle_or_unreachable_dependency"
+        inner = sorted({(u, v) for u in ready for v in ready if u in predecessors[v]})
+        if inner:
+            return None, "layer_integrity_violation"
+        nodes = {str(n.get("id") or ""): dict(n) for n in (graph.get("nodes") or [])}
+        groups = sorted({str(nodes[nid].get("parallel_group") or "") for nid in ready} - {""})
+        layers.append({
+            "layer_index": len(layers),
+            "parallelizable_nodes": ready,
+            "parallel_group_declarations": groups,
+            "intra_layer_dependency_count": 0,
+            "unmet_predecessors": {nid: sorted(predecessors[nid] - done) for nid in ready},
+        })
+        done.update(ready)
+        remaining.difference_update(ready)
+    return layers, None
+
+
+def graph_execution_skeleton(
+    executed: Sequence[Mapping[str, Any]] | None = None,
+    tool_results: Mapping[str, Any] | None = None,
+    *,
+    mode: str | None = None,
+    env: Mapping[str, str] | None = None,
+    config: Mapping[str, Any] | None = None,
+    graph: Mapping[str, Any] | None = None,
+    session_id: str | None = None,
+    parent_fingerprint_sha256: str | None = None,
+) -> dict[str, Any] | None:
+    """返回默认关闭的图引导多 Agent 执行骨架契约；默认 off 时返回 None（零行为变化）。"""
+    env_map = os.environ if env is None else env
+    requested = mode if mode is not None else str(env_map.get(ENV_VAR, "off"))
+    out: dict[str, Any] = {
+        "method": "graph_guided_multi_agent_execution_skeleton_contract",
+        "evidence_layer": "L1",
+        "env_var": ENV_VAR,
+        "requested_mode": requested,
+        "effective_mode": "off",
+        "channel_status": "disabled_by_default",
+        "orchestrator_messages_unchanged": True,
+        "orchestrator_context_consumed": False,
+        "ep1_orchestrator_integrated": False,
+        "runtime_enforced": False,
+        "parallel_subagents_dispatched": 0,
+        "tools_executed_by_skeleton": 0,
+        "structured_result_schema": list(STRUCTURED_RESULT_FIELDS),
+        "auto_approval_allowed": False,
+        "decision_usable": False,
+        "release_allowed": False,
+        "upgrade_ready": False,
+        "evidence_chain_eligible": False,
+        "requires_confirmation": True,
+        "site_unlock_prerequisites": [
+            "U1~U5 影子样本（≥2 周、≥50 真实命中、人工复核误拦率 ≤5%、业务专家签字、G-4/G-5 至少一签、人工跳过路径审计）",
+            "EP1 编排器运行时渐进披露集成与 EP2 上下文截断风险现场评审",
+            "并行子 Agent 持久化代码执行、实时数据访问与结构化结论回收的架构评审",
+            "父指纹来源与审计流 SHA-256 同口径核验（64 位小写）",
+        ],
+    }
+    if requested == "off":
+        return None
+    if requested not in VALID_MODES:
+        return {**out, "channel_status": "invalid_mode_fail_closed"}
+    cfg = _load_config(config)
+    skeleton_cfg = cfg.get("graph_execution_skeleton") or {}
+    if not bool(skeleton_cfg.get("enabled", False)):
+        return {**out, "channel_status": "blocked_by_config_gate"}
+    try:
+        selected_graph = graph
+        if selected_graph is None:
+            _cfg, sops = load_sop_graphs()
+            if not sops:
+                return {**out, "channel_status": "unavailable_sop_graph"}
+            selected_graph = sops[0]
+        done_ids = _executed_node_ids(selected_graph, list(executed or []))
+        plan = plan_sop(selected_graph, done_ids)
+        reachable = list(plan.get("reachable_subgraph", {}).get("node_ids") or [])
+        if not reachable and not plan.get("coverage_complete"):
+            return {
+                **out,
+                "channel_status": "dag_layer_integrity_fail_closed",
+                "reason": "empty_reachable_with_missing_required_nodes",
+            }
+        layers, layer_error = _topological_layers(selected_graph, done_ids, reachable)
+        if layer_error is not None:
+            return {**out, "channel_status": "dag_layer_integrity_fail_closed", "reason": layer_error}
+        nodes = {str(n.get("id") or ""): dict(n) for n in (selected_graph.get("nodes") or [])}
+        dispatch_plan: list[dict[str, Any]] = []
+        for layer in layers or []:
+            contracts: list[dict[str, Any]] = []
+            for nid in layer["parallelizable_nodes"]:
+                node = nodes[nid]
+                tool = str(node.get("tool") or "")
+                anchor = (
+                    build_subagent_fingerprint(
+                        str(session_id or ""), str(parent_fingerprint_sha256 or ""), nid, tool
+                    )
+                    if session_id and parent_fingerprint_sha256
+                    else {"status": "attribution_unbound", "requires_parent_fingerprint_sha256": True}
+                )
+                contracts.append({
+                    "node_id": nid,
+                    "tool": tool,
+                    "kind": str(node.get("kind") or ""),
+                    "parallel_group": str(node.get("parallel_group") or ""),
+                    "declared_inputs": sorted(str(x) for x in (node.get("inputs") or [])),
+                    "declared_outputs": sorted(str(x) for x in (node.get("outputs") or [])),
+                    "pass_criteria_predicate": str(node.get("pass_criteria_predicate") or ""),
+                    "subagent_fingerprint_anchor": anchor,
+                    "structured_result_required": True,
+                })
+            dispatch_plan.append({**layer, "node_contracts": contracts})
+    except Exception as exc:  # noqa: BLE001 - 骨架故障一律 fail-closed
+        return {**out, "channel_status": "planning_error", "error": str(exc)}
+    result: dict[str, Any] = {
+        **out,
+        "effective_mode": requested,
+        "channel_status": "skeleton_contract_ready_l1_only",
+        "sop_id": str(plan.get("sop_id") or ""),
+        "sop_graph_selection": "default_first_graph_l1_probe" if graph is None else "caller_provided_graph",
+        "executed_nodes": list(plan.get("executed_nodes") or []),
+        "reachable_subgraph": plan.get("reachable_subgraph") or {},
+        "parallel_execution_layers": dispatch_plan,
+        "disclosure": (
+            "图引导多 Agent 执行骨架只读计划：仅输出可达子图的 DAG 并行分层、子 Agent 调度契约与"
+            "结构化结论 schema；本轮绝不派发子 Agent、绝不执行工具、绝不改变发给 LLM 的 messages。"
+        ),
+    }
+    if requested == "message_injection_contract":
+        projection = project_progressive_context(
+            selected_graph, done_ids, dict(tool_results or {})
+        )
+        result["proposed_message_injection_contract"] = {
+            "included_node_ids": projection.get("included_node_ids"),
+            "summary_char_budget": projection.get("summary_char_budget"),
+            "full_tool_results_in_context": False,
+            "applied_to_live_messages": False,
+            "note": "未来 EP1 运行时集成的上下文构造草案；当前编排器 messages 保持不变",
+        }
+        result["projection_diagnostic"] = projection
+    return result

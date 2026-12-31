@@ -167,3 +167,10 @@ multi_turn_cases:
   - {name: "多轮_废弃SEED澄清再AUTO", max_turns: 3, turns: [{tool: suggest_waves, arguments: {strategy: SEED}, expect_ok: false}, {tool: suggest_waves, arguments: {strategy: AUTO}, expect_ok: true}]}
   - {name: "多轮_库存明细空limit强转澄清", max_turns: 3, turns: [{tool: query_inventory, arguments: {limit: "  "}, expect_ok: false}, {tool: query_inventory, arguments: {limit: 20}, expect_ok: true}]}
   - {name: "多轮_三步库存→库位→波次", max_turns: 3, turns: [{tool: query_inventory, arguments: {sku_code: "SKU-00"}, expect_ok: true}, {tool: suggest_locations, arguments: {sku_code: "SKU-00"}, expect_ok: true}, {tool: suggest_waves, arguments: {strategy: AUTO}, expect_ok: true}]}
+
+# 第 100 轮：图引导多 Agent 执行骨架只读契约（默认关闭，不点亮现场门禁）
+# 双闸门：WMS_GRAPH_EXECUTION_SKELETON + 下方 enabled=true；仅输出可达子图 DAG 并行分层与
+# 子 Agent 调度契约，绝不派发子 Agent、绝不改变发给 LLM 的 messages。
+graph_execution_skeleton:
+  enabled: false
+  mode: off

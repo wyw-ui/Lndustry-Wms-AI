@@ -19,6 +19,7 @@ from ..config import BASE_DIR
 from ..adapters.sql_adapter import query_scope_var
 from . import llm_cache
 from .ep1_context_channel import ep1_context_channel
+from .graph_execution_skeleton import graph_execution_skeleton
 from ..tools.registry import ToolRegistry
 from .intent_router import injection_policy, injection_settings, resolve_intent, suspects_injection
 from .ollama_client import OllamaClient, message_content
@@ -613,6 +614,8 @@ class Orchestrator:
         def _result(answer: str, executed: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
             # 第 99 轮：EP1 可达子图摘要可选消费数据通路；默认 off 返回 None，零行为变化。
             ep1_channel = ep1_context_channel(executed)
+            # 第 100 轮：图引导多 Agent 执行骨架只读契约；默认 off 返回 None，不改 messages。
+            graph_skeleton = graph_execution_skeleton(executed)
             return _answer_result(
                 answer, executed,
                 intent_tool=(intent or {}).get("tool"),
@@ -620,6 +623,7 @@ class Orchestrator:
                 # 否则 behavior_risk.assess_behavior_risk 的 INTENT_DISAGREEMENT 永不触发。
                 intent_disagreement=bool((intent or {}).get("disagreement")),
                 **({"ep1_context_channel": ep1_channel} if ep1_channel is not None else {}),
+                **({"graph_execution_skeleton": graph_skeleton} if graph_skeleton is not None else {}),
                 **extra,
             )
 

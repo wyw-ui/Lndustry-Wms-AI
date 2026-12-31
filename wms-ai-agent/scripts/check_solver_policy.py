@@ -142,6 +142,7 @@ def check() -> list[str]:
         "app/agent/domain_router.py",
         "app/forecast/cqr_aci_backend.py",
         "app/agent/ep1_context_channel.py",
+        "app/agent/graph_execution_skeleton.py",
     ):
         bad = _imported_modules(ROOT / rel) & forbidden
         if bad:
@@ -216,6 +217,15 @@ def check() -> list[str]:
             '"runtime_enforced": False',
         )),
         ("app/agent/orchestrator.py", ('ep1_context_channel(executed)',)),
+        ("app/agent/graph_execution_skeleton.py", (
+            '"channel_status": "disabled_by_default"', '"blocked_by_config_gate"',
+            '"orchestrator_messages_unchanged": True', '"parallel_subagents_dispatched": 0',
+            '"ep1_orchestrator_integrated": False', '"runtime_enforced": False',
+        )),
+        ("config/agent_quality_eval.yaml", (
+            'graph_execution_skeleton:', 'enabled: false',
+        )),
+        ("app/agent/orchestrator.py", ('graph_execution_skeleton(executed)',)),
     ):
         src = (ROOT / rel).read_text(encoding="utf-8")
         for marker in markers:
@@ -236,6 +246,7 @@ def check() -> list[str]:
         "app.optimization.exact_node_coupled_bnp",
         "app.forecast.cqr_aci_backend",
         "app.agent.ep1_context_channel",
+        "app.agent.graph_execution_skeleton",
     ):
         try:
             importlib.import_module(module_name)
